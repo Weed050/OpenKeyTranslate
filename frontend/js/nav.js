@@ -4,13 +4,14 @@
  * currently-open project highlighted). Every page calls renderSidebar()
  * once on load, passing the project id it's currently showing (if any).
  *
- * Archiving isn't wired up yet (see models.models.Project.status) - every
- * project defaults to "active", so the Archived section stays empty and
- * hidden until that workflow exists. The grouping is already in place so
- * nothing else needs to change when it does.
+ * Each project has a "..." (shown when the mouse is over it): rename, archive / restore, open folder, delete
+ * (js/project-menu.js, since 22.11.2026). Archived projects are listed apart under "Archived".
  */
  
 import { api } from "./api.js";
+import { openProjectMenu, PROJECTS_CHANGED } from "./project-menu.js";
+import { watchOcrLoad } from "./ocr-status.js";
+import { _, _n, _h } from "./lang.js";
 
 /**
  * Keep the place in the page over a reload (F5) and Back / Forward. The pages scroll inside <main class="main-content">,
@@ -104,13 +105,14 @@ keepScrollOnReload();
  * Small fixed banner for config/connectivity problems reported by GET /system/health
  * (missing API key, API host unreachable, ...). Dismissal is remembered per session.
  */
+const TO_KEYS = { href: "settings.html#translation", label: _("Open Settings > Translation & API keys") };
 const FIX_LINKS = {
-    no_api_key: { href: "settings.html#translation", label: "Open Settings > Translation & API keys" },
-    empty_key_slot: { href: "settings.html#translation", label: "Open Settings > Translation & API keys" },
-    no_model: { href: "settings.html#translation", label: "Open Settings > Translation & API keys" },
-    unknown_provider: { href: "settings.html#translation", label: "Open Settings > Translation & API keys" },
+    no_api_key: TO_KEYS,
+    empty_key_slot: TO_KEYS,
+    no_model: TO_KEYS,
+    unknown_provider: TO_KEYS,
     // opening Settings at #memory runs the test right away (js/settings.js)
-    embedder_failed: { href: "settings.html#memory", label: "Check if it works now" },
+    embedder_failed: { href: "settings.html#memory", label: _("Check if it works now") },
 };
 
 async function renderHealthBanner() {
@@ -145,7 +147,7 @@ async function renderHealthBanner() {
         const close = document.createElement("button");
         close.className = "icon-btn";
         close.textContent = "\u00d7";
-        close.title = "Dismiss for this session";
+        close.title = _("Dismiss for this session");
         close.addEventListener("click", () => {
             dismissed.add(i.code);
             sessionStorage.setItem("okt-health-dismissed", JSON.stringify([...dismissed]));
@@ -158,10 +160,12 @@ async function renderHealthBanner() {
     if (issues.length >= 3) {                       // many notices at once: one click hides them all (for this session)
         const all = document.createElement("div");
         all.className = "health-all";
-        all.innerHTML = `<span>${issues.length} notices</span>`;
+        const count = document.createElement("span");
+        count.textContent = _n(issues.length, "{n} notice", "{n} notices");
+        all.appendChild(count);
         const btn = document.createElement("button");
         btn.className = "link-btn";
-        btn.textContent = "Dismiss all";
+        btn.textContent = _("Dismiss all");
         btn.addEventListener("click", () => {
             issues.forEach((i) => dismissed.add(i.code));
             sessionStorage.setItem("okt-health-dismissed", JSON.stringify([...dismissed]));
@@ -173,10 +177,23 @@ async function renderHealthBanner() {
     document.body.appendChild(banner);
 }
 
+let sidebarProject = null;           // the project the page shows (drawn again after a rename / archive / delete)
+
+window.addEventListener(PROJECTS_CHANGED, (e) => {
+    const d = e.detail || {};
+    if (d.deleted && String(d.id) === String(sidebarProject)) {      // the open project is gone
+        window.location.href = "index.html";
+        return;
+    }
+    renderSidebar(sidebarProject);
+});
+
 export async function renderSidebar(currentProjectId) {
     const activeEl = document.getElementById("sidebarActive");
     if (!activeEl) return;
+    sidebarProject = currentProjectId;
     renderHealthBanner();
+    watchOcrLoad();
  
     const archivedSection = document.getElementById("sidebarArchivedSection");
     const archivedEl = document.getElementById("sidebarArchived");
@@ -185,9 +202,10 @@ export async function renderSidebar(currentProjectId) {
     if (projectLinksEl) {
         if (currentProjectId) {
             projectLinksEl.classList.remove("hidden");
+            const id = encodeURIComponent(currentProjectId);
             projectLinksEl.innerHTML = `
-                <a class="sidebar-link" href="memory.html?project=${currentProjectId}">Memory</a>
-                <a class="sidebar-link" href="logs.html?project=${currentProjectId}" title="What the AI translated, where and with which hints">History</a>
+                <a class="sidebar-link" href="memory.html?project=${id}">${_h("Memory")}</a>
+                <a class="sidebar-link" href="logs.html?project=${id}" title="${_h("What the AI translated, where and with which hints")}">${_h("History")}</a>
             `;
         } else {
             projectLinksEl.classList.add("hidden");
@@ -198,7 +216,7 @@ export async function renderSidebar(currentProjectId) {
     try {
         projects = await api.projects.list();
     } catch (e) {
-        activeEl.innerHTML = `<p class="sidebar-error">Couldn't load projects.</p>`;
+        activeEl.innerHTML = `<p class="sidebar-error">${_h("Couldn't load projects.")}</p>`;
         console.error("[NAV] Failed to load projects:", e);
         return;
     }
@@ -208,7 +226,7 @@ export async function renderSidebar(currentProjectId) {
  
     activeEl.innerHTML = "";
     if (!active.length) {
-        activeEl.innerHTML = `<p class="sidebar-error">No projects yet.</p>`;
+        activeEl.innerHTML = `<p class="sidebar-error">${_h("No projects yet.")}</p>`;
     } else {
         active.forEach((p) => activeEl.appendChild(projectRow(p, currentProjectId)));
         addProjectFilter(activeEl, active.length);
@@ -232,21 +250,37 @@ function addProjectFilter(listEl, count) {
     input.type = "search";
     input.id = "sidebarProjectFilter";
     input.className = "sidebar-filter";
-    input.placeholder = `Find a project (${count})`;
+    input.placeholder = _("Find a project ({n})", { n: count });
     input.addEventListener("input", () => {
         const q = input.value.trim().toLowerCase();
-        listEl.querySelectorAll(".sidebar-project").forEach((row) => {
-            row.classList.toggle("hidden", !!q && !row.textContent.toLowerCase().includes(q));
+        listEl.querySelectorAll(".sidebar-project-row").forEach((row) => {
+            const name = row.querySelector(".sidebar-project")?.textContent.toLowerCase() || "";
+            row.classList.toggle("hidden", !!q && !name.includes(q));
         });
     });
     listEl.before(input);
 }
 
 function projectRow(project, currentProjectId) {
+    const wrap = document.createElement("div");
+    wrap.className = "sidebar-project-row";
     const row = document.createElement("a");
     row.href = `editor.html?project=${project.id}`;
     row.className = "sidebar-project" + (String(project.id) === String(currentProjectId) ? " selected" : "");
     row.textContent = project.name;
     row.title = project.workspace_path;
-    return row;
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "sidebar-project-more";
+    more.textContent = "⋯";
+    more.title = _("Rename, archive, delete…");
+    more.setAttribute("aria-label", _("Project actions: {name}", { name: project.name }));
+    more.setAttribute("aria-haspopup", "menu");
+    more.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openProjectMenu(more, project);
+    });
+    wrap.append(row, more);
+    return wrap;
 }

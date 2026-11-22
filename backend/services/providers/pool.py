@@ -13,10 +13,18 @@ along the list when a key is rate-limited, rejected or its server is unreachable
                   quota (Gemini quotaId ...PerDay...) 1 hour - next key.
 - KeyRejected  -> the key is parked 10 min (wrong key / unknown model does not heal by retrying), next key.
                   OutOfCredits (402, prepaid balance spent) is a KeyRejected - the same, with its own message.
-- Transient    -> the same key is retried twice with a short backoff, then the next key.
+- Transient    -> the same key is retried twice with a short backoff, then the next key. A SLOW failure (no answer
+                  within the client's timeout, or a 503 that took longer than SLOW_FAIL_SECONDS) is not retried on the
+                  same key: Gemini 3.8 Flash answered 503 "high demand" only after 1.5-4 minutes per try (22.11.2026),
+                  three tries kept a page waiting for ~10 minutes.
 - Unreachable  -> retried twice; then keys on the SAME host are skipped (no internet = every Groq key fails),
                   keys on other hosts (a local Ollama, another service) are still tried.
 - anything else (bad request, unparseable reply) propagates at once - rotating would only hide the real cause.
+
+When no key could do it, base.NoKeyCouldTranslate carries summarize()'s line plus a `kind` the editor words in the
+user's language (server_busy: "the provider's server for <model> is overloaded - not your key, try later").
+Inside a tracked page run (services/run_progress) the call runs in a helper thread so the user can stop waiting
+(run_progress.cancel -> base.TranslationCancelled); the abandoned request finishes on its own, its answer is dropped.
 
 Saving the Settings page rebuilds the pool (services/providers/__init__.get_provider compares a signature), which also
 clears every cool-down - a key fixed by the user is used again at once.
@@ -27,6 +35,7 @@ call is skipped (logged as failed) instead of waiting a minute.
 """
 
 import json
+import threading
 import time
 
 from pydantic import BaseModel
@@ -34,10 +43,14 @@ from pydantic import BaseModel
 from services import run_progress
 from . import key_usage
 from .base import (TranslationProvider, RateLimited, KeyRejected, OutOfCredits, NO_CREDITS, Unreachable, Transient,
-                   take_served_model, same_model)
+                   NoKeyCouldTranslate, TranslationCancelled, take_served_model, take_call_settings, note_served_model,
+                   note_call_settings, same_model)
 
 RETRIES = 2
-BACKOFF_SECONDS = 2
+BACKOFF_SECONDS = 3
+SLOW_FAIL_SECONDS = 30.0         # a Transient that took longer than this is not retried on the same key
+CANCEL_POLL_SECONDS = 0.25
+CANCELLED_MESSAGE = "Translation stopped by the user."
 RATE_LIMIT_COOLDOWN = 65.0
 REJECTED_COOLDOWN = 600.0
 DAILY_COOLDOWN = 3600.0          # a spent DAILY quota: try the key again in an hour, not every minute
@@ -68,6 +81,30 @@ _KIND = {RateLimited: "limit / quota reached", KeyRejected: "rejected", OutOfCre
          Unreachable: "server unreachable", Transient: "server error"}
 
 
+def busy_reason(e: Exception) -> str:
+    """What a Transient said, in a few words for the message: "503 high demand" / "no answer in time" / "server error"."""
+    text = str(e).lower()
+    if "high demand" in text or "overloaded" in text or "503" in text or "unavailable" in text:
+        return "503 overloaded / high demand"
+    if getattr(e, "slow", False):
+        return "no answer in time"
+    return "server error"
+
+
+def failure_kind(failures: list[tuple[str, Exception]]) -> str:
+    """One word for NoKeyCouldTranslate.kind (the editor's own message) - same cases as summarize()."""
+    kinds = {type(e) for _, e in failures}
+    if not failures:
+        return "mixed"
+    if kinds == {RateLimited}:
+        return "daily_quota" if all(getattr(e, "daily", False) for _, e in failures) else "rate_limited"
+    for cls, word in ((Unreachable, "unreachable"), (OutOfCredits, "no_credits"), (Transient, "server_busy"),
+                      (KeyRejected, "rejected")):
+        if kinds == {cls}:
+            return word
+    return "mixed"
+
+
 def summarize(failures: list[tuple[str, Exception]]) -> str:
     """
     One readable line for the user when no key could translate. The raw provider replies (Gemini's 429 is a JSON blob
@@ -78,6 +115,12 @@ def summarize(failures: list[tuple[str, Exception]]) -> str:
         return "No key could translate."
     kinds = {type(e) for _, e in failures}
     labels = ", ".join(label for label, _ in failures)
+    if kinds == {Transient}:
+        # the provider's servers, not the user's keys (Gemini 3.8 Flash, 22.11.2026: 503 "high demand" for hours)
+        tried = ", ".join(f"{label} ({getattr(e, 'model', '') or '?'}: {busy_reason(e)})" for label, e in failures)
+        return (f"The translation server is overloaded or failing right now - {tried}. This is the provider's problem, "
+                f"not your key: try again in a few minutes, or switch on a key with another model in "
+                f"Settings > Translation & API keys.")
     if kinds == {RateLimited} and all(getattr(e, "daily", False) for _, e in failures):
         return (f"The daily quota of every translation key is used up ({labels}). Free Gemini quotas come back at "
                 f"midnight Pacific time (09:00 in Poland in winter, 10:00 in summer) - or add / switch on another key "
@@ -132,8 +175,12 @@ class KeyPool(TranslationProvider):
         else:
             candidates = [e for e in self._entries if not self._is_cooling(e["id"])]
             if not candidates:
-                raise RuntimeError(f"No translation key available - every key is rate-limited or was rejected "
-                                   f"(retry in ~{self._seconds_until_any_key()}s), or none is set.")
+                wait = self._seconds_until_any_key()
+                raise NoKeyCouldTranslate(f"No translation key available - every key is rate-limited or was rejected "
+                                          f"(retry in ~{wait}s), or none is set.", kind="resting",
+                                          keys=[e["label"] for e in self._entries],
+                                          models=sorted({e.get("model") or "" for e in self._entries} - {""}),
+                                          retry_in=wait)
 
         errors: list[tuple[str, Exception]] = []
         dead_hosts: set[str] = set()
@@ -142,14 +189,23 @@ class KeyPool(TranslationProvider):
             if host and host in dead_hosts:
                 continue
             client = self._clients[entry["provider"]]
+            name = entry.get("label") or entry["provider"]
+            model = entry.get("model") or entry["provider"]
             for attempt in range(RETRIES + 1):
+                if run_progress.cancelled():
+                    raise TranslationCancelled(CANCELLED_MESSAGE)
                 take_served_model()                    # clear what an earlier call in this thread left
+                take_call_settings()
                 # the editor's progress panel while a page runs (services/run_progress.py; no-op otherwise)
-                run_progress.note(f"waiting for the answer - key \"{entry.get('label') or entry['provider']}\", "
-                                  f"{entry.get('model') or entry['provider']}"
-                                  + (f" (after {', '.join(label for label, _ in errors)} could not)" if errors else ""))
+                after = ", ".join(label for label, _ in errors)
+                # limit = the most this client waits for one answer (Gemini: 120 s) - the editor shows "0:43 of 2:00"
+                run_progress.note(f"waiting for the answer - key \"{name}\", {model}"
+                                  + (f" (after {after} could not)" if errors else ""),
+                                  code="key_wait_after" if errors else "key_wait", key=name, model=model, after=after,
+                                  limit=getattr(client, "REQUEST_TIMEOUT_SECONDS", None))
+                started = time.monotonic()
                 try:
-                    result = client.call(entry, system_prompt, user_message, schema, self._temperature, self._max_tokens)
+                    result = self._call(client, entry, system_prompt, user_message, schema)
                 except RateLimited as e:
                     key_usage.record_limit(entry, e.daily, getattr(e, "limit", None), getattr(e, "metric", None))
                     rest = rate_limit_cooldown(e)
@@ -163,27 +219,77 @@ class KeyPool(TranslationProvider):
                     errors.append((entry["label"], _scrubbed(e, entry)))
                     break
                 except (Unreachable, Transient) as e:
-                    if attempt < RETRIES:
+                    took = time.monotonic() - started
+                    slow = isinstance(e, Transient) and (getattr(e, "slow", False) or took >= SLOW_FAIL_SECONDS)
+                    busy = isinstance(e, Transient) and busy_reason(e).startswith("503")
+                    if attempt < RETRIES and not slow:
                         wait = BACKOFF_SECONDS * (attempt + 1)
-                        print(f"[KEYS] '{entry['id']}' {type(e).__name__} - retry {attempt + 1}/{RETRIES} in {wait}s")
-                        run_progress.note(f"no answer from key \"{entry.get('label') or entry['provider']}\" - "
-                                          f"trying again in {wait} s")
-                        time.sleep(wait)
+                        print(f"[KEYS] '{entry['id']}' {type(e).__name__} after {took:.0f}s - retry {attempt + 1}/{RETRIES} in {wait}s")
+                        run_progress.note(f"key \"{name}\" ({model}): " + ("server overloaded (503)" if busy else "no answer")
+                                          + f" - trying again in {wait} s",
+                                          code="key_busy_retry" if busy else "key_retry", key=name, model=model, s=wait)
+                        self._sleep(wait)
                         continue
                     if isinstance(e, Unreachable) and host:
                         dead_hosts.add(host)
-                    print(f"[KEYS] '{entry['id']}' {type(e).__name__}: {scrub(str(e), entry)[:300]}")
-                    errors.append((entry["label"], _scrubbed(e, entry)))
+                    print(f"[KEYS] '{entry['id']}' {type(e).__name__} after {took:.0f}s"
+                          + (" (slow - not retried)" if slow and attempt < RETRIES else "")
+                          + f": {scrub(str(e), entry)[:300]}")
+                    failed = _scrubbed(e, entry)
+                    failed.model = entry.get("model") or ""
+                    errors.append((entry["label"], failed))
                     break
                 key_usage.record_success(entry)        # Settings: requests today / what is left (estimate)
                 self.current_key_label = entry["label"]
                 self.current_model = entry["model"]
                 self.current_key_id = entry["id"]
                 self.current_served_model = take_served_model()
+                self.current_call_settings = take_call_settings()   # Gemini thinking / ignored temperature
                 if not same_model(entry["model"], self.current_served_model):
                     from utils.log_once import print_once
                     print_once(f"[KEYS] '{entry['id']}' asked for {entry['model']} but {self.current_served_model} "
                                f"answered (the provider routes this id to another model)")
                 return result
 
-        raise RuntimeError(summarize(errors))
+        model_of = {e["label"]: e.get("model") or "" for e in candidates}
+        models = [m for m in dict.fromkeys(model_of.get(label, "") for label, _ in errors) if m]
+        raise NoKeyCouldTranslate(summarize(errors), kind=failure_kind(errors), keys=[label for label, _ in errors],
+                                  models=models)
+
+    def _sleep(self, seconds: float) -> None:
+        """time.sleep that ends early (TranslationCancelled) when the user stops the run."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if run_progress.cancelled():
+                raise TranslationCancelled(CANCELLED_MESSAGE)
+            time.sleep(min(CANCEL_POLL_SECONDS, max(0.0, end - time.monotonic())))
+
+    def _call(self, client, entry: dict, system_prompt: str, user_message: str, schema: type[BaseModel]):
+        """
+        client.call - inside a tracked page run in a helper thread, so "Skip translation" does not wait for a server
+        that answers only after minutes. The served model / call settings the client notes in ITS thread are carried
+        over to this one (the pool reads them right after). Outside a run (A/B pin, replay script, tests): directly.
+        """
+        if not run_progress.tracked():
+            return client.call(entry, system_prompt, user_message, schema, self._temperature, self._max_tokens)
+        box: dict = {}
+
+        def work():
+            try:
+                box["result"] = client.call(entry, system_prompt, user_message, schema, self._temperature, self._max_tokens)
+                box["served"], box["settings"] = take_served_model(), take_call_settings()
+            except BaseException as e:                  # noqa: BLE001 - handed to the waiting thread as it is
+                box["error"] = e
+
+        worker = threading.Thread(target=work, name="okt-key-call", daemon=True)
+        worker.start()
+        while worker.is_alive():
+            worker.join(CANCEL_POLL_SECONDS)
+            if worker.is_alive() and run_progress.cancelled():
+                print(f"[KEYS] '{entry['id']}' - the user stopped waiting; the request's answer will be dropped")
+                raise TranslationCancelled(CANCELLED_MESSAGE)
+        if "error" in box:
+            raise box["error"]
+        note_served_model(box.get("served"))
+        note_call_settings(box.get("settings") or {})
+        return box["result"]

@@ -9,7 +9,13 @@ Start
 1. Unzip the whole folder anywhere (for example Documents) and keep its contents together.
 2. Run OpenKeyTranslate.exe. The app opens in its own window ("Starting..." until it is ready). Close the window to
    stop the app. Links to other websites open in your browser.
+   A shortcut on the desktop: double-click "Create desktop shortcut.bat" in this folder (or Settings > About >
+   Create desktop shortcut in the app). A ready-made shortcut cannot come in the zip - it would point at the folder of
+   the computer that built it. Moved this folder? Run the .bat again.
 3. The first start downloads the OCR models and the correction-memory model (internet needed once; a few minutes).
+   The window opens before the OCR model is ready: a notice in the bottom-left corner shows its loading, and only
+   reading pages waits for it. Without internet on the first start everything but the OCR works; connect and press
+   Try again in that notice. Later only translation needs internet.
    The log is in %APPDATA%\OpenKeyTranslate\logs. To watch it live, start the exe from a terminal or with --console.
    To open the app in your browser instead of its window: OpenKeyTranslate.exe --browser (then a console window
    stays open, and closing it stops the app).

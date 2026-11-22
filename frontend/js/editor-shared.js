@@ -5,8 +5,9 @@
  */
 
 import { api } from "./api.js";
-
 import { notify } from "./dialogs.js";
+import { _ } from "./lang.js";
+
 export const params = new URLSearchParams(window.location.search);
 export const pageId = params.get("page");
 
@@ -63,18 +64,62 @@ export function showToast(message, ms = 1800, action = null) {
     const close = document.createElement("button");
     close.className = "toast-close";
     close.textContent = "×";
-    close.title = "Close";
-    close.setAttribute("aria-label", "Close the message");
+    close.title = _("Close");
+    close.setAttribute("aria-label", _("Close the message"));
     close.addEventListener("click", hide, { once: true });
     toast.append(close);
     toast.classList.toggle("has-action", !!action);
     toast.classList.add("show");
     const readTime = 1500 + String(message).length * 45;          // ~ reading speed; "Saved" stays short
     const duration = Math.max(ms, readTime, action ? 6000 : 0);
-    const schedule = (after) => { clearTimeout(showToast._t); showToast._t = setTimeout(hide, after); };
-    toast.onmouseenter = () => clearTimeout(showToast._t);
-    toast.onmouseleave = () => { if (toast.classList.contains("show")) schedule(1500); };
+    let hideAt = 0;
+    let left = 0;
+    const schedule = (after) => {
+        clearTimeout(showToast._t);
+        hideAt = Date.now() + after;
+        showToast._t = setTimeout(hide, after);
+    };
+    toast.onmouseenter = () => { left = hideAt - Date.now(); clearTimeout(showToast._t); };
+    // the mouse passing over it no longer cuts a long message to 1.5 s (22.11.2026: it vanished before it was read)
+    toast.onmouseleave = () => { if (toast.classList.contains("show")) schedule(Math.max(1500, left)); };
     schedule(duration);
+}
+
+/** Takes the message away at once (a "Stop" offer once the work it was about has ended). */
+export function hideToast() {
+    clearTimeout(showToast._t);
+    el.saveToast?.classList.remove("show");
+}
+
+/**
+ * What went wrong with a translation, in the user's language. `info` = the backend's {kind, keys, models, retry_in}
+ * (a failed retranslation: error.info from api.js; a page run: result.translation_error_info); without one, or for an
+ * unknown kind, the backend's own (English) text `fallback`. Before 22.11.2026 a Gemini 503 "high demand" reached the
+ * user only as "No key could translate - key_dlapn_new: server error.", with no hint that the server was at fault.
+ */
+export function translationErrorText(info, fallback = "") {
+    const keys = (info?.keys || []).join(", ");
+    const models = (info?.models || []).join(", ") || "?";
+    switch (info?.kind) {
+        case "server_busy":
+            return _("The translation server of {model} is overloaded or not answering right now (key: {keys}). This is a problem on the provider's side, not your key - try again in a few minutes, or switch on a key with another model in Settings > Translation & API keys.", { model: models, keys });
+        case "daily_quota":
+            return _("The daily quota of every translation key is used up ({keys}). Free Gemini quotas come back at midnight Pacific time (09:00 in Poland in winter) - or switch on another key in Settings > Translation & API keys.", { keys });
+        case "rate_limited":
+            return _("Every translation key is at its limit right now ({keys}). A per-minute limit clears in about a minute - try again then, or add another key in Settings.", { keys });
+        case "resting":
+            return _("Every translation key is resting after a limit or an error - try again in about {s} s, or switch on another key in Settings.", { s: info.retry_in ?? 60 });
+        case "unreachable":
+            return _("No translation server could be reached ({keys}) - check the internet connection (or the local server).", { keys });
+        case "no_credits":
+            return _("No credits left on the translation keys ({keys}) - add credits on the provider's billing page, or switch on another key in Settings.", { keys });
+        case "rejected":
+            return _("The translation keys were rejected ({keys}) - check the key and the model name in Settings > Translation & API keys (Test shows what is wrong).", { keys });
+        case "cancelled":
+            return _("Translation stopped.");
+        default:
+            return fallback;
+    }
 }
 
 export async function openOrAlert(path) {
@@ -82,7 +127,7 @@ export async function openOrAlert(path) {
     try {
         await api.system.openPath(path);
     } catch (e) {
-        notify(`Couldn't open: ${e.message}`);
+        notify(_("Couldn't open: {error}", { error: e.message }));
     }
 }
 

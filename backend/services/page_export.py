@@ -14,11 +14,31 @@ be exactly one place that defines it.
 import json
 import os
 import tempfile
+import threading
 from datetime import datetime, timezone
 
 from core.config import SCALE, TEXT_THRESHOLD
 
 OCR_DEBUG_MAX = 400          # entries per list in a page's ocr_debug (a junk-heavy page must not bloat the JSON)
+
+_JSON_LOCKS: dict[str, threading.RLock] = {}
+_JSON_LOCKS_GUARD = threading.Lock()
+
+
+def page_json_lock(json_path: str) -> threading.RLock:
+    """
+    One lock per page JSON: hold it around a read-modify-write of the file (`with page_json_lock(path): load ...
+    write`). Every write is atomic, but two requests that both read the page and then write it back lose one of the
+    changes - and since 2026-11-22 the editor lets the user keep working while a page is being translated (a slow
+    server: minutes), so a saved translation or an "Erase text" can land in the middle of a retranslation. Re-entrant:
+    a helper taking it again in the same thread does not block.
+    """
+    key = os.path.normcase(os.path.abspath(json_path))
+    with _JSON_LOCKS_GUARD:
+        lock = _JSON_LOCKS.get(key)
+        if lock is None:
+            lock = _JSON_LOCKS[key] = threading.RLock()
+        return lock
 
 
 def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_translation: bool = False,
@@ -311,16 +331,17 @@ def update_bubble_translation(json_path: str, bubble_id: str, new_translation: s
     if not os.path.exists(json_path):
         return False
 
-    data = load_page_json(json_path)
-    for b in data.get("bubbles", []):
-        if b["bubble_id"] == bubble_id:
-            b["translation"] = new_translation
-            b["confirmed_translation"] = new_translation
-            b["confirmed_at"] = datetime.now(timezone.utc).isoformat()
-            b.pop("confirmed_via", None)        # looked at on its own now, not only accepted with the whole page
-            b.pop("split_check", None)          # the user looked at the divided translation of a split bubble
-            write_page_json(json_path, data)
-            return True
+    with page_json_lock(json_path):
+        data = load_page_json(json_path)
+        for b in data.get("bubbles", []):
+            if b["bubble_id"] == bubble_id:
+                b["translation"] = new_translation
+                b["confirmed_translation"] = new_translation
+                b["confirmed_at"] = datetime.now(timezone.utc).isoformat()
+                b.pop("confirmed_via", None)        # looked at on its own now, not only accepted with the whole page
+                b.pop("split_check", None)          # the user looked at the divided translation of a split bubble
+                write_page_json(json_path, data)
+                return True
     return False
 
 
@@ -340,6 +361,12 @@ def review_page(json_path: str, layout: bool | None = None, accept: bool = False
 
     :return: {"accepted": [bubble ids], "unaccepted": [...], "layout_checked_at": str | None}
     """
+    with page_json_lock(json_path):
+        return _review_page(json_path, layout, accept, unaccept)
+
+
+def _review_page(json_path: str, layout: bool | None, accept: bool, unaccept: list | None) -> dict:
+    """review_page's work, under the page's JSON lock."""
     data = load_page_json(json_path)
     now = datetime.now(timezone.utc).isoformat()
     accepted, unaccepted = [], []

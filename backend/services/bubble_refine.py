@@ -24,7 +24,7 @@ import re
 
 from rapidfuzz import fuzz
 
-from utils.bubble_interior import find_interior
+from utils.bubble_interior import find_interior, neck_ratio
 from utils.inpainting import analyze_bubble, MIN_WHITE_BRIGHTNESS
 from utils.merge_boxes import build_text_lines
 
@@ -133,6 +133,22 @@ def _bubble_target(result: dict, bubble: dict) -> dict:
 
 MERGE_MAX_GAP_LINES = 3.5      # text blocks further apart than this many line heights are never merged
 
+# Two lobes of one white area (connected balloons, two balloons whose outlines touch or overlap) are separate bubbles:
+# the widest disc that gets from one text block to the other is narrower than NECK_RATIO x the disc that fits around
+# the smaller block (utils/bubble_interior.neck_ratio). Measured 2026-11-20 on the 243 reviewed pages of all projects
+# (stored lines regrouped): every merge the user kept had >= 0.85 (cut pieces of one balloon ~1.0), 13 of the 29 merges
+# the user undid were < 0.8 (The Legendary Mechanic ch1 p1 connected balloons 0.23-0.34, Black Jack side-by-side
+# balloons with touching outlines 0.49-0.76); between the first and last line of the 745 single reviewed bubbles only
+# one pair is < 0.85 (two captions in one panel the user had merged by hand). None = rule off.
+NECK_RATIO = 0.8
+
+
+def _two_lobes(it, a, b, text_boxes) -> bool:
+    if NECK_RATIO is None:
+        return False
+    ratio = neck_ratio(it, a, b, text_boxes)
+    return ratio is not None and ratio < NECK_RATIO
+
 
 def merge_split_bubbles(image, result: dict) -> int:
     """
@@ -142,12 +158,15 @@ def merge_split_bubbles(image, result: dict) -> int:
     the two lobes of a connected balloon (Chapter_3/page_018: 7 line heights apart) or two labels in one frame
     (Chapter_4/page_005: 6) are separate bubbles - merged, their texts were typeset into the middle of the balloon.
     Of the 44 merges stored in the test project it undoes 2 (Chapter_4/page_005 at 6.0, Chapter_3/page_009 at 4.5).
+    Closer lobes (2026-11-20): one white area, but a narrow waist between the two texts -> not merged (NECK_RATIO).
     """
     bubbles = result["bubbles"]
     n = len(bubbles)
     if n < 2:
         return 0
     boxes = [bbox_of(b["box_coords"]) for b in bubbles]
+    by_line = {l["line_id"]: l for l in result["lines"]}
+    line_boxes = [[bbox_of(by_line[i]["box"]) for i in b.get("line_ids", []) if i in by_line] for b in bubbles]
     parent = list(range(n))
 
     def find(x):
@@ -160,6 +179,9 @@ def merge_split_bubbles(image, result: dict) -> int:
         for j in range(i + 1, n):
             if bubbles[i].get("diagram_part") or bubbles[j].get("diagram_part"):
                 continue                                          # split on purpose (split_at_operator_lines)
+            if (bubbles[i].get("lobe_part") or bubbles[j].get("lobe_part")) \
+                    and bubbles[i].get("split_from") == bubbles[j].get("split_from"):
+                continue                                          # two lobes of one balloon (split_bubbles_by_interior)
             a, b = boxes[i], boxes[j]
             gap_x = max(0.0, max(a[0], b[0]) - min(a[2], b[2]))
             gap_y = max(0.0, max(a[1], b[1]) - min(a[3], b[3]))
@@ -171,7 +193,8 @@ def merge_split_bubbles(image, result: dict) -> int:
                 continue
             u = union_bbox(a, b)
             it = find_interior(image, center(a), u)
-            if it is not None and it.encloses(a) and it.encloses(b):      # encloses: also a line touching the outline
+            if it is not None and it.encloses(a) and it.encloses(b) \
+                    and not _two_lobes(it, a, b, line_boxes[i] + line_boxes[j]):   # encloses: also a line touching the outline
                 parent[find(j)] = find(i)
 
     groups: dict[int, list[int]] = {}
@@ -180,7 +203,6 @@ def merge_split_bubbles(image, result: dict) -> int:
     if all(len(g) == 1 for g in groups.values()):
         return 0
 
-    by_line = {l["line_id"]: l for l in result["lines"]}
     merged = []
     for members in groups.values():
         if len(members) == 1:
@@ -369,6 +391,49 @@ def _with_tight_lines(inside: list, remaining: list, box_of) -> list:
     return inside
 
 
+LOBE_GAP_LINES = 0.5            # a lobe boundary is looked for only where the next line starts this many line heights lower
+
+
+def _union_of(ids, box_of):
+    u = box_of(ids[0])
+    for i in ids[1:]:
+        u = union_bbox(u, box_of(i))
+    return u
+
+
+def _split_lobes(image, ids: list, box_of) -> list[list]:
+    """
+    Lines of one interior -> one list per lobe, top to bottom. The two lobes of a connected balloon are ONE white area,
+    so the interior test above keeps their texts together (BJ ofcl Chapter_1/page_054 "...MAKIN' MONEY." / "Y'KNOW?").
+    Candidate cuts: the next line starts LOBE_GAP_LINES line heights or more below the lines above it (the lines of one
+    text are set close); a cut is made where the interior narrows between the two blocks (NECK_RATIO).
+    """
+    if NECK_RATIO is None or len(ids) < 2:
+        return [ids]
+    rows = sorted(ids, key=lambda i: (box_of(i)[1], box_of(i)[0]))
+    blocks = [[rows[0]]]
+    for i in rows[1:]:
+        b = box_of(i)
+        last = max((box_of(j) for j in blocks[-1]), key=lambda x: x[3])     # the lowest line above
+        line_h = min(b[3] - b[1], last[3] - last[1])
+        if b[1] - last[3] >= LOBE_GAP_LINES * line_h:
+            blocks.append([i])
+        else:
+            blocks[-1].append(i)
+    if len(blocks) == 1:
+        return [ids]
+    lobes = [list(blocks[0])]
+    for prev, nxt in zip(blocks, blocks[1:]):
+        a, b = _union_of(prev, box_of), _union_of(nxt, box_of)
+        it = find_interior(image, center(a), union_bbox(a, b))
+        if it is not None and it.encloses(a) and it.encloses(b) \
+                and _two_lobes(it, a, b, [box_of(i) for i in prev + nxt]):
+            lobes.append(list(nxt))
+        else:
+            lobes[-1].extend(nxt)
+    return lobes
+
+
 def split_bubbles_by_interior(image, result: dict) -> int:
     """
     The OCR groups text LINES into bubbles by their positions only, so lines that are close but belong to different
@@ -379,6 +444,8 @@ def split_bubbles_by_interior(image, result: dict) -> int:
     Lines stacked tightly on a line that stays (_tight_pair) stay too (2026-11-10). Large lettering touches the outline
     on BOTH sides (Black Jack: "ACCIDENTS", "USHIDA!"); its letters then wall the interior off, and the line plus
     everything under it used to become a separate bubble - 6 of 7 bubbles on Chapter_1/page_024 were cut in two.
+    Lines in one interior are further split into its lobes (_split_lobes, 2026-11-20); such parts get "lobe_part" so
+    merge_split_bubbles does not put them back together.
     Returns how many extra bubbles appeared.
     """
     by_line = {l["line_id"]: l for l in result["lines"]}
@@ -401,13 +468,19 @@ def split_bubbles_by_interior(image, result: dict) -> int:
             inside = _with_tight_lines(inside, remaining, box_of)
             groups.append(inside)
             remaining = [i for i in remaining if i not in inside]
-        if len(groups) == 1:
+        parts = []                                             # (line ids, is a lobe of a bigger white area)
+        for g in groups:
+            lobes = _split_lobes(image, g, box_of)
+            parts.extend((lobe, len(lobes) > 1) for lobe in lobes)
+        if len(parts) == 1:
             out.append(b)
             continue
-        extra += len(groups) - 1
-        for g in groups:
+        extra += len(parts) - 1
+        for g, is_lobe in parts:
             nb = _bubble_from_lines([by_line[i] for i in g], b["bubble_id"])
             nb["split_from"] = b["bubble_id"]
+            if is_lobe:
+                nb["lobe_part"] = True
             out.append(nb)
     if extra:
         result["bubbles"] = out

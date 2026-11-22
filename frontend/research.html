@@ -1,0 +1,265 @@
+<!-- frontend/research.html -->
+<!-- Texts in English with data-i18n / data-i18n-attr marks: js/i18n.js puts the language of Settings > Appearance
+     (frontend/lang/<code>.json, <app root>/lang) in. After changing a text run backend/scripts/check_lang.py. -->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="img/okt-logo.svg" type="image/svg+xml">
+    <link rel="alternate icon" href="img/okt.ico">
+    <title data-i18n>OpenKeyTranslate - Study results</title>
+    <link rel="stylesheet" href="css/tokens.css">
+    <script src="js/theme.js"></script>
+    <script src="js/i18n.js"></script>
+    <link rel="stylesheet" href="css/base.css">
+    <link rel="stylesheet" href="css/layout.css">
+    <link rel="stylesheet" href="css/help.css">
+    <script src="js/help.js" defer></script>
+    <link rel="stylesheet" href="css/research.css">
+</head>
+<body>
+
+    <div class="app-shell">
+        <nav class="sidebar">
+            <a class="sidebar-brand" href="index.html" title="All projects (start page)" data-i18n-attr="title"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
+            <div class="sidebar-section">
+                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)" data-i18n data-i18n-attr="title">Projects</a>
+                <div id="sidebarActive"></div>
+            </div>
+            <div class="sidebar-section hidden" id="sidebarArchivedSection">
+                <div class="sidebar-label" data-i18n>Archived</div>
+                <div id="sidebarArchived"></div>
+            </div>
+            <div class="sidebar-footer">
+                <div class="hidden" id="sidebarProjectLinks"></div>
+                <a class="sidebar-link" href="index.html" data-i18n>Projects</a>
+                <a class="sidebar-link" href="settings.html" data-i18n>Settings</a>
+            </div>
+        </nav>
+
+        <main class="main-content">
+        <div class="wrap research-page" id="app">
+
+          <header>
+            <h1 data-i18n>Replay of examples</h1>
+            <p class="lede" data-i18n>The same pages translated once more, with different examples taken from your corrections. Each result is compared with your final text using <span class="term" data-term="chrf" tabindex="0">chrF++</span>. Higher means closer to your translation. Terms underlined with dots show a hint when you point at them.</p>
+            <div class="meta" id="meta"></div>
+            <div class="tabs" id="tabs" role="group" aria-label="Project" data-i18n-attr="aria-label" hidden></div>
+            <nav class="jump" id="jump" aria-label="Jump to a section" data-i18n-attr="aria-label">
+              <a href="#about-sec" data-t="#about-sec" data-i18n>About the study</a>
+              <a href="#guide-d" data-t="#guide-d" data-i18n>How to read the numbers</a>
+              <a href="#kpis" data-t="#kpis" data-i18n>Results</a>
+              <a href="#compare-sec" data-t="#compare-sec" data-i18n>Project comparison</a>
+              <a href="#explorer-sec" data-t="#explorer-sec" data-i18n>Bubble explorer</a>
+              <a href="#req-sec" data-t="#req-sec" data-i18n>API requests</a>
+              <a href="#raw-sec" data-t="#raw-sec" data-i18n>Raw data</a>
+              <a href="#tables-sec" data-t="#tables-sec" data-i18n>All numbers</a>
+              <span class="jsep" aria-hidden="true">|</span>
+              <button type="button" class="jbtn" id="fold-all" data-i18n>Fold all</button>
+              <button type="button" class="jbtn" id="unfold-all" data-i18n>Unfold all</button>
+            </nav>
+          </header>
+
+          <section id="about-sec" class="fold" data-fold="about" data-default="open" aria-labelledby="about-h">
+            <div class="sec-head">
+              <h2 id="about-h"><button type="button" class="fold-btn" aria-expanded="true" aria-controls="about-body"><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n>About the study</span></button></h2>
+              <p data-i18n>What the replay_examples.py script does, how the variants A0–A3 differ and which numbers to look at for each question.</p>
+            </div>
+            <div class="sec-body" id="about-body">
+              <div class="cards" style="margin-top:0">
+                <div class="card">
+                  <h3 data-i18n>What this study does</h3>
+                  <p style="font-size:14px" data-i18n>It checks whether examples from your earlier corrections, added to the request, help the model translate closer to how you would translate it yourself.</p>
+                  <ol class="steps">
+                    <li data-i18n>The <code>replay_examples.py</code> script takes the pages you have already reviewed in the app.</li>
+                    <li data-i18n>It translates every page again in several <span class="term" data-term="variants" tabindex="0">variants</span>. The model, prompt, glossary and page context are the same everywhere, and the <span class="term" data-term="temperature" tabindex="0">temperature</span> is 0. The variants differ only in the examples attached to the bubbles.</li>
+                    <li data-i18n>A page sees only corrections made before its first translation, never corrections from the page itself, so the model cannot peek at the answer.</li>
+                    <li data-i18n>Every result is compared with your final text using <span class="term" data-term="chrf" tabindex="0">chrF++</span> (0–100). The conclusion comes from the <span class="term" data-term="pkt" tabindex="0">difference</span> between variants on the same bubbles, not from the value itself.</li>
+                  </ol>
+                  <p class="note" data-i18n>Only <span class="term" data-term="fuzzy" tabindex="0">fuzzy bubbles</span> get examples, as in the app. The raw answer of the model is compared, without the terminology fix (post-edit).</p>
+                </div>
+                <div class="card">
+                  <h3 data-i18n>Variants</h3>
+                  <p class="cap" style="margin-bottom:6px" data-i18n>Each variant is a separate translation of the same pages. Point at a variant's name anywhere on the page to see this description.</p>
+                  <div class="scroll" id="variants-tbl"></div>
+                </div>
+              </div>
+              <div class="card" style="margin-top:16px">
+                <h3 data-i18n>Research questions</h3>
+                <div class="scroll"><table class="tbl wtbl">
+                  <thead><tr><th></th><th data-i18n>Question</th><th data-i18n>Hypothesis</th><th data-i18n>Where to look</th></tr></thead>
+                  <tbody>
+                    <tr><td>P1</td><td data-i18n>How often does the memory have something to suggest?</td><td data-i18n>At the similarity threshold of 0.67 the coverage stays below 10% of bubbles.</td><td data-i18n>The chart “Similarity of the nearest correction”: how many bubbles are in the group “0.67 and more” (<span class="term" data-term="n" tabindex="0">n</span>).</td></tr>
+                    <tr><td>P2</td><td data-i18n>Does an example help, and from what similarity?</td><td data-i18n>H1: the 3 nearest examples are better than none, and the gain grows with similarity.</td><td data-i18n>The <span class="term" data-term="pair:A2|A0" tabindex="0">A2 − A0</span> tile and its <span class="term" data-term="ci" tabindex="0">95% interval</span>, then the same pair in each similarity group.</td></tr>
+                    <tr><td>P3</td><td data-i18n>Does the way examples are chosen matter?</td><td data-i18n>H2: the nearest are better than random ones (H3, optional: “biggest corrections”).</td><td data-i18n>The pair <span class="term" data-term="pair:A2|A1" tabindex="0">A2 − A1</span> in the “All numbers” table (and A3 − A2 if A3 was run).</td></tr>
+                  </tbody>
+                </table></div>
+                <p class="note" data-i18n>Important for P1 and P2: the app adds an example only from a similarity of 0.67, and only when the sentences also share words (<span class="term" data-term="threshold" tabindex="0">word gate</span>). A2 in this study deliberately has neither the threshold nor the gate, and splitting the results by similarity shows what each threshold would give. So the group “0.67 and more” is an upper bound of what the app does, not exactly how it works.</p>
+              </div>
+
+              <details class="sub" id="guide-d" data-fold="guide">
+                <summary><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><h3 style="margin:0" data-i18n>How to read the numbers</h3><small data-i18n>what chrF++, the difference in points, the 95% interval, p, n, TER and similarity mean</small></summary>
+                <div class="sub-body"><div class="guide" id="guide"></div></div>
+              </details>
+
+              <details class="sub" id="gloss-d" data-fold="gloss">
+                <summary><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><h3 style="margin:0" data-i18n>Glossary of terms</h3><small data-i18n>every term from the hints in one place, also JSONL and the files</small></summary>
+                <div class="sub-body"><div id="gloss"></div></div>
+              </details>
+            </div>
+          </section>
+
+          <section id="load" class="fold" data-fold="load" data-default="open" aria-labelledby="load-h">
+            <div class="sec-head">
+              <h2 id="load-h"><button type="button" class="fold-btn" aria-expanded="true" aria-controls="load-body"><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n>Result files</span><span class="fold-n" id="load-n"></span></button></h2>
+              <p data-i18n>The app reads them by itself from the <code id="research-folder">research</code> folder: every <code>replay_…</code> sub-folder is a separate project. When the script has added results, click “Reload the research folder”. Files from elsewhere (e.g. a copy from another computer) can also be dropped anywhere on the page, even when this section is folded.</p>
+            </div>
+            <div class="sec-body" id="load-body">
+            <div class="card">
+              <div class="dz" id="dz">
+                <div class="dz-text"><strong data-i18n>Or drag a project folder or the whole research folder here</strong><span data-i18n>From the research folder every replay_… sub-folder becomes a project with its own tab, and a comparison of the projects appears below. Recognised: summary.json, run_info.json, requests.jsonl, bubbles.jsonl and summary.csv; everything else is skipped. The files are read in this tab, nothing is sent anywhere.</span></div>
+                <div class="dz-btns"><button type="button" class="btn primary" id="reload-btn" data-i18n>Reload the research folder</button><button type="button" class="btn" id="pickdir-btn" data-i18n>Choose a folder</button><button type="button" class="btn" id="pick-btn" data-i18n>Choose files</button></div>
+                <input class="sr" type="file" id="pick" multiple accept=".json,.jsonl,.csv,application/json,text/csv" tabindex="-1" aria-label="Choose files" data-i18n-attr="aria-label">
+                <input class="sr" type="file" id="pickdir" webkitdirectory tabindex="-1" aria-label="Choose a folder" data-i18n-attr="aria-label">
+              </div>
+              <p class="files-cap" id="files-cap"></p>
+              <ul class="files" id="files"></ul>
+              <ul class="notes" id="notes" role="status" aria-live="polite"></ul>
+              <div class="dz-foot" id="dz-foot"></div>
+            </div>
+            </div>
+          </section>
+
+          <div id="banner"></div>
+          <div class="filters" id="filters" role="group" aria-label="Scope and source of the numbers" data-i18n-attr="aria-label"></div>
+          <div class="card readout" id="readout"></div>
+          <div class="kpis" id="kpis"></div>
+
+          <div class="cards" id="charts">
+            <div class="card">
+              <h3 data-i18n>Average chrF++ by variant</h3>
+              <p class="cap" data-i18n>The axis does not start at zero, so the differences can be seen. The vertical line is the A0 level.</p>
+              <div class="plot" id="plot-means"></div>
+              <p class="src" id="src-means"></p>
+            </div>
+            <div class="card">
+              <h3 data-i18n>Difference from A0</h3>
+              <p class="cap" data-i18n>The dot is the average <span class="term" data-term="pkt" tabindex="0">difference per bubble</span>, the line is the <span class="term" data-term="ci" tabindex="0">95% confidence interval</span>. The grey background is the <span class="term" data-term="noise" tabindex="0">model's noise range</span> (A0b − A0): differences inside it cannot be told apart from running the same prompt again. Left of zero = worse than without examples.</p>
+              <div class="plot" id="plot-diff"></div>
+              <p class="src" id="src-diff"></p>
+            </div>
+            <div class="card fit">
+              <h3 data-i18n>Bubble balance</h3>
+              <p class="cap" data-i18n>How many bubbles came out worse, the same and better than in A0 (chrF++ compared bubble by bubble). It shows whether the average is driven by many small changes or by a few big ones. <span class="term" data-term="balance" tabindex="0">How to read it</span></p>
+              <div id="balance"></div>
+              <p class="src" id="src-balance"></p>
+            </div>
+            <div class="card">
+              <h3 data-i18n>Similarity of the nearest correction</h3>
+              <p class="cap" data-i18n>Do examples help more when the memory holds a correction <span class="term" data-term="nearest" tabindex="0">similar to the bubble</span>? Bubbles split by the similarity of the nearest earlier correction; from 0.67 the app would add an example (<span class="term" data-term="threshold" tabindex="0">threshold</span>). Always fuzzy bubbles. Groups below 15 bubbles are too small for conclusions.</p>
+              <div class="legend" id="legend-bins"></div>
+              <div class="plot" id="plot-bins"></div>
+              <p class="src" id="src-bins"></p>
+            </div>
+          </div>
+
+          <section id="compare-sec" class="fold" data-fold="compare" data-default="open" aria-labelledby="cmp-h" hidden>
+            <div class="sec-head">
+              <h2 id="cmp-h"><button type="button" class="fold-btn" aria-expanded="true" aria-controls="cmp-body"><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n>Project comparison</span></button></h2>
+              <p id="cmp-lede"></p>
+            </div>
+            <div class="sec-body" id="cmp-body">
+            <div class="card">
+              <div class="legend" id="legend-cmp"></div>
+              <div class="plot" id="plot-cmp"></div>
+              <p class="src" id="src-cmp"></p>
+              <h3 style="margin-top:18px" data-i18n>Numbers</h3>
+              <div class="scroll" id="tbl-cmp"></div>
+            </div>
+            </div>
+          </section>
+
+          <section id="explorer-sec" class="fold" data-fold="explorer" data-default="open" aria-labelledby="ex-h">
+            <div class="sec-head">
+              <h2 id="ex-h"><button type="button" class="fold-btn" aria-expanded="true" aria-controls="ex-body"><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n>Bubble explorer</span><span class="fold-n" id="ex-n"></span></button></h2>
+              <p data-i18n>The original, your final text and the result of every variant side by side. First the bubbles where the examples changed the result the most. The list scrolls in its own box.</p>
+            </div>
+            <div class="sec-body" id="ex-body">
+              <div id="explorer"></div>
+            </div>
+          </section>
+
+          <section id="req-sec" class="fold" data-fold="req" data-default="closed" aria-labelledby="req-h">
+            <div class="sec-head">
+              <h2 id="req-h"><button type="button" class="fold-btn" aria-expanded="true" aria-controls="req-body"><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n>API requests</span><span class="fold-n" id="req-n"></span></button></h2>
+              <p id="req-lede"></p>
+            </div>
+            <div class="sec-body" id="req-body">
+            <div class="kpis" id="req-kpis"></div>
+            <div class="cards" id="req-cards">
+              <div class="card"><h3 data-i18n>Request size</h3><p class="cap" data-i18n>Average number of characters sent per page.</p><div id="req-payload"></div></div>
+              <div class="card"><h3 data-i18n>Response time</h3><p class="cap" data-i18n>Median, in seconds.</p><div id="req-seconds"></div></div>
+              <div class="card"><h3 data-i18n>Successful requests per day</h3><p class="cap" id="req-days-cap"></p><div id="req-days"></div></div>
+              <div class="card"><h3 data-i18n>Failed attempts</h3><p class="cap" id="req-fail-cap"></p><div id="req-fail"></div></div>
+            </div>
+            </div>
+          </section>
+
+          <section id="raw-sec" class="fold" data-fold="raw" data-default="closed" aria-labelledby="raw-h">
+            <div class="sec-head">
+              <h2 id="raw-h"><button type="button" class="fold-btn" aria-expanded="true" aria-controls="raw-sec-body"><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n>Raw data</span><span class="fold-n" id="raw-n"></span></button></h2>
+              <p data-i18n>Rows from the files, without any calculation. Click a row to see the whole record as JSON. The .jsonl files are <span class="term" data-term="jsonl" tabindex="0">JSON Lines</span>: one record per line.</p>
+            </div>
+            <div class="sec-body" id="raw-sec-body">
+            <div class="card">
+              <div class="fg" id="raw-tabs" role="group" aria-label="File" data-i18n-attr="aria-label"></div>
+              <div class="rtools" id="raw-tools"></div>
+              <div id="raw-body"></div>
+            </div>
+            </div>
+          </section>
+
+          <section id="tables-sec" class="fold" data-fold="tables" data-default="closed" aria-labelledby="tb-h">
+            <div class="sec-head"><h2 id="tb-h"><button type="button" class="fold-btn" aria-expanded="true" aria-controls="tb-body"><svg class="chev" width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i18n>All numbers</span></button></h2><p data-i18n>The same values as in the charts, in tables, for all bubble groups at once.</p></div>
+            <div class="sec-body" id="tb-body">
+            <div class="card">
+              <div class="ex-tools"><button class="btn" id="copy-csv" type="button" data-i18n>Copy as summary.csv</button><span id="copy-msg" role="status" aria-live="polite" style="font-size:13px;color:var(--ink-2)"></span></div>
+              <div id="csv-fallback"></div>
+              <h3 data-i18n>Average chrF++</h3>
+              <div class="scroll" id="tbl-means"></div>
+              <h3 style="margin-top:18px" data-i18n>Paired differences</h3>
+              <p class="cap" style="margin-bottom:6px" data-i18n>A row is a pair of variants in one bubble group. When the 95% interval lies entirely on one side of zero, the difference is clear. The table scrolls in its own box.</p>
+              <div class="scroll tall" id="tbl-pairs"></div>
+            </div>
+            </div>
+          </section>
+
+          <details id="runinfo-d" data-fold="runinfo">
+            <summary data-i18n>Run parameters (run_info.json)</summary>
+            <div class="card" style="margin-top:8px"><dl class="kv" id="runinfo"></dl></div>
+          </details>
+
+          <p class="foot" data-i18n>chrF++ computed as in sacrebleu 2.x (characters up to 6, words up to 2, beta 2). Wilcoxon test as in scipy (zero_method zsplit). The confidence interval is a bootstrap of 2000 samples with a different random generator than the script's, so the ends of the intervals may differ by a fraction of a point. TER is computed only by the score script, so it appears only with summary.json or summary.csv.</p>
+        </div>
+        <div id="tip" role="tooltip" hidden></div>
+        <div class="sr" id="live" role="status" aria-live="polite"></div>
+        </main>
+    </div>
+
+    <script src="js/research-compute.js"></script>
+    <script src="js/research.js"></script>
+    <script type="module">
+        // API bridge for the classic scripts above: api.js stays the one place that knows the backend's address
+        import { api, API_BASE } from "./js/api.js";
+        import { renderSidebar } from "./js/nav.js";
+        window.oktResearchApi = {
+            runs: () => api.system.researchRuns(),
+            fileUrl: (folder, name) => `${API_BASE}/system/research/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`,
+        };
+        window.dispatchEvent(new Event("okt-research-api"));
+        renderSidebar(new URLSearchParams(location.search).get("project"));
+    </script>
+</body>
+</html>

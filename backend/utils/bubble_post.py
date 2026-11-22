@@ -88,3 +88,41 @@ def carry_over(old_bubbles: list[dict], new_bubbles: list[dict]) -> set[str]:
                 pool.pop(i)
                 break
     return carried
+
+
+def keep_typed_bubbles(old_bubbles: list[dict], new_bubbles: list[dict]) -> set[str]:
+    """
+    Re-OCR: bubbles the user TYPED in (manual_text - "Add bubble" with the English text typed because the OCR could not
+    read it, or an own text / translator's note, own_text) have no OCR lines, so the new reading never finds them and
+    they were lost. They are put back as they were (translation, layout, review stamp), at their height in the list;
+    an id already used by the new reading gets the next free number. Returns the ids put back (nothing to translate).
+    Since 2026-11-22.
+    """
+    import copy
+    taken = {b["bubble_id"] for b in new_bubbles}
+    numbers = [int(m.group(1)) for i in taken for m in [re.fullmatch(r"bubble_(\d+)", i)] if m]
+    nxt = max(numbers, default=-1) + 1
+    kept: set[str] = set()
+    for ob in old_bubbles:
+        if not ob.get("manual_text"):
+            continue
+        nb = copy.deepcopy(ob)
+        if nb["bubble_id"] in taken:
+            while f"bubble_{nxt}" in taken:
+                nxt += 1
+            nb["bubble_id"] = f"bubble_{nxt}"
+        taken.add(nb["bubble_id"])
+        cy = _center_y(nb)
+        index = next((i for i, b in enumerate(new_bubbles) if cy is not None and (_center_y(b) or 0) > cy), len(new_bubbles))
+        new_bubbles.insert(index, nb)
+        kept.add(nb["bubble_id"])
+    return kept
+
+
+def _center_y(b: dict) -> float | None:
+    box = b.get("box") or b.get("box_coords")
+    try:
+        ys = [float(p[1]) for p in box]
+        return (min(ys) + max(ys)) / 2
+    except (TypeError, ValueError, IndexError):
+        return None

@@ -8,14 +8,18 @@
 import { api, API_BASE, backendDownHint } from "./api.js";
 import { renderSidebar } from "./nav.js";
 import { askOk, notify, choose } from "./dialogs.js";
+import { attachCombo } from "./combo.js";
+import { ready, _, _n, _h, _el, tr, locale } from "./lang.js";
 import { ACTIONS, SCOPES, currentBindings, loadOverrides, saveOverrides, validateBinding, comboFromEvent,
          formatCombo, normalizeCombo } from "./shortcuts.js";
  
 let appSettings = {};
 
-window.addEventListener("DOMContentLoaded", () => {
+// js/lang.js: the page starts once the language file is in (a DOMContentLoaded listener could miss the event)
+ready.then(() => {
     renderSidebar(null);
     initAppearance();
+    initLanguage();
     initShortcuts();
     initSettingsToc();
     loadSettings();
@@ -50,7 +54,7 @@ const SECTION_STATUS = {
 // fields whose change saves their section (key rows of the translation section are wired in keyRowElement)
 const SECTION_FIELDS = {
     translation: ["translationOnCheckbox", "providerModelGroq", "providerModelGemini", "providerModelCompat",
-                  "temperatureInput", "translationMaxTokensInput", "geminiThinkingInput"],
+                  "temperatureInput", "translationMaxTokensInput", "geminiThinkingInput", "geminiThinkingLevelSelect"],
     memory: ["memoryMinWordsInput", "memorySimilarityInput", "memoryTopKInput", "memoryShortPhraseInput",
              "memoryLexicalInput", "memoryAbRateInput", "memoryStoreApprovedCheckbox", "memoryAbCheckbox",
              "glossaryPosteditCheckbox", "glossarySuggestCheckbox", "matchCaseCheckbox"],
@@ -67,7 +71,7 @@ function sectionStatus(section, text) {
 }
 
 function markDirty(section) {
-    if (!dirtySections.has(section)) sectionStatus(section, "Unsaved changes - saved when you leave the field.");
+    if (!dirtySections.has(section)) sectionStatus(section, _("Unsaved changes - saved when you leave the field."));
     dirtySections.add(section);
     updateUnsavedUi();
 }
@@ -83,8 +87,8 @@ function markClean(section, message) {
 function saveFailed(section, e) {
     const offline = e instanceof TypeError;
     sectionStatus(section, offline
-        ? "Not saved: no answer from the backend (is it running?) - saved by itself as soon as it answers."
-        : `Not saved: ${e.message}`);
+        ? _("Not saved: no answer from the backend (is it running?) - saved by itself as soon as it answers.")
+        : _("Not saved: {error}", { error: e.message }));
     failedSections.set(section, offline ? "offline" : "invalid");
     if (offline) startRetrying();
     updateUnsavedUi();
@@ -184,8 +188,8 @@ function showUnsaved(section = unsavedInPageOrder()[0]) {
 }
 
 const WHY_TEXT = {
-    offline: "no answer from the backend - retrying",
-    invalid: "a value needs fixing - see the card",
+    offline: _("no answer from the backend - retrying"),
+    invalid: _("a value needs fixing - see the card"),
 };
 
 /** the bar at the bottom of the page + the markers in the section list */
@@ -218,10 +222,10 @@ function updateUnsavedUi() {
         document.querySelector(".main-content")?.appendChild(bar);
     }
     const items = unsavedInPageOrder().filter((s) => failedSections.has(s)).map((s) =>
-        `<button type="button" class="link-btn" data-section="${s}" title="Go to this section">${sectionName(s)}</button>`
-        + ` <span class="text-muted">(${WHY_TEXT[failedSections.get(s)]})</span>`);
-    bar.innerHTML = `<strong>Not saved:</strong> <span class="unsaved-list">${items.join(" &middot; ")}</span>
-        <button type="button" data-save-now title="Try to save every section listed here now">Save now</button>`;
+        `<button type="button" class="link-btn" data-section="${s}" title="${_h("Go to this section")}">${escapeHtml(sectionName(s))}</button>`
+        + ` <span class="text-muted">(${escapeHtml(WHY_TEXT[failedSections.get(s)])})</span>`);
+    bar.innerHTML = `<strong>${_h("Not saved:")}</strong> <span class="unsaved-list">${items.join(" &middot; ")}</span>
+        <button type="button" data-save-now title="${_h("Try to save every section listed here now")}">${_h("Save now")}</button>`;
 }
 
 function wireAutosave() {
@@ -244,12 +248,13 @@ function wireAutosave() {
             return;
         }
         const rows = unsavedInPageOrder().map((s) =>
-            `<li><b>${sectionName(s)}</b> - ${failedSections.get(s) === "offline" ? "no answer from the backend (is it running?)" : "a value needs fixing"}</li>`);
+            `<li><b>${escapeHtml(sectionName(s))}</b> - ${failedSections.get(s) === "offline"
+                ? _h("no answer from the backend (is it running?)") : _h("a value needs fixing")}</li>`);
         const { choice } = await choose({
-            title: "Some settings are not saved",
-            html: `<ul>${rows.join("")}</ul><p>Leaving now loses these changes.</p>`,
-            buttons: [{ id: "leave", label: "Leave without saving", danger: true, left: true },
-                      { id: "show", label: "Show me", primary: true }],
+            title: _("Some settings are not saved"),
+            html: `<ul>${rows.join("")}</ul><p>${_h("Leaving now loses these changes.")}</p>`,
+            buttons: [{ id: "leave", label: _("Leave without saving"), danger: true, left: true },
+                      { id: "show", label: _("Show me"), primary: true }],
         });
         if (choice === "leave") {
             leavingOnPurpose = true;
@@ -283,9 +288,8 @@ function settingsNotLoaded(message) {
         const note = document.createElement("div");
         note.id = "settingsOffline";
         note.className = "settings-offline";
-        note.innerHTML = `<strong>Settings could not be loaded</strong> - ${message}. ${backendDownHint()} The cards
-            that are saved there are locked until it answers (nothing typed into them could be saved); this page reloads
-            by itself then. Appearance and keyboard shortcuts work without it.`;
+        note.innerHTML = `<strong>${_h("Settings could not be loaded")}</strong> - ${escapeHtml(message)}. ${backendDownHint()}
+            ${_h("The cards that are saved there are locked until it answers (nothing typed into them could be saved); this page reloads by itself then. Appearance and keyboard shortcuts work without it.")}`;
         document.querySelector(".settings-cards .page-header")?.after(note);
     }
     const poll = setInterval(async () => {
@@ -298,7 +302,7 @@ function settingsNotLoaded(message) {
 }
 
 function savedNow() {
-    return `Saved \u2713 ${new Date().toLocaleTimeString()}`;
+    return _("Saved \u2713 {time}", { time: new Date().toLocaleTimeString(locale()) });
 }
 
 /* ------------------------------ appearance ------------------------------ */
@@ -328,16 +332,20 @@ function initAppearance() {
         </span>`;
 
     const SCHEMES = [
-        { id: "system", label: "System", hint: "Follows the light / dark setting of your OS" },
-        { id: "light", label: "Light", hint: "Always light" },
-        { id: "dark", label: "Dark", hint: "Always dark" },
+        { id: "system", label: _("System"), hint: _("Follows the light / dark setting of your OS") },
+        { id: "light", label: _("Light"), hint: _("Always light") },
+        { id: "dark", label: _("Dark"), hint: _("Always dark") },
     ];
 
     const TINTS = [
-        { id: "off", label: "Off", hint: "Neutral grey surfaces; only the accent color changes" },
-        { id: "subtle", label: "Subtle", hint: "A hint of the theme color in backgrounds and panels (default)" },
-        { id: "strong", label: "Strong", hint: "Backgrounds and panels clearly in the theme color" },
+        { id: "off", label: _("Off"), hint: _("Neutral grey surfaces; only the accent color changes") },
+        { id: "subtle", label: _("Subtle"), hint: _("A hint of the theme color in backgrounds and panels (default)") },
+        { id: "strong", label: _("Strong"), hint: _("Backgrounds and panels clearly in the theme color") },
     ];
+    // palette names and hints come from js/theme.js (marked N_ there)
+    const paletteTitle = (p, look) => escapeHtml(look === "light"
+        ? _("{name} (light theme): {hint}", { name: tr(p.label), hint: tr(p.hint) })
+        : _("{name} (dark theme): {hint}", { name: tr(p.label), hint: tr(p.hint) }));
 
     function render() {
         const scheme = theme.get();
@@ -347,11 +355,11 @@ function initAppearance() {
 
         schemeGrid.innerHTML = SCHEMES.map((s) => `
             <button type="button" class="scheme-card${s.id === scheme ? " selected" : ""}" role="radio"
-                    aria-checked="${s.id === scheme}" data-scheme="${s.id}" title="${s.hint}">
+                    aria-checked="${s.id === scheme}" data-scheme="${s.id}" title="${escapeHtml(s.hint)}">
                 <span class="scheme-preview${s.id === "system" ? " split" : ""}">
                     ${s.id === "system" ? mock("light", light) + mock("dark", dark) : mock(s.id, s.id === "light" ? light : dark)}
                 </span>
-                <span class="scheme-label">${s.label}</span>
+                <span class="scheme-label">${escapeHtml(s.label)}</span>
             </button>`).join("");
 
         for (const [look, grid] of Object.entries(grids)) {
@@ -359,15 +367,15 @@ function initAppearance() {
             grid.innerHTML = theme.palettes.map((p) => `
                 <button type="button" class="palette-tile${p.id === chosen ? " selected" : ""}" role="radio"
                         aria-checked="${p.id === chosen}" data-palette-id="${p.id}" data-look="${look}"
-                        title="${p.label} (${look}): ${p.hint}">
+                        title="${paletteTitle(p, look)}">
                     <span class="palette-swatch" data-theme="${look}"${paletteAttr(p.id)}></span>
-                    <span class="palette-label">${p.label}</span>
+                    <span class="palette-label">${escapeHtml(tr(p.label))}</span>
                 </button>`).join("");
         }
 
         tintSwitch.innerHTML = TINTS.map((t) => `
             <button type="button" class="${t.id === tint ? "selected" : ""}" role="radio" aria-checked="${t.id === tint}"
-                    data-tint="${t.id}" title="${t.hint}">${t.label}</button>`).join("");
+                    data-tint="${t.id}" title="${escapeHtml(t.hint)}">${escapeHtml(t.label)}</button>`).join("");
     }
 
     schemeGrid.addEventListener("click", (e) => {
@@ -384,6 +392,126 @@ function initAppearance() {
     });
     theme.onChange(render);   // sidebar toggle, OS switch, another tab
     render();
+}
+
+/* ------------------------------ language ------------------------------ */
+
+/**
+ * Appearance > Language: which language file the pages load (js/i18n.js reads the choice from localStorage
+ * "okt-lang" when a page opens - this one too, so a change shows after a reload), the built-in and the user's own
+ * files with how many texts they have (GET /system/lang), a new file made from the list of texts, and
+ * "Add N missing texts" for a file of the user's that is older than the app's list.
+ */
+const LANG_PREF_KEY = "okt-lang";              // = PREF_KEY of js/i18n.js
+const LANG_CODE_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+
+function langPref() {
+    try { return localStorage.getItem(LANG_PREF_KEY) || "en"; } catch { return "en"; }
+}
+
+function initLanguage() {
+    const select = document.getElementById("langSelect");
+    const list = document.getElementById("langList");
+    const status = document.getElementById("langStatus");
+    if (!select || !list) return;
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    let data = null;
+
+    function fillSelect() {
+        const current = langPref();
+        const langs = (data && data.languages) || [];
+        const options = [{ code: "en", label: "English" }]
+            .concat(langs.filter((l) => !l.error || l.translated).map((l) => ({ code: l.code, label: `${l.language} (${l.code})` })));
+        if (!options.some((o) => o.code === current)) options.push({ code: current, label: _("{code} - no such file any more", { code: current }) });
+        select.innerHTML = options.map((o) =>
+            `<option value="${esc(o.code)}"${o.code === current ? " selected" : ""}>${esc(o.label)}</option>`).join("");
+    }
+
+    function fillList() {
+        if (!data) return;
+        const total = data.total;
+        list.innerHTML = [`<li><span class="lang-name">English</span><span class="lang-meta">${_h("the app's own language - all texts")}</span></li>`]
+            .concat(data.languages.map((l) => {
+                const parts = [];
+                if (l.builtin) parts.push(_h("built in, {n} of {total} texts", { n: l.translated, total }));
+                if (l.user_file) {
+                    const own = l.user_translated ?? 0;
+                    const file = `${esc(l.code)}.json`;
+                    parts.push(l.builtin ? _h("your file {file} on top ({n} of its texts)", { file, n: own })
+                        : _h("your file {file}, {n} of {total} texts", { file, n: own, total }));
+                }
+                const missing = l.user_file && !l.error ? total - (l.user_translated ?? 0) : 0;
+                return `<li><span class="lang-name">${esc(l.language)} (${esc(l.code)})</span>
+                    <span class="lang-meta">${parts.join(" · ")}</span>
+                    ${l.user_file ? `<button type="button" data-lang-show="${esc(l.user_file)}" title="${esc(l.user_file)}">${_h("Show file")}</button>` : ""}
+                    ${missing > 0 ? `<button type="button" data-lang-fill="${esc(l.code)}" title="${_h("Adds the texts of the app that your file does not have yet, with empty values to translate (the file is kept as .bak first). Texts already in the file stay as they are.")}">${_h("Add missing texts")}</button>` : ""}
+                    ${l.error ? `<span class="lang-error">${esc(l.error)}</span>` : ""}</li>`;
+            })).join("");
+    }
+
+    async function load() {
+        try {
+            data = await api.system.languages();
+        } catch (e) {
+            data = null;
+            list.innerHTML = `<li><span class="lang-error">${_h("The language files could not be listed: {error}", { error: esc(e.message) })}</span></li>`;
+        }
+        fillSelect();
+        fillList();
+    }
+
+    select.addEventListener("change", () => {
+        const code = select.value;
+        try {
+            if (code === "en") localStorage.removeItem(LANG_PREF_KEY);
+            else localStorage.setItem(LANG_PREF_KEY, code);
+        } catch { /* storage blocked: nothing to keep */ }
+        status.textContent = _("Saved - pages opened from now on use it (this one after a reload, F5).");
+    });
+
+    list.addEventListener("click", async (e) => {
+        const show = e.target.closest("[data-lang-show]");
+        const fill = e.target.closest("[data-lang-fill]");
+        try {
+            if (show) await api.system.openPath(show.dataset.langShow);
+            if (fill) {
+                const res = await api.system.languageFill(fill.dataset.langFill);
+                const file = `${fill.dataset.langFill}.json`;
+                status.textContent = res.added
+                    ? _n(res.added, "Added {n} empty text to {file} - translate it there.", "Added {n} empty texts to {file} - translate them there.", { file })
+                    : _("Nothing was missing.");
+                await load();
+            }
+        } catch (err) {
+            notify(_("Couldn't do that: {error}", { error: err.message }));
+        }
+    });
+
+    document.getElementById("langCreateBtn")?.addEventListener("click", async () => {
+        const name = document.getElementById("langNameInput").value.trim();
+        const code = document.getElementById("langCodeInput").value.trim();
+        if (!name) { notify(_("Give the language's name, as its speakers write it (e.g. Čeština).")); return; }
+        if (!LANG_CODE_RE.test(code)) { notify(_("A language code is 2-3 small letters, optionally with a region: cs, de, pt-BR, zh-Hant.")); return; }
+        try {
+            const res = await api.system.languageCreate(code, name, null);
+            status.textContent = _n(res.texts, "Created {file} with {n} text.", "Created {file} with {n} texts.", { file: `${code}.json` });
+            await load();
+            await api.system.openPath(res.path).catch(() => {});
+        } catch (err) {
+            notify(_("Couldn't create the file: {error}", { error: err.message }));
+        }
+    });
+
+    document.getElementById("langFolderBtn")?.addEventListener("click", async () => {
+        try {
+            await api.system.languageFolder();
+        } catch (err) {
+            notify(_("Couldn't open: {error}", { error: err.message }));
+        }
+    });
+
+    fillSelect();
+    load();
 }
 
 /* ------------------------------ keyboard shortcuts ------------------------------ */
@@ -407,14 +535,15 @@ function initShortcuts() {
             const custom = Object.prototype.hasOwnProperty.call(overrides, a.id);
             return `
             <div class="shortcut-row${capturing === a.id ? " capturing" : ""}">
-                <span class="shortcut-label">${a.label}</span>
-                <span class="shortcut-scope text-muted">${SCOPES[a.scope]}${a.whileTyping ? ", also while typing" : ""}</span>
-                <span class="shortcut-key">${capturing === a.id ? "Press keys... (Esc cancels, Backspace = no key)" : combo ? `<kbd>${formatCombo(combo)}</kbd>` : '<span class="text-muted">no key</span>'}${custom ? ' <span class="badge" title="Changed from the default">custom</span>' : ""}</span>
+                <span class="shortcut-label">${escapeHtml(tr(a.label))}</span>
+                <span class="shortcut-scope text-muted">${escapeHtml(tr(SCOPES[a.scope]))}${a.whileTyping
+                    ? `<br><span class="shortcut-typing" title="${_h("Works even while the cursor is in a text field (e.g. the translation box) - that is why it needs Ctrl or Alt")}">${_h("also works in text fields")}</span>` : ""}</span>
+                <span class="shortcut-key">${capturing === a.id ? _h("Press keys... (Esc cancels, Backspace = no key)") : combo ? `<kbd>${escapeHtml(formatCombo(combo))}</kbd>` : `<span class="text-muted">${_h("no key")}</span>`}${custom ? ` <span class="badge" title="${_h("Changed from the default")}">${_h("custom")}</span>` : ""}</span>
                 <span class="shortcut-actions">
-                    <button type="button" data-change="${a.id}">${capturing === a.id ? "Cancel" : "Change"}</button>
-                    <button type="button" data-default="${a.id}" ${custom ? "" : "disabled"} title="Back to ${formatCombo(a.keys)}">Default</button>
+                    <button type="button" data-change="${a.id}">${capturing === a.id ? _h("Cancel") : _h("Change")}</button>
+                    <button type="button" data-default="${a.id}" ${custom ? "" : "disabled"} title="${_h("Back to {key}", { key: escapeHtml(formatCombo(a.keys)) })}">${_h("Default")}</button>
                 </span>
-                ${errorFor === a.id ? `<span class="shortcut-error">${error}</span>` : ""}
+                ${errorFor === a.id ? `<span class="shortcut-error">${escapeHtml(error)}</span>` : ""}
             </div>`;
         }).join("");
     }
@@ -440,7 +569,7 @@ function initShortcuts() {
         capturing = null;
         store(id, combo);
         render();
-        status.textContent = `${savedNow()} - applies to pages opened from now on`;
+        status.textContent = `${savedNow()} - ${_("applies to pages opened from now on")}`;
     }, true);
 
     list.addEventListener("click", (e) => {
@@ -453,17 +582,17 @@ function initShortcuts() {
             const id = def.dataset.default;
             const action = ACTIONS.find((a) => a.id === id);
             const check = validateBinding(id, action.keys, { ...currentBindings(), [id]: "" });
-            if (!check.ok) { render(id, `${check.error} - change that one first`); return; }
+            if (!check.ok) { render(id, _("{error} - change that one first", { error: check.error })); return; }
             store(id, action.keys);
             render();
         }
     });
     document.getElementById("resetShortcutsBtn").addEventListener("click", async () => {
-        if (!(await askOk("Put every keyboard shortcut back to its default?", { ok: "Reset all" }))) return;
+        if (!(await askOk(_("Put every keyboard shortcut back to its default?"), { ok: _("Reset all") }))) return;
         saveOverrides({});
         capturing = null;
         render();
-        status.textContent = "All shortcuts are back to their defaults";
+        status.textContent = _("All shortcuts are back to their defaults");
     });
 
     // Export / Import: the shortcuts live in this browser (localStorage), so Backup cannot carry them
@@ -477,7 +606,9 @@ function initShortcuts() {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         const n = Object.keys(data.shortcuts).length;
-        status.textContent = n ? `Exported ${n} changed shortcut(s) - the others are defaults` : "Exported - all shortcuts are defaults";
+        status.textContent = n
+            ? _n(n, "Exported {n} changed shortcut - the others are defaults", "Exported {n} changed shortcuts - the others are defaults")
+            : _("Exported - all shortcuts are defaults");
     });
     const fileInput = document.getElementById("importShortcutsFile");
     document.getElementById("importShortcutsBtn")?.addEventListener("click", () => fileInput?.click());
@@ -488,7 +619,7 @@ function initShortcuts() {
         try {
             const data = JSON.parse(await file.text());
             const incoming = data && typeof data.shortcuts === "object" ? data.shortcuts : null;
-            if (!incoming || data.kind !== "shortcuts") throw new Error("not a shortcuts file from Export");
+            if (!incoming || data.kind !== "shortcuts") throw new Error(_("not a shortcuts file from Export"));
             // every key is checked against the whole imported set: a collision or a browser key falls back to the default
             const candidate = {};
             for (const [id, combo] of Object.entries(incoming)) {
@@ -500,16 +631,18 @@ function initShortcuts() {
             for (const [id, combo] of Object.entries(candidate)) {
                 const check = validateBinding(id, combo, { ...merged, [id]: "" });
                 if (check.ok) accepted[id] = combo;
-                else rejected.push(`${ACTIONS.find((a) => a.id === id).label}: ${check.error}`);
+                else rejected.push(`${tr(ACTIONS.find((a) => a.id === id).label)}: ${check.error}`);
             }
-            if (!(await askOk(`Replace your shortcuts with the ${Object.keys(accepted).length} from "${file.name}"?`
-                + (rejected.length ? `\n\nKept at default (${rejected.length}):\n${rejected.join("\n")}` : ""), { ok: "Replace" }))) return;
+            const count = Object.keys(accepted).length;
+            if (!(await askOk(_n(count, "Replace your shortcuts with the {n} from \"{file}\"?", "Replace your shortcuts with the {n} from \"{file}\"?", { file: file.name })
+                + (rejected.length ? `\n\n${_("Kept at default ({n}):", { n: rejected.length })}\n${rejected.join("\n")}` : ""), { ok: _("Replace") }))) return;
             saveOverrides(accepted);
             capturing = null;
             render();
-            status.textContent = `Imported ${Object.keys(accepted).length} shortcut(s)${rejected.length ? `, ${rejected.length} kept at default` : ""}`;
+            status.textContent = _n(count, "Imported {n} shortcut", "Imported {n} shortcuts")
+                + (rejected.length ? _("; kept at default: {n}", { n: rejected.length }) : "");
         } catch (e) {
-            status.textContent = `Not imported: ${e.message}`;
+            status.textContent = _("Not imported: {error}", { error: e.message });
         }
     });
     render();
@@ -529,7 +662,7 @@ function initSettingsToc() {
     if (!toc || !scroller || !cards.length) return;
 
     const slug = (text) => text.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    toc.innerHTML = `<div class="settings-toc-title">On this page</div>`;
+    toc.innerHTML = `<div class="settings-toc-title">${_h("On this page")}</div>`;
     // heading text without its "?" help button (.help-q) - the button's own text must not end up in the list
     const headingText = (h2) => {
         const copy = h2.cloneNode(true);
@@ -595,8 +728,8 @@ async function loadSettings() {
         document.getElementById("glossarySuggestCheckbox").checked = appSettings.glossary_suggest_on_save !== false;
         document.getElementById("matchCaseCheckbox").checked = appSettings.translation_match_case !== false;
         document.getElementById("ignorePatternsInput").value = (appSettings.ocr_ignore_patterns || []).join("\n");
-        document.getElementById("appVersionLabel").textContent = appSettings.app_version || "unknown";
-        document.getElementById("settingsPathLabel").textContent = appSettings.settings_path || "unknown";
+        document.getElementById("appVersionLabel").textContent = appSettings.app_version || _("unknown");
+        document.getElementById("settingsPathLabel").textContent = appSettings.settings_path || _("unknown");
         renderIgnoreTools();
         fillTranslationForm();
         document.getElementById("ocrTextfixCheckbox").checked = appSettings.ocr_textfix !== false;
@@ -619,18 +752,18 @@ async function loadSettings() {
         settingsLoaded = true;
         Object.keys(SECTION_STATUS).forEach((section) => markClean(section));
     } catch (e) {
-        document.getElementById("currentWorkspacePath").textContent = `Error: ${e.message}`;
+        document.getElementById("currentWorkspacePath").textContent = _("Error: {error}", { error: e.message });
         settingsLoaded = false;
-        settingsNotLoaded(e instanceof TypeError ? "no answer from the backend" : e.message);
+        settingsNotLoaded(e instanceof TypeError ? _("no answer from the backend") : e.message);
     }
 }
  
 document.getElementById("copyWorkspaceBtn").addEventListener("click", async () => {
     try {
         await navigator.clipboard.writeText(appSettings.app_root_dir || "");
-        flashStatus("Path copied.");
+        flashStatus(_("Path copied."));
     } catch {
-        flashStatus("Couldn't copy - copy it manually.");
+        flashStatus(_("Couldn't copy - copy it manually."));
     }
 });
  
@@ -662,13 +795,13 @@ document.getElementById("memoryAbCheckbox").addEventListener("change", updateAbD
 document.getElementById("showSettingsPathBtn")?.addEventListener("click", (e) => {
     const label = document.getElementById("settingsPathLabel");
     const shown = label.classList.toggle("hidden") === false;
-    e.target.textContent = shown ? "Hide path" : "Show path";
+    e.target.textContent = shown ? _("Hide path") : _("Show path");
 });
 document.getElementById("openSettingsFolderBtn")?.addEventListener("click", async () => {
     try {
         await api.system.openPath(appSettings.settings_path);
     } catch (e) {
-        notify(`Couldn't open: ${e.message}`);
+        notify(_("Couldn't open: {error}", { error: e.message }));
     }
 });
 
@@ -680,6 +813,31 @@ if (sourceChangeSelect) {
     if (!sourceChangeSelect.value) sourceChangeSelect.value = "ask";
     sourceChangeSelect.addEventListener("change", () => {
         try { localStorage.setItem(SOURCE_CHANGE_KEY, sourceChangeSelect.value); } catch { /* private mode */ }
+    });
+}
+
+/* Settings > About: an OpenKeyTranslate shortcut on the Windows desktop (POST /system/desktop-shortcut) */
+document.getElementById("desktopShortcutBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+        await api.system.desktopShortcut();
+        notify(_("The shortcut \"OpenKeyTranslate\" is on your desktop now."));
+    } catch (err) {
+        notify(_("Couldn't create the shortcut: {error}", { error: err.message }));
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+/* "Translate page" in the editor: ask what to translate, or the remembered answer (same key as js/editor.js) */
+const RETRANSLATE_SCOPE_KEY = "okt-retranslate-scope";
+const retranslateScopeSelect = document.getElementById("retranslateScopeSelect");
+if (retranslateScopeSelect) {
+    try { retranslateScopeSelect.value = localStorage.getItem(RETRANSLATE_SCOPE_KEY) || "ask"; } catch { /* private mode */ }
+    if (!retranslateScopeSelect.value) retranslateScopeSelect.value = "ask";
+    retranslateScopeSelect.addEventListener("change", () => {
+        try { localStorage.setItem(RETRANSLATE_SCOPE_KEY, retranslateScopeSelect.value); } catch { /* private mode */ }
     });
 }
 
@@ -700,8 +858,11 @@ function renderChangelog(md, installed) {
         const m = title.match(/^\[([^\]]+)\](.*)$/);
         if (!m) return escapeHtml(title);
         const [, version, rest] = m;
-        if (/unreleased/i.test(version)) return `Not released yet <span class="text-muted">- changes after ${escapeHtml(installed || "the last version")}</span>`;
-        return `Version ${escapeHtml(version)}<span class="text-muted">${escapeHtml(rest)}</span>${version === installed ? ' <span class="changelog-you">your version</span>' : ""}`;
+        if (/unreleased/i.test(version)) {
+            return `${_h("Not released yet")} <span class="text-muted">- ${_h("changes after {version}", { version: escapeHtml(installed || _("the last version")) })}</span>`;
+        }
+        return `${_h("Version {version}", { version: escapeHtml(version) })}<span class="text-muted">${escapeHtml(rest)}</span>`
+            + (version === installed ? ` <span class="changelog-you">${_h("your version")}</span>` : "");
     };
     intro = intro.join("\n").trim();
     return (intro ? `<div class="text-muted">${renderChangelogBody(intro)}</div>` : "")
@@ -745,27 +906,27 @@ document.getElementById("changelogBtn")?.addEventListener("click", async () => {
     try {
         data = await api.system.changelog();
     } catch (e) {
-        notify(`Couldn't load the changelog: ${e.message}`);
+        notify(_("Couldn't load the changelog: {error}", { error: e.message }));
         return;
     }
-    const { choose } = await import("./dialogs.js");
+    // the changelog itself is written in English (CHANGELOG.md of the program) - only the frame is translated
     await choose({
-        title: `What's new - you have version ${data.version}`,
+        title: _("What's new - you have version {version}", { version: data.version }),
         html: `<div class="changelog-body">${renderChangelog(data.text, data.version)}</div>`,
-        buttons: [{ id: "close", label: "Close", primary: true }],
+        buttons: [{ id: "close", label: _("Close"), primary: true }],
         width: "min(820px, 94vw)",
     });
 });
 
 /* OCR: ignored text - ready patterns (a click adds the line) and a tester that runs the lines on a sample text */
 const IGNORE_PRESETS = [
-    { label: "Site addresses (.com, .net ...)", pattern: "\\b[\\w-]+\\.(?:com|net|org|gg|io)\\b",     // = the default line
+    { label: _("Site addresses (.com, .net ...)"), pattern: "\\b[\\w-]+\\.(?:com|net|org|gg|io)\\b",     // = the default line
       example: "READ AT MANGASITE.COM" },
-    { label: "Links with www / http", pattern: "(?:https?://|www\\.)\\S+", example: "www.example.org/manga" },
+    { label: _("Links with www / http"), pattern: "(?:https?://|www\\.)\\S+", example: "www.example.org/manga" },
     { label: "Discord / Patreon / Ko-fi", pattern: "\\b(?:discord|patreon|ko-fi|kofi)\\b", example: "JOIN OUR DISCORD" },
-    { label: "Scanlation credits", pattern: "\\b(?:scan(?:lat(?:ion|ed))?|translat(?:ed|ion|or)|clean(?:ed|er)|typeset(?:ter)?|proofread(?:er)?|raws?)\\s*(?:by|:)",
+    { label: _("Scanlation credits"), pattern: "\\b(?:scan(?:lat(?:ion|ed))?|translat(?:ed|ion|or)|clean(?:ed|er)|typeset(?:ter)?|proofread(?:er)?|raws?)\\s*(?:by|:)",
       example: "TRANSLATED BY: TEAM X" },
-    { label: "Only numbers (page numbers)", pattern: "^\\W*\\d+\\W*$", example: "- 12 -" },
+    { label: _("Only numbers (page numbers)"), pattern: "^\\W*\\d+\\W*$", example: "- 12 -" },
 ];
 
 function ignoreLines() {
@@ -777,10 +938,12 @@ function renderIgnoreTools() {
     if (!box) return;
     const lines = ignoreLines();
     // a ready pattern is a switch: + adds its line, a second click (✓) takes the line out again
-    box.innerHTML = `<span class="text-muted" style="font-size:12px; align-self:center;">Ready patterns:</span>` + IGNORE_PRESETS.map((p, i) => {
+    box.innerHTML = `<span class="text-muted" style="font-size:12px; align-self:center;">${_h("Ready patterns:")}</span>` + IGNORE_PRESETS.map((p, i) => {
         const on = lines.includes(p.pattern);
+        const title = (on ? _("In the list - click to take it out again: {pattern} - e.g. drops \"{example}\"", p)
+            : _("Click to add: {pattern} - e.g. drops \"{example}\"", p));
         return `<button type="button" data-preset="${i}" class="${on ? "is-on" : ""}" aria-pressed="${on}"
-            title="${on ? "In the list - click to take it out again" : "Click to add"}: ${escapeHtml(p.pattern)} - e.g. drops &quot;${escapeHtml(p.example)}&quot;">${on ? "✓ " : "+ "}${escapeHtml(p.label)}</button>`;
+            title="${escapeHtml(title)}">${on ? "✓ " : "+ "}${escapeHtml(p.label)}</button>`;
     }).join("");
     testIgnore();
 }
@@ -802,10 +965,10 @@ function testIgnore() {
     });
     out.className = text ? (hit ? "hit" : "miss") : "text-muted";
     // the result in words: a bubble with this text would be dropped (and by which line) or translated as usual
-    out.textContent = !text ? (bad.length ? `Line not understood: ${bad[0]}` : "")
-        : hit ? `A bubble with this text would be dropped (not translated) - because of the line ${hit}`
-            : "A bubble with this text would be translated - no line catches it";
-    if (text && bad.length) out.textContent += ` (not understood: ${bad[0]})`;
+    out.textContent = !text ? (bad.length ? _("Line not understood: {line}", { line: bad[0] }) : "")
+        : hit ? _("A bubble with this text would be dropped (not translated) - because of the line {line}", { line: hit })
+            : _("A bubble with this text would be translated - no line catches it");
+    if (text && bad.length) out.textContent += ` ${_("(not understood: {line})", { line: bad[0] })}`;
 }
 
 document.getElementById("ignorePresets")?.addEventListener("click", (e) => {
@@ -831,13 +994,12 @@ document.getElementById("changeWorkspaceBtn").addEventListener("click", async ()
     if (!data.path) return;
  
     // three answers - with confirm() "Cancel" meant "switch, but do not move", not "cancel"
-    const { choose } = await import("./dialogs.js");
     const { choice } = await choose({
-        title: "Move your data to the new folder?",
-        html: `<p>New workspace folder: <code>${escapeHtml(data.path)}</code></p>
-            <p><b>Move the data</b>: projects and the database go there with you. <b>Only switch</b>: the app starts with
-            whatever is in that folder (empty for a new one); your current data stays where it is.</p>`,
-        buttons: [{ id: "switch", label: "Only switch" }, { id: "move", label: "Move the data", primary: true }],
+        title: _("Move your data to the new folder?"),
+        html: `<p>${_h("New workspace folder: {path}", { path: `<code>${escapeHtml(data.path)}</code>` })}</p>
+            <p>${_h("{move}: projects and the database go there with you. {switch}: the app starts with whatever is in that folder (empty for a new one); your current data stays where it is.",
+                { move: `<b>${_h("Move the data")}</b>`, switch: `<b>${_h("Only switch")}</b>` })}</p>`,
+        buttons: [{ id: "switch", label: _("Only switch") }, { id: "move", label: _("Move the data"), primary: true }],
     });
     if (!choice) return;
     const payload = { ...appSettings, app_root_dir: data.path, migrate_data: choice === "move" };
@@ -847,19 +1009,19 @@ document.getElementById("changeWorkspaceBtn").addEventListener("click", async ()
         flashStatus(result.message);
         loadSettings();
     } catch (e) {
-        flashStatus(`Failed: ${e.message}`);
+        flashStatus(_("Failed: {error}", { error: e.message }));
     }
 });
- 
+
 document.getElementById("resetWorkspaceBtn").addEventListener("click", async () => {
-    if (!(await askOk("Reset to the default AppData location? All project data will be moved there.", { ok: "Move to the default" }))) return;
- 
+    if (!(await askOk(_("Reset to the default AppData location? All project data will be moved there."), { ok: _("Move to the default") }))) return;
+
     try {
         const result = await api.settings.resetToDefault();
         flashStatus(result.message);
         loadSettings();
     } catch (e) {
-        flashStatus(`Failed: ${e.message}`);
+        flashStatus(_("Failed: {error}", { error: e.message }));
     }
 });
  
@@ -875,16 +1037,16 @@ async function saveMemorySettings() {
     const threshold = parseFloat(document.getElementById("memorySimilarityInput").value);
     const topK = parseInt(document.getElementById("memoryTopKInput").value, 10);
     const shortMax = parseInt(document.getElementById("memoryShortPhraseInput").value, 10);
-    if (!Number.isFinite(words) || words < 0) { status.textContent = "Not saved: min words must be >= 0."; return false; }
-    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) { status.textContent = "Not saved: threshold must be 0.0-1.0."; return false; }
-    if (!Number.isFinite(topK) || topK < 1) { status.textContent = "Not saved: Top-K must be >= 1."; return false; }
-    if (!Number.isFinite(shortMax) || shortMax < 0) { status.textContent = "Not saved: short phrase limit must be >= 0."; return false; }
+    if (!Number.isFinite(words) || words < 0) { status.textContent = _("Not saved: min words must be >= 0."); return false; }
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) { status.textContent = _("Not saved: threshold must be 0.0-1.0."); return false; }
+    if (!Number.isFinite(topK) || topK < 1) { status.textContent = _("Not saved: Top-K must be >= 1."); return false; }
+    if (!Number.isFinite(shortMax) || shortMax < 0) { status.textContent = _("Not saved: short phrase limit must be >= 0."); return false; }
     const lexical = parseInt(document.getElementById("memoryLexicalInput").value, 10);
     const abRate = parseFloat(document.getElementById("memoryAbRateInput").value);
-    if (!Number.isFinite(lexical) || lexical < 0 || lexical > 100) { status.textContent = "Not saved: word overlap must be 0-100."; return false; }
-    if (!Number.isFinite(abRate) || abRate < 0 || abRate > 1) { status.textContent = "Not saved: A/B sample rate must be 0.0-1.0."; return false; }
+    if (!Number.isFinite(lexical) || lexical < 0 || lexical > 100) { status.textContent = _("Not saved: word overlap must be 0-100."); return false; }
+    if (!Number.isFinite(abRate) || abRate < 0 || abRate > 1) { status.textContent = _("Not saved: A/B sample rate must be 0.0-1.0."); return false; }
     try {
-        const result = await api.settings.updateMemory({
+        await api.settings.updateMemory({
             memory_min_words: words,
             memory_similarity_threshold: threshold,
             memory_top_k: topK,
@@ -897,7 +1059,8 @@ async function saveMemorySettings() {
             glossary_suggest_on_save: document.getElementById("glossarySuggestCheckbox").checked,
             translation_match_case: document.getElementById("matchCaseCheckbox").checked,
         });
-        markClean("memory", `${savedNow()} - ${result.message}`);
+        // the page's own words instead of the backend's message (messages of the backend stay English)
+        markClean("memory", `${savedNow()} - ${_("memory settings saved and applied.")}`);
         return true;
     } catch (e) {
         return saveFailed("memory", e);
@@ -910,8 +1073,10 @@ async function saveIgnorePatterns() {
     const patterns = document.getElementById("ignorePatternsInput").value
         .split("\n").map((line) => line.trim()).filter(Boolean);
     try {
-        const result = await api.settings.updateIgnorePatterns({ patterns });
-        markClean("ignore", `${savedNow()} - ${result.message}`);
+        await api.settings.updateIgnorePatterns({ patterns });
+        markClean("ignore", `${savedNow()} - ${_n(patterns.length,
+            "{n} pattern. Applies to pages processed from now on (Re-OCR for existing pages).",
+            "{n} patterns. Applies to pages processed from now on (Re-OCR for existing pages).")}`);
         return true;
     } catch (e) {
         return saveFailed("ignore", e);
@@ -924,16 +1089,16 @@ document.getElementById("openLogFolderBtn").addEventListener("click", async () =
     try {
         await api.system.openPath(appSettings.log_file_path);
     } catch (e) {
-        notify(`Couldn't open log file: ${e.message}`);
+        notify(_("Couldn't open log file: {error}", { error: e.message }));
     }
 });
- 
+
 document.getElementById("openDbFolderBtn").addEventListener("click", async () => {
     if (!appSettings.database_path) return;
     try {
         await api.system.openPath(appSettings.database_path);
     } catch (e) {
-        notify(`Couldn't open database file: ${e.message}`);
+        notify(_("Couldn't open database file: {error}", { error: e.message }));
     }
 });
  
@@ -941,7 +1106,7 @@ document.getElementById("openDbFolderBtn").addEventListener("click", async () =>
 document.getElementById("viewLogBtn").addEventListener("click", async (e) => {
     const block = document.getElementById("logViewerBlock");
     const shown = block.classList.toggle("hidden") === false;
-    e.currentTarget.textContent = shown ? "Hide log" : "View recent";   // the button says what a click does now
+    e.currentTarget.textContent = shown ? _("Hide log") : _("View recent");   // the button says what a click does now
     if (shown) await refreshLogViewer();
 });
 document.getElementById("logErrorsOnlyCheckbox").addEventListener("change", refreshLogViewer);
@@ -959,14 +1124,14 @@ function newestFirst(lines) {
 async function refreshLogViewer() {
     const errorsOnly = document.getElementById("logErrorsOnlyCheckbox").checked;
     const content = document.getElementById("logViewerContent");
-    content.textContent = "Loading...";
+    content.textContent = _("Loading...");
     try {
         const result = await api.system.tailLog(200, errorsOnly);
         // newest first: what just happened is what you look for (a multi-line entry - a traceback - keeps its own order)
-        content.textContent = result.lines.length ? newestFirst(result.lines).join("\n") : "(no matching log lines)";
+        content.textContent = result.lines.length ? newestFirst(result.lines).join("\n") : _("(no matching log lines)");
         content.scrollTop = 0;
     } catch (e) {
-        content.textContent = `Couldn't load log: ${e.message}`;
+        content.textContent = _("Couldn't load log: {error}", { error: e.message });
     }
 }
  
@@ -1012,8 +1177,10 @@ function defaultModel(provider) {
  */
 function setModelHint(input, provider) {
     const model = defaultModel(provider);
-    input.placeholder = model || "model";
-    input.title = `Model for this key only. Empty = the ${providerLabel(provider)} default model set below${model ? ` (now ${model})` : ""}. Click to pick from the list, or type any name.`;
+    input.placeholder = model || _("model");
+    input.title = model
+        ? _("Model for this key only. Empty = the {provider} default model set below (now {model}). Click to pick from the list, or type any name.", { provider: providerLabel(provider), model })
+        : _("Model for this key only. Empty = the {provider} default model set below. Click to pick from the list, or type any name.", { provider: providerLabel(provider) });
 }
 
 function keyId(row) {
@@ -1022,9 +1189,9 @@ function keyId(row) {
 
 /** Why a row cannot be used ("" = fine) - the same rules as services/providers.unusable_reason. */
 function rowProblem(row) {
-    if (!(row.model.trim() || defaultModel(row.provider))) return "no model";
-    if (row.provider === "openai_compat") return row.base_url.trim() ? "" : "no server address";
-    return row.api_key.trim() ? "" : "no key";
+    if (!(row.model.trim() || defaultModel(row.provider))) return _("no model");
+    if (row.provider === "openai_compat") return row.base_url.trim() ? "" : _("no server address");
+    return row.api_key.trim() ? "" : _("no key");
 }
 
 function fillTranslationForm() {
@@ -1034,8 +1201,8 @@ function fillTranslationForm() {
         const input = document.getElementById(PROVIDER_MODEL_INPUT[name]);
         if (input) input.value = providers[name]?.model || "";
     }
-    fillDatalist("modelsGroq", providerInfo.groq?.models || []);
-    fillDatalist("modelsGemini", providerInfo.gemini?.models || []);
+    attachDefaultModelCombo("groq");
+    attachDefaultModelCombo("gemini");
     const presets = document.getElementById("compatPresets");
     presets.innerHTML = "";
     (providerInfo.openai_compat?.presets || []).forEach((p) => {
@@ -1054,19 +1221,34 @@ function fillTranslationForm() {
     document.getElementById("temperatureInput").value = appSettings.translation_temperature ?? 0.4;
     document.getElementById("translationMaxTokensInput").value = appSettings.translation_max_tokens ?? 4096;
     document.getElementById("geminiThinkingInput").value = appSettings.gemini_thinking_budget ?? 0;
+    document.getElementById("geminiThinkingLevelSelect").value = appSettings.gemini_thinking_level ?? "minimal";
     renderKeyRows();
     loadKeyUsage();
 }
 
-function fillDatalist(id, values) {
-    const list = document.getElementById(id);
-    if (!list) return;
-    list.innerHTML = "";
-    [...new Set(values)].forEach((v) => {
-        const o = document.createElement("option");
-        o.value = v;
-        list.appendChild(o);
-    });
+/**
+ * Suggestions of a key's Model field: what the server listed for this key (Models button) first, then the app's
+ * known models of the provider; the provider default and models other keys use are noted.
+ */
+function modelOptions(row) {
+    const fetched = fetchedModels[keyId(row)] || [];
+    const known = providerInfo[row.provider]?.models || [];
+    const def = defaultModel(row.provider);
+    const used = new Set(keyRows.filter((r) => r !== row && r.provider === row.provider).map((r) => r.model.trim()).filter(Boolean));
+    return [...new Set([...fetched, ...known])].map((value) => ({
+        value,
+        note: value === def ? _("default") : used.has(value) ? _("used by another key") : "",
+    }));
+}
+
+/** The provider default model fields (Groq, Gemini) get the same suggestion list as a key's Model field. */
+function attachDefaultModelCombo(provider) {
+    const input = document.getElementById(PROVIDER_MODEL_INPUT[provider]);
+    if (!input || input.dataset.combo) return;
+    input.dataset.combo = "1";
+    input.removeAttribute("list");
+    attachCombo(input, () => [...new Set([...Object.entries(fetchedModels)
+        .filter(([id]) => id.startsWith(`${provider}/`)).flatMap(([, m]) => m), ...(providerInfo[provider]?.models || [])])]);
 }
 
 function keyChanged() {
@@ -1078,7 +1260,7 @@ function renderKeyRows() {
     const list = document.getElementById("keyList");
     list.innerHTML = "";
     if (!keyRows.length) {
-        list.innerHTML = `<p class="text-muted">No keys yet - <b>+ Add key</b> below.</p>`;
+        list.innerHTML = `<p class="text-muted">${_h("No keys yet - {button} below.", { button: `<b>${_h("+ Add key")}</b>` })}</p>`;
         return;
     }
     keyRows.forEach((row, i) => list.appendChild(keyRowElement(row, i)));
@@ -1094,15 +1276,15 @@ function keyRowElement(row, i) {
 
     const on = document.createElement("input");
     on.type = "checkbox"; on.checked = row.enabled; on.className = "key-on";
-    on.title = "Use this key for translation (off = kept, but skipped)";
+    on.title = _("Use this key for translation (off = kept, but skipped)");
     on.addEventListener("change", () => { row.enabled = on.checked; wrap.classList.toggle("off", !on.checked); keyChanged(); });
 
     const order = document.createElement("span");
     order.className = "key-order";
     const up = document.createElement("button");
-    up.type = "button"; up.textContent = "▲"; up.title = "Use earlier"; up.disabled = i === 0;
+    up.type = "button"; up.textContent = "▲"; up.title = _("Use earlier"); up.disabled = i === 0;
     const down = document.createElement("button");
-    down.type = "button"; down.textContent = "▼"; down.title = "Use later"; down.disabled = i === keyRows.length - 1;
+    down.type = "button"; down.textContent = "▼"; down.title = _("Use later"); down.disabled = i === keyRows.length - 1;
     const move = (delta) => {
         const j = i + delta;
         [keyRows[i], keyRows[j]] = [keyRows[j], keyRows[i]];
@@ -1114,13 +1296,13 @@ function keyRowElement(row, i) {
     order.append(up, down);
 
     const label = document.createElement("input");
-    label.type = "text"; label.value = row.label; label.placeholder = "name"; label.className = "key-label";
-    label.title = "Name of the key - shown in the translation history (which key answered)";
+    label.type = "text"; label.value = row.label; label.placeholder = _("name"); label.className = "key-label";
+    label.title = _("Name of the key - shown in the translation history (which key answered)");
     label.addEventListener("input", () => { row.label = label.value; });
 
     const provider = document.createElement("select");
     provider.className = "key-provider";
-    PROVIDER_ORDER.forEach((name) => provider.add(new Option(providerLabel(name) + (providerInfo[name]?.beta ? " (beta)" : ""), name)));
+    PROVIDER_ORDER.forEach((name) => provider.add(new Option(providerLabel(name) + (providerInfo[name]?.beta ? ` ${_("(beta)")}` : ""), name)));
     provider.value = row.provider;
     provider.addEventListener("change", () => {
         row.provider = provider.value;
@@ -1136,38 +1318,34 @@ function keyRowElement(row, i) {
     modelBox.className = "key-model-box";
     const model = document.createElement("input");
     model.type = "text"; model.value = row.model; model.spellcheck = false; model.className = "key-model";
-    const listId = `keyModels${i}`;
-    model.setAttribute("list", listId);
     setModelHint(model, row.provider);
     model.addEventListener("input", () => { row.model = model.value; });
-    const models = document.createElement("datalist");
-    models.id = listId;
-    const known = [...(fetchedModels[keyId(row)] || []), ...(providerInfo[row.provider]?.models || [])];
-    [...new Set(known)].forEach((v) => { const o = document.createElement("option"); o.value = v; models.appendChild(o); });
+    // js/combo.js, not a <datalist>: a datalist showed only the model already in the field (22.11.2026)
+    attachCombo(model, () => modelOptions(row), { emptyText: _("No list yet - press Models, or type a name") });
     const modelsBtn = document.createElement("button");
-    modelsBtn.type = "button"; modelsBtn.textContent = "Models"; modelsBtn.className = "key-small";
-    modelsBtn.title = "Ask the server which models this key can use (fills the Model list)";
+    modelsBtn.type = "button"; modelsBtn.textContent = _("Models"); modelsBtn.className = "key-small";
+    modelsBtn.title = _("Ask the server which models this key can use (fills the Model list)");
     modelsBtn.addEventListener("click", () => fetchKeyModels(row));
-    modelBox.append(model, models, modelsBtn);
+    modelBox.append(model, modelsBtn);
 
     const key = document.createElement("input");
     key.type = "text"; key.value = row.api_key; key.spellcheck = false; key.autocomplete = "off";
     key.className = "text-mono key-secret";
-    key.placeholder = row._moved ? "paste the key again (moved)"
-        : row.provider === "openai_compat" ? "API key (empty for Ollama / LM Studio)" : "paste API key";
+    key.placeholder = row._moved ? _("paste the key again (moved)")
+        : row.provider === "openai_compat" ? _("API key (empty for Ollama / LM Studio)") : _("paste API key");
     key.addEventListener("input", () => { row.api_key = key.value; row._moved = false; });
     row._keyInput = key;
 
     const test = document.createElement("button");
-    test.type = "button"; test.textContent = "Test"; test.className = "key-small";
-    test.title = "One tiny translation through this key only (also when it is switched off)";
+    test.type = "button"; test.textContent = _("Test"); test.className = "key-small";
+    test.title = _("One tiny translation through this key only (also when it is switched off)");
     test.addEventListener("click", () => testOneKey(row));
 
     const del = document.createElement("button");
-    del.type = "button"; del.className = "danger key-small"; del.textContent = "Remove";
+    del.type = "button"; del.className = "danger key-small"; del.textContent = _("Remove");
     del.addEventListener("click", async () => {
-        if (row.api_key && !(await askOk(`Remove the key "${row.label}"?\n\nIts secret is deleted from the settings.`,
-            { ok: "Remove", danger: true }))) return;
+        if (row.api_key && !(await askOk(_("Remove the key \"{name}\"?\n\nIts secret is deleted from the settings.", { name: row.label }),
+            { ok: _("Remove"), danger: true }))) return;
         keyRows.splice(i, 1);
         renderKeyRows();
         keyChanged();
@@ -1183,19 +1361,21 @@ function keyRowElement(row, i) {
         const base = document.createElement("input");
         base.type = "text"; base.value = row.base_url; base.spellcheck = false; base.className = "text-mono key-base";
         base.setAttribute("list", "compatPresets");
-        base.placeholder = "server address, e.g. https://openrouter.ai/api/v1 or http://localhost:11434/v1";
-        base.title = "Base URL of the OpenAI-compatible API (ends with /v1). Pick a preset or type it. Changing it for a saved key means pasting the key again - a key is never sent to a new address silently.";
+        base.placeholder = _("server address, e.g. https://openrouter.ai/api/v1 or http://localhost:11434/v1");
+        base.title = _("Base URL of the OpenAI-compatible API (ends with /v1). Pick a preset or type it. Changing it for a saved key means pasting the key again - a key is never sent to a new address silently.");
         base.addEventListener("input", () => { row.base_url = base.value; });
         base.addEventListener("change", () => {
             if (isMasked(row.api_key)) {
                 row.api_key = ""; row._moved = true;
-                key.value = ""; key.placeholder = "paste the key again (new address)";
+                key.value = ""; key.placeholder = _("paste the key again (new address)");
             }
         });
         wireField("translation", base);
         const note = document.createElement("span");
         note.className = "key-beta text-muted";
-        note.innerHTML = `Server address <span class="key-beta-tag">beta</span> - not tested with every server; if one misbehaves, <a href="${GITHUB_ISSUES}" target="_blank" rel="noopener">report it on GitHub</a>.`;
+        const tag = Object.assign(document.createElement("span"), { className: "key-beta-tag", textContent: "beta" });
+        const report = Object.assign(document.createElement("a"), { href: GITHUB_ISSUES, target: "_blank", rel: "noopener" });
+        note.append(..._el("Server address <0>beta</0> - not tested with every server; if one misbehaves, <1>report it on GitHub</1>.", [tag, report]));
         extra.append(note, base);
         wrap.appendChild(extra);
     }
@@ -1204,7 +1384,7 @@ function keyRowElement(row, i) {
     if (problem) {
         const warn = document.createElement("div");
         warn.className = "key-problem";
-        warn.textContent = row.enabled ? `Not usable yet: ${problem}.` : `Switched off - and ${problem}.`;
+        warn.textContent = row.enabled ? _("Not usable yet: {problem}.", { problem }) : _("Switched off - and {problem}.", { problem });
         wrap.appendChild(warn);
     }
 
@@ -1249,20 +1429,20 @@ document.getElementById("saveTranslationBtn")?.addEventListener("click", () => r
 async function saveTranslation() {
     const status = (t) => sectionStatus("translation", t);
     const temperature = parseFloat(document.getElementById("temperatureInput").value);
-    if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) { status("Not saved: temperature must be 0.0-2.0."); return false; }
+    if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) { status(_("Not saved: temperature must be 0.0-2.0.")); return false; }
     const thinking = parseInt(document.getElementById("geminiThinkingInput").value, 10);
-    if (!Number.isFinite(thinking) || thinking < -1) { status("Not saved: thinking budget must be -1 or more."); return false; }
+    if (!Number.isFinite(thinking) || thinking < -1) { status(_("Not saved: thinking budget must be -1 or more.")); return false; }
     const maxTokens = parseInt(document.getElementById("translationMaxTokensInput").value, 10);
-    if (!Number.isFinite(maxTokens) || maxTokens < 256 || maxTokens > 65536) { status("Not saved: max output tokens must be 256-65536."); return false; }
+    if (!Number.isFinite(maxTokens) || maxTokens < 256 || maxTokens > 65536) { status(_("Not saved: max output tokens must be 256-65536.")); return false; }
     const waiting = keyRows.find((r) => r.enabled && r.provider !== "openai_compat" && !r.api_key.trim());
     if (waiting) {
-        status(`Not saved yet: paste the key into "${waiting.label}" (or switch it off / remove it). Leaving the page will ask first.`);
+        status(_("Not saved yet: paste the key into \"{name}\" (or switch it off / remove it). Leaving the page will ask first.", { name: waiting.label }));
         return false;
     }
     for (const name of PROVIDER_ORDER) {
         const labels = keyRows.filter((r) => r.provider === name).map((r) => r.label.trim() || "default");
         const dup = labels.find((l, i) => labels.indexOf(l) !== i);
-        if (dup) { status(`Not saved: two ${providerLabel(name)} keys are named "${dup}" - names must differ.`); return false; }
+        if (dup) { status(_("Not saved: two {provider} keys are named \"{name}\" - names must differ.", { provider: providerLabel(name), name: dup })); return false; }
     }
 
     const sent = keyRows.slice();
@@ -1272,6 +1452,7 @@ async function saveTranslation() {
             translation_temperature: temperature,
             translation_max_tokens: maxTokens,
             gemini_thinking_budget: thinking,
+            gemini_thinking_level: document.getElementById("geminiThinkingLevelSelect").value,
             provider_models: Object.fromEntries(PROVIDER_ORDER.map((n) => [n, defaultModel(n)])),
             pool: sent.map((r) => ({
                 provider: r.provider, label: r.label.trim() || "default", api_key: r.api_key.trim(), model: r.model.trim(),
@@ -1291,9 +1472,10 @@ async function saveTranslation() {
                 if (row._keyInput && document.activeElement !== row._keyInput) row._keyInput.value = stored.api_key;
             }
         });
-        const notes = (result.notes || []).join(" ");
-        markClean("translation", `${savedNow()} - ${result.message}${notes ? ` ${notes}` : ""}`);
+        const notes = (result.notes || []).join(" ");          // per key, from the backend (English)
+        markClean("translation", `${savedNow()} - ${_("translation settings saved and applied.")}${notes ? ` ${notes}` : ""}`);
         if (!document.activeElement || !document.getElementById("keyList").contains(document.activeElement)) renderKeyRows();
+        loadKeyUsage();          // a changed model has its own counts (the line showed the old model's until a reload)
         document.getElementById("healthBanner")?.remove();
         renderSidebar(null);       // health banner: a "no API key" warning disappears right away
         return true;
@@ -1310,13 +1492,13 @@ async function savedForServer() {
 }
 
 const RESULT_KIND = {
-    RateLimited: ["Rate limit", "The key works, but its limit is used up for now - wait a minute, or add another key below it."],
-    KeyRejected: ["Rejected", "Check the key (copy it again), the model name (Models lists what this key can use) and the server address."],
-    OutOfCredits: ["No credits left", "The key itself is fine, but the prepaid balance of its account is used up - add credits on the provider's billing page."],
-    Unreachable: ["No connection", "The server did not answer."],
-    Transient: ["Server error", "The provider has a problem right now - try again in a moment."],
-    unusable: ["Not ready", ""],
-    error: ["Error", ""],
+    RateLimited: [_("Rate limit"), _("The key works, but its limit is used up for now - wait a minute, or add another key below it.")],
+    KeyRejected: [_("Rejected"), _("Check the key (copy it again), the model name (Models lists what this key can use) and the server address.")],
+    OutOfCredits: [_("No credits left"), _("The key itself is fine, but the prepaid balance of its account is used up - add credits on the provider's billing page.")],
+    Unreachable: [_("No connection"), _("The server did not answer.")],
+    Transient: [_("Server error"), _("The provider has a problem right now - try again in a moment.")],
+    unusable: [_("Not ready"), ""],
+    error: [_("Error"), ""],
 };
 
 function showKeyResult(box, r) {
@@ -1333,22 +1515,27 @@ function showKeyResult(box, r) {
     }
     box.classList.add(r.ok ? "ok" : "err");
     if (r.ok) {
-        box.innerHTML = `<b>✓ Works</b> - ${escapeHtml(r.message)}`
+        // a key test (services/providers.test_key) sends model + ms: said in the page's own words; the pool test
+        // brings its message made here
+        const message = r.kind === "ok" && r.model && r.ms != null
+            ? _("{model} answered in {s} s", { model: r.model, s: (r.ms / 1000).toFixed(1) }) : r.message;
+        box.innerHTML = `<b>✓ ${_h("Works")}</b> - ${escapeHtml(message)}`
             + (r.sample ? `<div class="key-sample">"${escapeHtml(r.source || "Hello! Where are you going?")}" &rarr; "${escapeHtml(r.sample)}"</div>` : "");
         return;
     }
     const [title, hint] = RESULT_KIND[r.kind] || RESULT_KIND.error;
-    box.innerHTML = `<b>✗ ${title}</b> - ${escapeHtml(r.message)}` + (hint ? `<div class="key-hint">${hint}</div>` : "");
+    box.innerHTML = `<b>✗ ${escapeHtml(title)}</b> - ${escapeHtml(r.message)}` + (hint ? `<div class="key-hint">${escapeHtml(hint)}</div>` : "");
 }
 
 async function testOneKey(row) {
     const box = row._result;
     if (!(await savedForServer())) {
-        showKeyResult(box, { ok: false, kind: "unusable", message: "Save the key first (see the message under the section)." });
+        showKeyResult(box, { ok: false, kind: "unusable", message: _("Save the key first (see the message under the section).") });
         return;
     }
     const id = keyId(row);
-    row._lastResult = { busy: `Testing ${row.label} (${providerLabel(row.provider)}, ${row.model.trim() || defaultModel(row.provider) || "no model"})…` };
+    row._lastResult = { busy: _("Testing {name} ({provider}, {model})…", {
+        name: row.label, provider: providerLabel(row.provider), model: row.model.trim() || defaultModel(row.provider) || _("no model") }) };
     showKeyResult(box, row._lastResult);
     try {
         row._lastResult = await api.settings.testKey(id);
@@ -1379,42 +1566,84 @@ function showKeyUsage(row) {
     const box = row._usage;
     if (!box) return;
     const u = keyUsage[keyId(row)];
-    if (!u || (!u.today && !u.limit_day && !u.last_limit)) {
+    if (!u || (!u.today && !u.limit_day && !u.last_limit && !(u.other_models || []).length)) {
         box.classList.add("hidden");
         return;
     }
-    const resetNote = row.provider === "gemini" ? "Google's day ends at midnight Pacific time (09:00 in Poland, 08:00 in summer)" : "the day is counted in UTC";
-    const parts = [`<b>${u.today}</b> request${u.today === 1 ? "" : "s"} today`];
+    const resetNote = row.provider === "gemini" ? _("Google's day ends at midnight Pacific time (09:00 in Poland, 08:00 in summer)") : _("the day is counted in UTC");
+    // the number in bold inside a translated text (the text escaped, then its first "<number>" wrapped)
+    const bold = (text, n) => escapeHtml(text).replace(String(n), `<b>${n}</b>`);
+    const parts = [bold(_n(u.today, "{n} request today", "{n} requests today"), u.today)];
     let share = null;
     if (u.exhausted_today) {
-        parts.push(`<span class="key-usage-out">daily quota used up</span>`);
+        parts.push(`<span class="key-usage-out">${_h("daily quota used up")}</span>`);
         share = 1;
     } else if (u.limit_day) {
         const left = u.left ?? Math.max(0, u.limit_day - u.today);
-        parts.push(`limit ${u.limit_day}/day ${u.limit_source === "server" ? "(said by the server)" : "(estimate: where it ran out last time)"}`);
-        parts.push(`<b>~${left}</b> left`);
+        parts.push(u.limit_source === "server"
+            ? _h("limit {n}/day (said by the server)", { n: u.limit_day })
+            : _h("limit {n}/day (estimate: where it ran out last time)", { n: u.limit_day }));
+        parts.push(bold(_("~{n} left", { n: left }), left));
         share = Math.min(1, Math.max(0, 1 - left / u.limit_day));
     } else {
-        parts.push(`<span class="text-muted">limit not known yet - it is learned when the server says the quota is used up</span>`);
+        parts.push(`<span class="text-muted">${_h("limit not known yet - it is learned when the server says the quota is used up")}</span>`);
     }
-    if (u.limit_minute) parts.push(`${u.last_minute}/${u.limit_minute} in the last minute`);
-    const last = u.last_limit && u.last_limit.at
-        ? `\nLast limit reached: ${new Date(u.last_limit.at * 1000).toLocaleString()} (${u.last_limit.daily ? "per day" : "per minute"}${u.last_limit.metric ? `, ${u.last_limit.metric}` : ""})` : "";
-    const week = Object.entries(u.week || {}).map(([d, n]) => `${d}: ${n}`).join("\n");
-    box.title = `Model ${u.model || "?"} - counted by this app only (requests made with this key elsewhere are not seen); ${resetNote}.${last}${week ? `\n\nRequests per day:\n${week}` : ""}`;
+    if (u.limit_minute) parts.push(_h("{used}/{limit} in the last minute", { used: u.last_minute, limit: u.limit_minute }));
     box.innerHTML = `<span class="key-usage-text">${parts.join(" &middot; ")}</span>`
-        + (share === null ? "" : `<span class="key-usage-bar"><i style="width:${Math.round(share * 100)}%" class="${share >= 0.9 ? "high" : ""}"></i></span>`);
+        + (share === null ? "" : `<span class="key-usage-bar"><i style="width:${Math.round(share * 100)}%" class="${share >= 0.9 ? "high" : ""}"></i></span>`)
+        + usageTipHtml(u, resetNote);
+    box.tabIndex = 0;                     // the details open on hover and on keyboard focus (css .key-usage-tip)
+    box.removeAttribute("title");
     box.classList.remove("hidden");
+}
+
+/** "21 lis" / "Nov 21" for a quota day "2026-11-21" (noon: no time zone moves it to the day before). */
+function shortDay(day) {
+    const d = new Date(`${day}T12:00:00`);
+    return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(locale(), { day: "numeric", month: "short" });
+}
+
+/**
+ * The details of a key's usage line, shown on hover / focus: model, what is counted, the last limit, a small chart of
+ * the requests per day (a dashed line at the day's limit) and the models the key was used with before - after a
+ * model change the line starts from 0 (Gemini limits are per model) and the earlier requests looked lost.
+ * Was a plain browser tooltip (title) until 22.11.2026.
+ */
+function usageTipHtml(u, resetNote) {
+    const days = Object.entries(u.week || {}).sort(([a], [b]) => a.localeCompare(b)).slice(-8);
+    const top = Math.max(1, u.limit_day || 0, ...days.map(([, n]) => n));
+    // the day's limit: a dashed mark at its height in every column - together one line across the chart
+    const limitMark = u.limit_day ? `<b class="usage-limit" style="bottom:${Math.round(100 * u.limit_day / top)}%"></b>` : "";
+    const bars = days.map(([d, n]) => {
+        const today = d === u.day;
+        return `<div class="usage-day${today ? " today" : ""}" title="${escapeHtml(d)}: ${n}">
+            <span class="usage-n">${n}</span>
+            <span class="usage-col"><i style="height:${Math.round(100 * n / top)}%" class="${u.limit_day && n >= u.limit_day ? "full" : ""}"></i>${limitMark}</span>
+            <span class="usage-d">${today ? _h("today") : escapeHtml(shortDay(d))}</span></div>`;
+    }).join("");
+    const last = u.last_limit && u.last_limit.at
+        ? `<p>${_h("Last limit reached: {time} ({kind})", {
+            time: escapeHtml(new Date(u.last_limit.at * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" })),
+            kind: escapeHtml((u.last_limit.daily ? _("per day") : _("per minute")) + (u.last_limit.metric ? `, ${u.last_limit.metric}` : "")) })}</p>` : "";
+    const others = (u.other_models || []).map((o) => `<li>${_h("{model}: {n} on {day}", {
+        model: `<b>${escapeHtml(o.model || "?")}</b>`, n: o.count, day: escapeHtml(shortDay(o.day)) })}</li>`).join("");
+    return `<div class="key-usage-tip" role="tooltip">
+        <div class="usage-tip-head"><b>${escapeHtml(u.model || "?")}</b><span>${_h("requests per day")}</span></div>
+        ${days.length ? `<div class="usage-chart">${bars}</div>` : `<p class="text-muted">${_h("No requests with this model yet.")}</p>`}
+        ${last}
+        ${others ? `<div class="usage-others">${_h("Earlier with other models (counted separately - the limits are per model):")}<ul>${others}</ul></div>` : ""}
+        <p class="usage-note">${_h("Counted by this app only - requests made with this key elsewhere are not seen; {reset}.", { reset: escapeHtml(resetNote) })}</p>
+    </div>`;
 }
 
 async function fetchKeyModels(row) {
     const box = row._result;
     if (!(await savedForServer())) {
-        showKeyResult(box, { ok: false, kind: "unusable", message: "Save the key first." });
+        showKeyResult(box, { ok: false, kind: "unusable", message: _("Save the key first.") });
         return;
     }
     const id = keyId(row);
-    row._lastResult = { busy: `Asking ${providerLabel(row.provider)} which models this key can use…` };
+    row._lastResult = { busy: _("Asking {provider} which models this key can use…", { provider: providerLabel(row.provider) }) };
     showKeyResult(box, row._lastResult);
     let res;
     try {
@@ -1428,8 +1657,9 @@ async function fetchKeyModels(row) {
         fetchedModels[id] = res.models;
         const current = row.model.trim() || defaultModel(row.provider);
         const missing = current && res.models.length && !res.models.includes(current);
-        row._lastResult = { info: `<b>${res.models.length} model(s)</b> available - click the Model field to pick one (or type to filter).`
-            + (missing ? ` <span class="key-warn">The model now set ("${escapeHtml(current)}") is not in this list.</span>` : "") };
+        row._lastResult = { info: `<b>${escapeHtml(_n(res.models.length, "{n} model available", "{n} models available"))}</b> - `
+            + _h("click the Model field to pick one (or type to filter).")
+            + (missing ? ` <span class="key-warn">${_h("The model now set (\"{model}\") is not in this list.", { model: escapeHtml(current) })}</span>` : "") };
         renderKeyRows();
     }
     showKeyResult(row._result, row._lastResult);
@@ -1441,13 +1671,14 @@ document.getElementById("testTranslationBtn")?.addEventListener("click", async (
     btn.disabled = true;
     try {
         if (!(await savedForServer())) {
-            showKeyResult(box, { ok: false, kind: "unusable", message: "Save the keys first." });
+            showKeyResult(box, { ok: false, kind: "unusable", message: _("Save the keys first.") });
             return;
         }
-        showKeyResult(box, { busy: "Translating one line through the pool…" });
+        showKeyResult(box, { busy: _("Translating one line through the pool…") });
         const result = await api.settings.testTranslation();
         showKeyResult(box, result.ok
-            ? { ok: true, sample: result.sample, message: `key "${result.key}" (${result.model}) answered in ${(result.ms / 1000).toFixed(1)} s` }
+            ? { ok: true, sample: result.sample, message: _("key \"{name}\" ({model}) answered in {s} s",
+                { name: result.key, model: result.model, s: (result.ms / 1000).toFixed(1) }) }
             : { ok: false, kind: "error", message: result.message });
     } catch (e) {
         showKeyResult(box, { ok: false, kind: "error", message: e.message });
@@ -1460,7 +1691,7 @@ document.getElementById("saveOcrOptionsBtn")?.addEventListener("click", () => ru
 
 async function saveOcrOptions() {
     try {
-        const result = await api.settings.updateOcrOptions({
+        await api.settings.updateOcrOptions({
             ocr_textfix: document.getElementById("ocrTextfixCheckbox").checked,
             ocr_skip_numeric: document.getElementById("ocrSkipNumericCheckbox").checked,
             ocr_skip_symbols: document.getElementById("ocrSkipSymbolsCheckbox").checked,
@@ -1471,7 +1702,7 @@ async function saveOcrOptions() {
             inpaint_mode: document.getElementById("inpaintModeSelect").value,
             bubble_order: document.getElementById("bubbleOrderSelect").value,
         });
-        markClean("ocr", `${savedNow()} - ${result.message}`);
+        markClean("ocr", `${savedNow()} - ${_("applies to pages processed from now on (use Re-OCR for already processed pages).")}`);
         return true;
     } catch (e) {
         return saveFailed("ocr", e);
@@ -1491,7 +1722,9 @@ async function followJob(jobId) {
         const job = await api.system.job(jobId);
         const pct = job.total_bytes ? Math.round((100 * job.done_bytes) / job.total_bytes) : 0;
         bar.value = pct;
-        backupStatus().textContent = `${job.kind === "export" ? "Exporting" : "Importing"}: ${job.step}${job.total_bytes ? ` (${pct}%)` : ""}`;
+        // job.step comes from the backend (English)
+        backupStatus().textContent = (job.kind === "export" ? _("Exporting: {step}", { step: job.step }) : _("Importing: {step}", { step: job.step }))
+            + (job.total_bytes ? ` (${pct}%)` : "");
         if (job.state !== "running") { bar.classList.add("hidden"); return job; }
         await new Promise((r) => setTimeout(r, 700));
     }
@@ -1533,16 +1766,17 @@ document.getElementById("exportAllBtn")?.addEventListener("click", async () => {
         const { path } = await api.system.pickSaveFile(`OpenKeyTranslate-backup-${stamp}.zip`);
         if (!path) return;
         setBackupButtons(true);
-        backupStatus().textContent = "Starting...";
+        backupStatus().textContent = _("Starting...");
         const { job_id } = await api.system.exportAll({
             path,
             include_secrets: document.getElementById("backupSecretsCheckbox").checked,
             include_models: document.getElementById("backupModelsCheckbox").checked,
             include_logs: document.getElementById("backupLogsCheckbox").checked,
+            include_research: document.getElementById("backupResearchCheckbox")?.checked ?? false,
             browser_prefs: document.getElementById("backupBrowserCheckbox")?.checked ? browserPrefs() : null,
         });
         const job = await followJob(job_id);
-        backupStatus().textContent = job.state === "done" ? `\u2713 ${job.message}` : `\u2717 Export failed: ${job.message}`;
+        backupStatus().textContent = job.state === "done" ? `\u2713 ${job.message}` : `\u2717 ${_("Export failed: {error}", { error: job.message })}`;
     } catch (e) {
         backupStatus().textContent = `\u2717 ${e.message}`;
     } finally {
@@ -1556,16 +1790,28 @@ document.getElementById("importAllBtn")?.addEventListener("click", async () => {
         if (!path) return;
         const info = await api.system.inspectBackup(path);
         const m = info.manifest;
-        const projects = (m.projects || []).map((p) => `  - ${p.name}: ${p.chapters} chapters, ${p.pages} pages, ${p.corrections} corrections, ${p.glossary_terms} glossary terms`).join("\n");
-        const summary = `Backup from ${new Date(m.created_at).toLocaleString()} (app ${m.app_version}, ${m.source_platform}).\n`
-            + `${(m.total_bytes / 1048576).toFixed(0)} MB, ${m.file_count} files. API keys: ${m.has_secrets ? "included" : "not included"}; models: ${m.has_models ? "included" : "no"}; shortcuts + browser preferences: ${m.has_browser_prefs ? "included" : "no"}.\n\nProjects:\n${projects || "  (none)"}`;
-        if (info.busy_pages) { backupStatus().textContent = `\u2717 ${info.busy_pages} page(s) are being processed - wait, then import.`; return; }
+        const projects = (m.projects || []).map((p) => `  - ${_("{name}: chapters {chapters}, pages {pages}, corrections {corrections}, glossary terms {terms}",
+            { name: p.name, chapters: p.chapters, pages: p.pages, corrections: p.corrections, terms: p.glossary_terms })}`).join("\n");
+        const yes = _("included");
+        const no = _("no");
+        const summary = _("Backup from {time} (app {version}, {platform}).", {
+                time: new Date(m.created_at).toLocaleString(locale()), version: m.app_version, platform: m.source_platform }) + "\n"
+            + _n(m.file_count, "{size} MB, {n} file.", "{size} MB, {n} files.", { size: (m.total_bytes / 1048576).toFixed(0) }) + " "
+            + _("API keys: {keys}; models: {models}; study results: {research}; shortcuts + browser preferences: {prefs}.", {
+                keys: m.has_secrets ? yes : _("not included"), models: m.has_models ? yes : no,
+                research: m.has_research ? yes : no, prefs: m.has_browser_prefs ? yes : no })
+            + `\n\n${_("Projects:")}\n${projects || `  ${_("(none)")}`}`;
+        if (info.busy_pages) {
+            backupStatus().textContent = `\u2717 ${_n(info.busy_pages, "{n} page is being processed - wait, then import.", "{n} pages are being processed - wait, then import.")}`;
+            return;
+        }
 
         let mode = "fresh";
         if (info.target_has_data) {
-            if (!(await askOk(`${summary}\n\nThis installation ALREADY has projects. Importing REPLACES them.\nThe current database and workspace are moved aside (not deleted) into a pre_import_backup_... folder next to the workspace.\n\nReplace the current data?`, { ok: "Replace the current data", danger: true }))) return;
+            if (!(await askOk(`${summary}\n\n${_("This installation ALREADY has projects. Importing REPLACES them.\nThe current database and workspace are moved aside (not deleted) into a pre_import_backup_... folder next to the workspace.\n\nReplace the current data?")}`,
+                { ok: _("Replace the current data"), danger: true }))) return;
             mode = "replace";
-        } else if (!(await askOk(`${summary}\n\nImport into this (empty) installation?`, { ok: "Import" }))) return;
+        } else if (!(await askOk(`${summary}\n\n${_("Import into this (empty) installation?")}`, { ok: _("Import") }))) return;
 
         setBackupButtons(true);
         const { job_id } = await api.system.importBackup({ path, mode });
@@ -1573,11 +1819,12 @@ document.getElementById("importAllBtn")?.addEventListener("click", async () => {
         if (job.state === "done") {
             const restored = restoreBrowserPrefs(job.result.browser_prefs);
             const notes = [...(job.result.notes || []),
-                ...(restored ? [`${restored} browser preference(s) restored (shortcuts, appearance, editor switches)`] : [])]
+                ...(restored ? [_n(restored, "{n} browser preference restored (shortcuts, appearance, editor switches)",
+                    "{n} browser preferences restored (shortcuts, appearance, editor switches)")] : [])]
                 .map((n) => `\n- ${n}`).join("");
-            backupStatus().textContent = `\u2713 ${job.message}${notes}\nReload the page (and restart the backend if a .env was restored).`;
+            backupStatus().textContent = `\u2713 ${job.message}${notes}\n${_("Reload the page (and restart the backend if a .env was restored).")}`;
         } else {
-            backupStatus().textContent = `\u2717 Import failed: ${job.message}\n(Nothing was lost - the previous data is back in place.)`;
+            backupStatus().textContent = `\u2717 ${_("Import failed: {error}", { error: job.message })}\n${_("(Nothing was lost - the previous data is back in place.)")}`;
         }
     } catch (e) {
         backupStatus().textContent = `\u2717 ${e.message}`;
@@ -1601,19 +1848,20 @@ async function initFonts(current, refresh = false) {
     try {
         const [{ fonts, folder }, { files }] = await Promise.all([api.fonts.list(refresh), api.fonts.user()]);
         fontFolder = folder;
-        const opt = (f) => `<option value="${fontEsc(f.family)}">${fontEsc(f.family)}${f.polish ? "" : " (no Polish letters)"}</option>`;
+        const noPolish = ` ${_h("(no Polish letters)")}`;
+        const opt = (f) => `<option value="${fontEsc(f.family)}">${fontEsc(f.family)}${f.polish ? "" : noPolish}</option>`;
         const mine = fonts.filter((f) => f.source === "user");
         const sys = fonts.filter((f) => f.source === "system");
-        select.innerHTML = `<option value="">Automatic (Arial / DejaVu / Liberation)</option>`
-            + (mine.length ? `<optgroup label="Your fonts">${mine.map(opt).join("")}</optgroup>` : "")
-            + `<optgroup label="System fonts">${sys.map(opt).join("")}</optgroup>`;
+        select.innerHTML = `<option value="">${_h("Automatic (Arial / DejaVu / Liberation)")}</option>`
+            + (mine.length ? `<optgroup label="${_h("Your fonts")}">${mine.map(opt).join("")}</optgroup>` : "")
+            + `<optgroup label="${_h("System fonts")}">${sys.map(opt).join("")}</optgroup>`;
         if (keep && ![...select.options].some((o) => o.value === keep)) {
-            select.insertAdjacentHTML("beforeend", `<option value="${fontEsc(keep)}">File: ${fontEsc(keep)}</option>`);
+            select.insertAdjacentHTML("beforeend", `<option value="${fontEsc(keep)}">${_h("File: {name}", { name: fontEsc(keep) })}</option>`);
         }
         select.value = keep;
         renderUserFonts(files);
     } catch (e) {
-        document.getElementById("userFontList").innerHTML = `<span class="text-muted">Fonts unavailable: ${fontEsc(e.message)}</span>`;
+        document.getElementById("userFontList").innerHTML = `<span class="text-muted">${_h("Fonts unavailable: {error}", { error: fontEsc(e.message) })}</span>`;
         if (keep) {
             select.insertAdjacentHTML("beforeend", `<option value="${fontEsc(keep)}">${fontEsc(keep)}</option>`);
             select.value = keep;
@@ -1627,7 +1875,7 @@ let fontsExpanded = false;
 function renderUserFonts(files) {
     const list = document.getElementById("userFontList");
     if (!files.length) {
-        list.innerHTML = '<span class="text-muted">None yet - the system fonts are used.</span>';
+        list.innerHTML = `<span class="text-muted">${_h("None yet - the system fonts are used.")}</span>`;
         return;
     }
     // a long list is folded: the first FONTS_SHOWN rows, the rest behind "Show all" (their samples load when shown)
@@ -1636,10 +1884,11 @@ function renderUserFonts(files) {
         <div class="user-font${folded && i >= FONTS_SHOWN ? " hidden" : ""}">
             <span class="font-sample" style="font-family:'${fontEsc(f.family).replace(/'/g, "")}'">Zażółć gęślą</span>
             <span class="font-meta">${fontEsc(f.family)} <span class="text-muted">${fontEsc(f.style)} &middot; ${fontEsc(f.file)}</span>
-                ${f.polish ? "" : '<span class="font-warn" title="The font has no glyphs for some Polish letters">no Polish</span>'}</span>
-            <button class="copy-btn danger" data-font-file="${fontEsc(f.file)}">Remove</button>
+                ${f.polish ? "" : `<span class="font-warn" title="${_h("The font has no glyphs for some Polish letters")}">${_h("no Polish")}</span>`}</span>
+            <button class="copy-btn danger" data-font-file="${fontEsc(f.file)}">${_h("Remove")}</button>
         </div>`).join("")
-        + (files.length > FONTS_SHOWN + 1 ? `<button type="button" class="link-btn fonts-more" id="fontsMoreBtn">${folded ? `Show all ${files.length} fonts` : "Show fewer"}</button>` : "");
+        + (files.length > FONTS_SHOWN + 1 ? `<button type="button" class="link-btn fonts-more" id="fontsMoreBtn">${folded
+            ? escapeHtml(_n(files.length, "Show all {n} fonts", "Show all {n} fonts")) : _h("Show fewer")}</button>` : "");
     const loadSample = (f, i) => {                // the sample line in the font itself (it is not installed in the system)
         const face = new FontFace(`okt-user-font-${i}`, `url(${API_BASE}/fonts/user/${encodeURIComponent(f.file)}/data)`);
         face.load().then((loaded) => {
@@ -1654,12 +1903,13 @@ function renderUserFonts(files) {
         renderUserFonts(files);
     });
     list.querySelectorAll("[data-font-file]").forEach((btn) => btn.addEventListener("click", async () => {
-        if (!(await askOk(`Remove the font file ${btn.dataset.fontFile} from the app's font folder?\n\nBubbles that use this font fall back to the default font.`, { ok: "Remove", danger: true }))) return;
+        if (!(await askOk(_("Remove the font file {file} from the app's font folder?\n\nBubbles that use this font fall back to the default font.", { file: btn.dataset.fontFile }),
+            { ok: _("Remove"), danger: true }))) return;
         try {
             await api.fonts.remove(btn.dataset.fontFile);
             await initFonts(null, true);
         } catch (e) {
-            notify(`Couldn't remove: ${e.message}`);
+            notify(_("Couldn't remove: {error}", { error: e.message }));
         }
     }));
 }
@@ -1680,7 +1930,7 @@ document.getElementById("fontFileInput")?.addEventListener("change", async (e) =
     for (const file of e.target.files) {
         try {
             const info = await api.fonts.upload(file.name, await fileToBase64(file));
-            added.push(`${info.family} ${info.style}${info.polish ? "" : " (no Polish letters!)"}`);
+            added.push(`${info.family} ${info.style}${info.polish ? "" : ` ${_("(no Polish letters!)")}`}`);
         } catch (err) {
             added.push(`${file.name}: ${err.message}`);
         }
@@ -1693,7 +1943,7 @@ document.getElementById("openFontFolderBtn")?.addEventListener("click", async ()
     try {
         await api.system.openPath(fontFolder);
     } catch (e) {
-        notify(`Couldn't open: ${e.message}`);
+        notify(_("Couldn't open: {error}", { error: e.message }));
     }
 });
 document.getElementById("refreshFontsBtn")?.addEventListener("click", () => initFonts(null, true));
@@ -1705,7 +1955,7 @@ async function saveTypesetting() {
             typesetting_uppercase: document.getElementById("typesettingUpperCheckbox").checked,
             typesetting_shape_fit: document.getElementById("typesettingShapeCheckbox").checked,
         });
-        markClean("typesetting", `${savedNow()} - the next preview / export uses it.`);
+        markClean("typesetting", `${savedNow()} - ${_("the next preview / export uses it.")}`);
         return true;
     } catch (e) {
         return saveFailed("typesetting", e);
@@ -1718,13 +1968,13 @@ document.getElementById("saveOcrEngineBtn")?.addEventListener("click", () => run
 
 async function saveOcrEngine() {
     try {
-        const result = await api.settings.updateOcrEngine({
+        await api.settings.updateOcrEngine({
             ocr_device: document.getElementById("ocrDeviceSelect").value,
             ocr_det_model: document.getElementById("ocrDetModelSelect").value,
             ocr_cpu_threads: document.getElementById("ocrThreadsInput").value.trim() || 0,
             ocr_mkldnn: document.getElementById("ocrMkldnnCheckbox").checked,
         });
-        markClean("engine", `${savedNow()} - ${result.message}`);
+        markClean("engine", `${savedNow()} - ${_("restart the backend to load the OCR with these settings.")}`);
         return true;
     } catch (e) {
         return saveFailed("engine", e);
@@ -1741,20 +1991,56 @@ async function loadOcrRuntime() {
     try {
         info = await api.system.ocrRuntime();
     } catch (e) {
-        now.textContent = `Couldn't ask the backend: ${e.message}`;
+        now.textContent = _("Couldn't ask the backend: {error}", { error: e.message });
         return;
     }
     const rt = info.runtime;
+    // rt.reason and the self-test's advice come from the backend (English)
     now.innerHTML = rt
-        ? `Now: <b>${escapeHtml(rt.device.toUpperCase())}</b> (${escapeHtml(rt.reason)}), detection <b>${escapeHtml(rt.det_model)}</b>,
-           oneDNN ${rt.mkldnn ? "on" : "off"}, threads ${rt.threads || "automatic"} - ${escapeHtml(info.paddle)}`
-        : `The OCR is not loaded in this run yet - ${escapeHtml(info.paddle)}`;
+        ? _h("Now: {device} ({reason}), detection {model}, oneDNN {onednn}, threads {threads} - {paddle}", {
+            device: `<b>${escapeHtml(rt.device.toUpperCase())}</b>`, reason: escapeHtml(rt.reason),
+            model: `<b>${escapeHtml(rt.det_model)}</b>`, onednn: rt.mkldnn ? _h("on") : _h("off"),
+            threads: rt.threads || _h("automatic"), paddle: escapeHtml(info.paddle) })
+        : _h("The OCR is not loaded in this run yet - {paddle}", { paddle: escapeHtml(info.paddle) });
     const r = info.selftest;
     if (!r) return;
-    const mark = (s) => (s.ok ? "OK" : s.crash ? "CRASH" : "FAILED");
+    const mark = (s) => (s.ok ? _h("OK") : s.crash ? _h("CRASH") : _h("FAILED"));
+    const advice = (a) => escapeHtml(selftestAdvice(a));
     box.innerHTML = `${escapeHtml(r.time || "")} - ${escapeHtml(r.cpu || "")}, RAM ${r.ram_total_gb ?? "?"} GB<br>`
         + (r.steps || []).map((s) => `${escapeHtml(s.step)}: <b>${mark(s)}</b> (${s.seconds}s${s.peak_mb ? `, ${s.peak_mb} MB` : ""})`).join(" &middot; ")
-        + ((r.advice || []).length ? `<ul style="margin:6px 0 0 18px; padding:0;">${r.advice.map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>` : "");
+        + ((r.advice || []).length ? `<ul style="margin:6px 0 0 18px; padding:0;">${r.advice.map((a) => `<li>${advice(a)}</li>`).join("")}</ul>` : "");
+}
+
+/**
+ * The self-test's advice (backend/scripts/ocr_selftest.py _advice - English, also in reports written before) in the
+ * language of the page: the known texts word for word, the RAM one by its numbers; anything else stays as written.
+ */
+const SELFTEST_ADVICE = {
+    "Both opencv-python and opencv-contrib-python are installed - they overwrite the same cv2 module (whichever was installed last wins, an update can silently swap it). Stop the backend, then keep ONE: pip uninstall -y opencv-python opencv-contrib-python && pip install opencv-contrib-python==4.10.0.84":
+        _("Both opencv-python and opencv-contrib-python are installed - they overwrite the same cv2 module (whichever was installed last wins, an update can silently swap it). Close the program, then keep ONE: {cmd}", { cmd: "pip uninstall -y opencv-python opencv-contrib-python && pip install opencv-contrib-python==4.10.0.84" }),
+    "Both paddlepaddle and paddlepaddle-gpu are installed - uninstall both and install the one for this machine.":
+        _("Both paddlepaddle and paddlepaddle-gpu are installed - uninstall both and install the one for this machine."),
+    "Every step passed. If the app still crashes, run with --image on the page that crashed.":
+        _("Every step passed. If the program still crashes, run the test again with {opt} and the page it crashed on.", { opt: "--image" }),
+    "OpenCV / numpy itself fails: reinstall them (one opencv package, numpy from setup/requirements_cpu_only.txt).":
+        _("OpenCV / numpy itself fails: reinstall them (one opencv package, numpy from {file}).", { file: "setup/requirements_cpu_only.txt" }),
+    "Paddle fails before any OCR model: this Paddle build does not run on this CPU / Python. Install the pinned version from setup/requirements_cpu_only.txt (the one tested with this project).":
+        _("Paddle fails before any OCR model: this Paddle build does not run on this CPU / Python. Install the pinned version from {file} (the one tested with this project).", { file: "setup/requirements_cpu_only.txt" }),
+    "torch and Paddle crash in ONE process (two OpenMP runtimes). Set ocr_device to \"cpu\" in Settings > OCR engine (it sets KMP_DUPLICATE_LIB_OK) or install the CPU builds from setup/requirements_cpu_only.txt.":
+        _("torch and Paddle crash in ONE process (two OpenMP runtimes). Set the device to CPU in Settings > OCR engine or install the CPU builds from {file}.", { file: "setup/requirements_cpu_only.txt" }),
+    "The mobile detection model works and the server one does not: Settings > OCR engine > Detection model: mobile.":
+        _("The mobile detection model works and the server one does not: Settings > OCR engine > Detection model: mobile."),
+    "This run tested the CPU path only, but paddlepaddle-gpu is installed. With Settings > OCR engine > Device = Automatic (or GPU) the app runs the OCR on the graphics card, so this CPU crash does not affect it. Do NOT install the CPU Paddle from setup/requirements_cpu_only.txt on this machine - it would replace the GPU build. To check the GPU path: Device = Automatic, then run the self-test again without --cpu.":
+        _("This run tested the CPU path only, but paddlepaddle-gpu is installed. With Settings > OCR engine > Device = Automatic (or GPU) the program runs the OCR on the graphics card, so this CPU crash does not affect it. Do NOT install the CPU Paddle from {file} on this machine - it would replace the GPU build. To check the GPU path: Device = Automatic, then run the self-test again without {opt}.", { file: "setup/requirements_cpu_only.txt", opt: "--cpu" }),
+    "The OCR model crashes while basic Paddle works. Try the pinned Paddle version from setup/requirements_cpu_only.txt, fewer threads (--threads 1) and oneDNN off.":
+        _("The OCR model crashes while basic Paddle works. Try the pinned Paddle version from {file}, fewer threads ({opt}) and oneDNN off.", { file: "setup/requirements_cpu_only.txt", opt: "--threads 1" }),
+};
+
+function selftestAdvice(text) {
+    if (SELFTEST_ADVICE[text]) return SELFTEST_ADVICE[text];
+    const ram = /^The OCR used (\d+) MB of ([\d.]+) GB RAM/.exec(text || "");
+    if (ram) return _("The OCR used {mb} MB of {gb} GB RAM - close browser tabs / other programs, use the mobile model.", { mb: ram[1], gb: ram[2] });
+    return text;
 }
 
 /*
@@ -1762,13 +2048,13 @@ async function loadOcrRuntime() {
  * now" link opens Settings at #memory, which runs the test at once. The test loads the model if needed, so a load
  * that failed at start (e.g. no network for a moment) is retried; a pass removes the banner's now outdated row.
  */
-const EMBEDDER_STATES = { idle: "not loaded yet (loads at the first translation)", loading: "loading…", ready: "ready", error: "failed to load" };
+const EMBEDDER_STATES = { idle: _("not loaded yet (loads at the first translation)"), loading: _("loading…"), ready: _("ready"), error: _("failed to load") };
 
 function describeEmbedder(s) {
-    const where = s.source === "disk" ? "from disk" : s.source === "internet" ? "downloaded" : "";
-    const time = s.seconds != null ? ` in ${s.seconds} s` : "";
-    return `Memory model <b>${escapeHtml(s.model)}</b>: ${EMBEDDER_STATES[s.state] || escapeHtml(s.state)}`
-        + (s.state === "ready" && where ? ` (${where}${time})` : "");
+    const where = s.source === "disk" ? _("from disk") : s.source === "internet" ? _("downloaded") : "";
+    const how = where && s.seconds != null ? _("{where} in {s} s", { where, s: s.seconds }) : where;
+    return _h("Memory model {model}: {state}", { model: `<b>${escapeHtml(s.model)}</b>`, state: escapeHtml(EMBEDDER_STATES[s.state] || s.state) })
+        + (s.state === "ready" && how ? ` (${escapeHtml(how)})` : "");
 }
 
 async function loadEmbedderState() {
@@ -1776,7 +2062,7 @@ async function loadEmbedderState() {
     try {
         el.innerHTML = describeEmbedder(await api.system.embedder());
     } catch (e) {
-        el.textContent = `Memory model: couldn't ask the backend (${e.message})`;
+        el.textContent = _("Memory model: couldn't ask the backend ({error})", { error: e.message });
     }
 }
 
@@ -1784,23 +2070,24 @@ async function testEmbedder() {
     const btn = document.getElementById("embedderTestBtn");
     const box = document.getElementById("embedderTestResult");
     btn.disabled = true;
-    showKeyResult(box, { busy: "Testing the memory model (the first load can take up to half a minute)…" });
+    showKeyResult(box, { busy: _("Testing the memory model (the first load can take up to half a minute)…") });
     try {
         const r = await api.system.embedderTest();
         box.classList.remove("busy");
         box.classList.add(r.ok ? "ok" : "err");
         if (r.ok) {
-            box.innerHTML = `<b>✓ Works</b> - memory hints and saving corrections are available.`
-                + `<div class="key-hint">Similar lines ${r.similar} vs unrelated ${r.unrelated} (cosine), ${r.dim}-dim vectors, test ${r.test_seconds} s.</div>`;
+            box.innerHTML = `<b>✓ ${_h("Works")}</b> - ${_h("memory hints and saving corrections are available.")}`
+                + `<div class="key-hint">${_h("Similar lines {similar} vs unrelated {unrelated} (cosine), {dim}-dim vectors, test {s} s.",
+                    { similar: r.similar, unrelated: r.unrelated, dim: r.dim, s: r.test_seconds })}</div>`;
             document.querySelector('#healthBanner [data-code="embedder_failed"]')?.remove();
             const banner = document.getElementById("healthBanner");
             if (banner && !banner.children.length) banner.remove();
         } else {
-            const step = { load: "Model doesn't load", embed: "Model loaded, but can't embed text", compare: "Model gives wrong results" }[r.step] || "Failed";
-            box.innerHTML = `<b>✗ ${step}</b> - ${escapeHtml(r.message)}`
+            const step = { load: _("Model doesn't load"), embed: _("Model loaded, but can't embed text"), compare: _("Model gives wrong results") }[r.step] || _("Failed");
+            box.innerHTML = `<b>✗ ${escapeHtml(step)}</b> - ${escapeHtml(r.message)}`
                 + `<div class="key-hint">${r.step === "load"
-                    ? "Without the model on disk it has to be downloaded once (huggingface.co) - check the internet / VPN / firewall and press Test again."
-                    : "Delete the model cache in Storage &amp; uninstall and restart the backend."}</div>`;
+                    ? _h("Without the model on disk it has to be downloaded once (huggingface.co) - check the internet / VPN / firewall and press Test again.")
+                    : _h("Delete the model cache in Storage & uninstall and restart the backend.")}</div>`;
         }
     } catch (e) {
         showKeyResult(box, { ok: false, kind: "error", message: e.message });
@@ -1836,16 +2123,16 @@ function renderLama(s) {
     install.disabled = false;
     cancel.disabled = !!s.cancelling;
     if (s.installed) {
-        info.textContent = "✓ Installed - in the editor: the arrow next to Clean area > Redraw (AI).";
+        info.textContent = _("✓ Installed - in the editor: the arrow next to Clean area > Redraw (AI).");
     } else if (s.downloading) {
         const pct = s.total ? Math.floor((100 * s.done) / s.total) : 0;
         bar.value = pct;
-        info.textContent = s.cancelling ? "Cancelling…"
-            : s.done ? `Downloading ${mb(s.done)} of ${mb(s.total)} (${pct}%) - you can keep working meanwhile.`
-            : `Connecting to github.com… (${Math.round(s.seconds || 0)} s - gives up after 30 s without data)`;
+        info.textContent = s.cancelling ? _("Cancelling…")
+            : s.done ? _("Downloading {done} of {total} ({pct}%) - you can keep working meanwhile.", { done: mb(s.done), total: mb(s.total), pct })
+            : _("Connecting to github.com… ({s} s - gives up after 30 s without data)", { s: Math.round(s.seconds || 0) });
     } else {
-        install.textContent = s.error ? "Try again" : `Install (${mb(s.bytes || 205669692)})`;
-        info.textContent = s.error ? `✗ Download failed: ${s.error}` : "Not installed.";
+        install.textContent = s.error ? _("Try again") : _("Install ({size})", { size: mb(s.bytes || 205669692) });
+        info.textContent = s.error ? _("✗ Download failed: {error}", { error: s.error }) : _("Not installed.");
     }
     clearTimeout(lamaPoll);
     if (s.downloading) lamaPoll = setTimeout(loadLama, 1000);
@@ -1857,7 +2144,7 @@ async function loadLama() {
         lamaFailedPolls = 0;
     } catch (e) {
         const info = document.getElementById("lamaState");
-        if (info) info.textContent = `State unknown - is the app still running? (${e.message})`;
+        if (info) info.textContent = _("State unknown - is the app still running? ({error})", { error: e.message });
         if (++lamaFailedPolls < 30) lamaPoll = setTimeout(loadLama, 2000);   // a backend restart: pick the state up again
     }
 }
@@ -1880,13 +2167,14 @@ document.getElementById("lamaCancelBtn")?.addEventListener("click", async () => 
     }
 });
 document.getElementById("lamaRemoveBtn")?.addEventListener("click", async () => {
-    if (!(await askOk("Remove the Redraw (AI) model (196 MB)?\n\nAreas already redrawn on pages stay as they are until the page image is rebuilt; then they are cleaned like Clean area. Install brings it back.", { ok: "Remove", danger: true }))) return;
+    if (!(await askOk(_("Remove the Redraw (AI) model (196 MB)?\n\nAreas already redrawn on pages stay as they are until the page image is rebuilt; then they are cleaned like Clean area. Install brings it back."),
+        { ok: _("Remove"), danger: true }))) return;
     try {
         const res = await api.system.storageDelete("models_lama");
         await loadLama();
-        document.getElementById("lamaState").textContent = `${res.message} Not installed now.`;
+        document.getElementById("lamaState").textContent = `${res.message} ${_("Not installed now.")}`;
     } catch (e) {
-        document.getElementById("lamaState").textContent = `Not removed: ${e.message}`;
+        document.getElementById("lamaState").textContent = _("Not removed: {error}", { error: e.message });
     }
     if (document.getElementById("storageList").children.length) loadStorage();
 });
@@ -1911,9 +2199,9 @@ const SAVERS = {
  * not on every visit of Settings. Only caches / logs / spare copies have a Delete button; the work is shown, never deleted.
  */
 const STORAGE_GROUPS = [
-    ["work", "Your work", "never deleted from the app"],
-    ["cache", "Caches, logs and spare copies", "safe to delete - they come back by themselves"],
-    ["program", "The program", ""],
+    ["work", _("Your work"), _("never deleted from the app")],
+    ["cache", _("Caches, logs and spare copies"), _("safe to delete - they come back by themselves")],
+    ["program", _("The program"), ""],
 ];
 
 function formatBytes(n) {
@@ -1929,16 +2217,17 @@ async function loadStorage() {
     const status = document.getElementById("storageStatus");
     const btn = document.getElementById("storageScanBtn");
     btn.disabled = true;
-    status.textContent = "Counting… (the program folder can take a few seconds)";
+    status.textContent = _("Counting… (the program folder can take a few seconds)");
     try {
         const report = await api.system.storage();
         renderStorage(report);
         const total = report.items.reduce((sum, i) => sum + (i.bytes || 0), 0);
         const approx = report.items.some((i) => i.approx);       // a count stopped by the time limit: "at least"
-        status.textContent = `${approx ? "≥ " : ""}${formatBytes(total)} in all - checked ${new Date().toLocaleTimeString()}`;
+        status.textContent = _("{size} in all - checked {time}", {
+            size: `${approx ? "≥ " : ""}${formatBytes(total)}`, time: new Date().toLocaleTimeString(locale()) });
         document.getElementById("storageAllTotal").textContent = `- ${approx ? "≥ " : ""}${formatBytes(total)}`;
     } catch (e) {
-        status.textContent = `Couldn't check: ${e.message}`;
+        status.textContent = _("Couldn't check: {error}", { error: e.message });
     } finally {
         btn.disabled = false;
     }
@@ -1986,9 +2275,9 @@ function renderStorage(report) {
     for (const f of report.uninstall_folders || []) {
         const line = document.createElement("div");
         line.className = "uninstall-folder";
-        line.innerHTML = `<span>${escapeHtml(f.title)}</span><code class="text-mono">${escapeHtml(f.path)}</code>`;
+        line.innerHTML = `<span>${escapeHtml(tr(f.title))}</span><code class="text-mono">${escapeHtml(f.path)}</code>`;
         const open = document.createElement("button");
-        open.className = "copy-btn"; open.textContent = "Open";
+        open.className = "copy-btn"; open.textContent = _("Open");
         open.addEventListener("click", () => openStoragePath(f.path));
         line.appendChild(open);
         folders.appendChild(line);
@@ -1998,17 +2287,19 @@ function renderStorage(report) {
 function storageRow(item) {
     const row = document.createElement("div");
     row.className = `storage-row group-${item.group}` + (item.exists ? "" : " missing");
+    // the item texts are fixed English texts of services/storage_service.py - in the language files too (check_lang.py
+    // collects them from there), so tr() finds them
     const size = item.exists
-        ? `${item.approx ? "≥ " : ""}${formatBytes(item.bytes)}<small>${item.files} file${item.files === 1 ? "" : "s"}</small>`
-        : `<small>${escapeHtml(item.missing || "nothing here")}</small>`;
-    const notes = [item.extra_bytes ? `${formatBytes(item.extra_bytes)} ${escapeHtml(item.extra_label || "")}` : "",
-                   item.shared ? escapeHtml(item.shared_note || "") : "", escapeHtml(item.note || ""),
-                   item.deletable ? "" : escapeHtml(item.keep || "")].filter(Boolean);
+        ? `${item.approx ? "≥ " : ""}${formatBytes(item.bytes)}<small>${escapeHtml(_n(item.files, "{n} file", "{n} files"))}</small>`
+        : `<small>${escapeHtml(item.missing ? tr(item.missing) : _("nothing here"))}</small>`;
+    const notes = [item.extra_bytes ? `${formatBytes(item.extra_bytes)} ${escapeHtml(tr(item.extra_label))}` : "",
+                   item.shared ? escapeHtml(tr(item.shared_note)) : "", escapeHtml(tr(item.note)),
+                   item.deletable ? "" : escapeHtml(tr(item.keep))].filter(Boolean);
     row.innerHTML = `
         <div class="storage-main">
-            <div class="storage-title">${escapeHtml(item.title)}</div>
-            <div class="text-muted storage-what">${escapeHtml(item.what)}</div>
-            <code class="storage-path text-mono">${escapeHtml(item.folder)}${item.count > 1 ? ` <span class="text-muted">(${item.count} items)</span>` : ""}</code>
+            <div class="storage-title">${escapeHtml(tr(item.title))}</div>
+            <div class="text-muted storage-what">${escapeHtml(tr(item.what))}</div>
+            <code class="storage-path text-mono">${escapeHtml(item.folder)}${item.count > 1 ? ` <span class="text-muted">${escapeHtml(_n(item.count, "({n} item)", "({n} items)"))}</span>` : ""}</code>
             ${notes.map((n) => `<div class="storage-note">${n}</div>`).join("")}
         </div>
         <div class="storage-size">${size}</div>
@@ -2016,24 +2307,24 @@ function storageRow(item) {
     const actions = row.querySelector(".storage-actions");
     if (item.exists) {
         const open = document.createElement("button");
-        open.className = "copy-btn"; open.textContent = "Open";
-        open.title = "Show in the file explorer";
+        open.className = "copy-btn"; open.textContent = _("Open");
+        open.title = _("Show in the file explorer");
         open.addEventListener("click", () => openStoragePath(item.folder));
         actions.appendChild(open);
     }
     if (item.deletable && item.exists && item.bytes > 0) {
         const del = document.createElement("button");
-        del.className = "danger"; del.textContent = "Delete…";
+        del.className = "danger"; del.textContent = _("Delete…");
         del.addEventListener("click", async () => {
-            const text = `Delete "${item.title}" (${formatBytes(item.bytes)})?\n\n${item.what}`
-                + (item.shared ? `\n\n${item.shared_note}` : "") + (item.note ? `\n\n${item.note}` : "");
-            if (!(await askOk(text, { ok: "Delete", danger: true }))) return;
+            const text = _("Delete \"{name}\" ({size})?", { name: tr(item.title), size: formatBytes(item.bytes) }) + `\n\n${tr(item.what)}`
+                + (item.shared ? `\n\n${tr(item.shared_note)}` : "") + (item.note ? `\n\n${tr(item.note)}` : "");
+            if (!(await askOk(text, { ok: _("Delete"), danger: true }))) return;
             del.disabled = true;
             try {
                 const res = await api.system.storageDelete(item.id);
-                document.getElementById("storageStatus").textContent = `${item.title}: ${res.message}`;
+                document.getElementById("storageStatus").textContent = `${tr(item.title)}: ${res.message}`;
             } catch (e) {
-                document.getElementById("storageStatus").textContent = `Not deleted: ${e.message}`;
+                document.getElementById("storageStatus").textContent = _("Not deleted: {error}", { error: e.message });
             }
             const message = document.getElementById("storageStatus").textContent;
             if (item.id === "models_lama") loadLama();      // Settings > Add-ons shows "Install" again
@@ -2049,7 +2340,7 @@ async function openStoragePath(path) {
     try {
         await api.system.openPath(path);
     } catch (e) {
-        notify(`Couldn't open: ${e.message}`);
+        notify(_("Couldn't open: {error}", { error: e.message }));
     }
 }
 

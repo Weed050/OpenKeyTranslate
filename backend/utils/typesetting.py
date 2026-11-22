@@ -435,6 +435,11 @@ def _clean_layout(layout) -> dict:
         out["font"] = layout["font"].strip()
     out["bold"] = layout.get("bold") is True
     out["italic"] = layout.get("italic") is True
+    try:                             # letters (and outline) see-through, percent; absent = 100 (opaque, as before)
+        if layout.get("opacity") is not None and int(layout["opacity"]) < 100:
+            out["opacity"] = max(5, int(layout["opacity"]))
+    except (TypeError, ValueError):
+        pass
     lines = layout.get("lines")
     if isinstance(lines, (list, tuple)) and lines and all(isinstance(l, str) for l in lines):
         out["lines"] = [" ".join(l.split()) for l in lines][:80]
@@ -478,15 +483,18 @@ def plan_bubble(image_original: np.ndarray, b: dict, img_w: int, img_h: int, fon
     Lettering box when there is one (b["layout"]["box"]), else auto_text_area(). None = nothing to draw.
     """
     text = (b.get("translation") or b["text"]).strip()
-    if get_setting("typesetting_uppercase", True):
-        text = text.upper()          # manga lettering is upper case; switch off for sentence-case lettering
+    # manga lettering is upper case (switch off for sentence-case lettering); an own text / translator's note
+    # (bubble_edit.add_bubble own_text) is drawn exactly as the user typed it
+    upper = get_setting("typesetting_uppercase", True) and not b.get("own_text")
+    if upper:
+        text = text.upper()
     layout = _clean_layout(b.get("layout"))
     # The user's own line breaks (Lettering "Lines"): used only while they still spell the bubble's text - after the
     # translation is edited they no longer match and the automatic wrap is back. A break may fall inside a word
     # (a sound effect lettered one letter per line).
     manual_lines = bool(layout.get("lines")) and same_letters("".join(layout["lines"]), text)
     if manual_lines:
-        text = "\n".join(l.upper() if get_setting("typesetting_uppercase", True) else l for l in layout["lines"])
+        text = "\n".join(l.upper() if upper else l for l in layout["lines"])
     tilt = b.get("text_rect")                       # tilted original text (map label): [cx, cy, w, h, angle]
     shape = None
     if "box" in layout:
@@ -523,7 +531,8 @@ def plan_bubble(image_original: np.ndarray, b: dict, img_w: int, img_h: int, fon
             "slots": fit.get("slots"), "top": fit.get("top"),
             "align": layout.get("align", "center"), "stroke": layout.get("stroke", "none"),
             "valign": layout.get("valign", "middle"), "color": layout.get("color", "black"), "font_name": family, "bold": layout.get("bold", False),
-            "italic": layout.get("italic", False), "fake_bold": fake_bold, "fake_italic": fake_italic, **fit}
+            "italic": layout.get("italic", False), "fake_bold": fake_bold, "fake_italic": fake_italic,
+            "opacity": layout.get("opacity", 100), **fit}
 
 
 def tilted_area(rect, img_w: int, img_h: int):
@@ -574,10 +583,14 @@ def _draw_lines(draw, plan: dict, x1: int, y1: int, w: int, h: int) -> None:
 
 
 def draw_plan(pil_img: Image.Image, plan: dict) -> None:
-    """Draw one planned bubble onto the page. A rotated one is drawn on a transparent layer, turned and pasted."""
+    """
+    Draw one planned bubble onto the page. A rotated / slanted / see-through one is drawn on a transparent layer,
+    turned and pasted; "opacity" (Lettering, percent) scales that layer's alpha - letters and outline alike.
+    """
     x1, y1, x2, y2 = plan["box"]
     w, h = x2 - x1, y2 - y1
-    if not plan["angle"] and not plan.get("fake_italic"):
+    opacity = plan.get("opacity", 100) or 100
+    if not plan["angle"] and not plan.get("fake_italic") and opacity >= 100:
         _draw_lines(ImageDraw.Draw(pil_img), plan, x1, y1, w, h)
         return
     pad = max(w, h) // 2 + plan["size"]                 # room for overflow and the outline before turning
@@ -588,6 +601,8 @@ def draw_plan(pil_img: Image.Image, plan: dict) -> None:
         layer = layer.transform(layer.size, Image.AFFINE, (1, k, -k * layer.height / 2, 0, 1, 0), resample=Image.BICUBIC)
     if plan["angle"]:
         layer = layer.rotate(-plan["angle"], resample=Image.BICUBIC, expand=True)   # positive angle = clockwise (as CSS)
+    if opacity < 100:
+        layer.putalpha(layer.getchannel("A").point(lambda a: a * opacity // 100))
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
     pil_img.paste(layer, (int(round(cx - layer.width / 2)), int(round(cy - layer.height / 2))), layer)
 

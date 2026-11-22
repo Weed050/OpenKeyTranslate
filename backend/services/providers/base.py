@@ -52,6 +52,22 @@ def take_served_model() -> str | None:
     return name
 
 
+def note_call_settings(settings: dict) -> None:
+    """
+    Called by a client after a successful request with provider-specific settings of that request that belong in the
+    log (since 2026-11-21 Gemini: "thinking_level", "thinking_budget", "temperature_ignored" - see gemini_provider).
+    Thread-local like note_served_model; the pool keeps it as current_call_settings for translation_service.
+    """
+    _served.settings = dict(settings or {})
+
+
+def take_call_settings() -> dict:
+    """The settings noted by the last call in this thread ({} = none), cleared."""
+    settings = getattr(_served, "settings", None) or {}
+    _served.settings = None
+    return settings
+
+
 def same_model(requested: str | None, served: str | None) -> bool:
     """
     Whether the served model is the requested one. Servers may answer with a dated / "models/" prefixed form of the
@@ -122,7 +138,50 @@ class Unreachable(KeyCallError):
 
 
 class Transient(KeyCallError):
-    """5xx / overloaded: the same key is retried a couple of times, then the next key."""
+    """
+    5xx / overloaded: the same key is retried a couple of times, then the next key. slow=True: the failure came only
+    after a long wait (no answer within the client's timeout, or a 503 after a minute) - retrying the same key at once
+    would only make the user wait that long again, so the pool moves on (since 2026-11-22).
+    """
+
+    def __init__(self, message: str = "", slow: bool = False):
+        super().__init__(message)
+        self.slow = slow
+
+
+# ---------------------------------------------------------------- what the pool raises when no key could do it
+
+class NoKeyCouldTranslate(RuntimeError):
+    """
+    Every usable key failed (or rests) for one request - raised by pool.KeyPool.request_json. The text is pool.summarize's
+    line (English: backend log, API detail); `kind` says the same in one word so the editor can explain it in the
+    user's language (since 2026-11-22 - the user saw only "No key could translate - key_dlapn_new: server error." when
+    Gemini 3.8 Flash answered 503 "high demand" for minutes). kind: daily_quota | rate_limited | server_busy |
+    unreachable | no_credits | rejected | resting | mixed. `models` / `keys` = what was tried, `retry_in` = seconds until
+    a resting key is back (resting only).
+    """
+
+    def __init__(self, message: str, kind: str = "mixed", keys=(), models=(), retry_in: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.keys = list(keys)
+        self.models = list(models)
+        self.retry_in = retry_in
+
+    def info(self) -> dict:
+        """The API form: {"message", "kind", "keys", "models", "retry_in"} (HTTPException detail)."""
+        return {"message": str(self), "kind": self.kind, "keys": self.keys, "models": self.models,
+                "retry_in": self.retry_in}
+
+
+class TranslationCancelled(RuntimeError):
+    """The user stopped waiting for the translation (editor: "Skip translation" while a page runs, "Stop" while it is
+    retranslated) - services/run_progress.cancel. The page keeps what it had (a new page: its OCR result)."""
+
+    kind = "cancelled"
+
+    def info(self) -> dict:
+        return {"message": str(self), "kind": self.kind, "keys": [], "models": [], "retry_in": None}
 
 
 class TranslationProvider(ABC):
@@ -137,6 +196,8 @@ class TranslationProvider(ABC):
         self.current_key_id: str | None = None
         # model id the server reported for that call (None = not said) - see note_served_model
         self.current_served_model: str | None = None
+        # provider-specific settings of that call for the log ({} = none) - see note_call_settings
+        self.current_call_settings: dict = {}
         # "provider/label" -> time.monotonic() until which the key is skipped. A 429 is usually per-MINUTE; the old
         # permanent "exhausted" set killed translation until restart after the first burst (single-key users!).
         self._cooldown_until: dict[str, float] = {}

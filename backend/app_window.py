@@ -230,11 +230,42 @@ pre {{ text-align: left; white-space: pre-wrap; color: var(--err); font: 13px/1.
 </style></head><body><main>{body}</main></body></html>"""
 
 
+# The app icon (frontend/img/okt-logo.svg, same geometry) drawn inline: the start page is shown before the server that
+# serves frontend/ answers. The letters are traced one after another and the three dots of a speech bubble blink.
+_LOGO = (
+    '<svg class="logo" viewBox="0 0 64 64" aria-hidden="true">'
+    '<rect width="64" height="64" rx="14" fill="#1b1f2a"/>'
+    '<path class="bubble" d="M25 8h14c10.5 0 19 7.6 19 17.5S49.5 43 39 43H27l-11 10 2.5-11.2C11 39.6 6 33.2 6 25.5 '
+    '6 15.6 14.5 8 25 8z" fill="#fff"/>'
+    '<g fill="none" stroke="#1b1f2a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">'
+    '<ellipse class="l l1" cx="17.5" cy="25.5" rx="5" ry="7" pathLength="1"/>'
+    '<path class="l l2" d="M28 18.5v14M36 18.5l-7.2 7 7.2 7" pathLength="1"/>'
+    '<path class="l l3" d="M40 18.5h11M45.5 18.5v14" pathLength="1"/></g></svg>')
+
+_START_STYLE = (
+    "<style>.logo{width:96px;height:96px;margin:0 auto 18px;display:block;border-radius:22px;"
+    "box-shadow:0 10px 30px rgba(0,0,0,.25);animation:pop .5s cubic-bezier(.2,.9,.3,1.3) both}"
+    ".logo .bubble{transform-origin:32px 30px;animation:breathe 2.4s ease-in-out .6s infinite}"
+    ".logo .l{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .7s ease-out forwards}"
+    ".logo .l1{animation-delay:.35s}.logo .l2{animation-delay:.75s}.logo .l3{animation-delay:1.15s}"
+    ".typing{display:inline-flex;gap:6px;margin:14px 0 4px}.typing i{width:8px;height:8px;border-radius:50%;"
+    "background:var(--muted);animation:blink 1.2s infinite}.typing i:nth-child(2){animation-delay:.2s}"
+    ".typing i:nth-child(3){animation-delay:.4s}"
+    "@keyframes pop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:none}}"
+    "@keyframes draw{to{stroke-dashoffset:0}}"
+    "@keyframes breathe{0%,100%{transform:none}50%{transform:scale(1.04)}}"
+    "@keyframes blink{0%,80%,100%{opacity:.25;transform:none}40%{opacity:1;transform:translateY(-3px)}}"
+    "@media (prefers-reduced-motion:reduce){.logo,.logo .bubble,.typing i{animation:none}"
+    ".logo .l{animation:none;stroke-dashoffset:0}}</style>")
+
+
 def _start_page() -> str:
     return _PAGE.format(body=(
-        '<h1>Starting OpenKeyTranslate<span class="dots"></span></h1>'
-        '<p>Usually a few seconds. The first start downloads the OCR and memory models: a few minutes, '
-        'internet needed once.</p><p id="t"></p>'
+        _START_STYLE + _LOGO +
+        '<h1>OpenKeyTranslate</h1>'
+        '<div class="typing" aria-label="Starting"><i></i><i></i><i></i></div>'
+        '<p>Starting - usually a few seconds. The OCR model keeps loading in the background after the window opens; '
+        'the first start downloads it (internet needed once).</p><p id="t"></p>'
         '<script>const s = Date.now(); setInterval(() => { const n = Math.round((Date.now() - s) / 1000); '
         'if (n >= 10) document.getElementById("t").textContent = n + " s"; }, 1000);</script>'))
 

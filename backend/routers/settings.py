@@ -215,7 +215,8 @@ def _masked_pool() -> list[dict]:
 async def update_translation_settings(payload: dict):
     """
     BYOK settings from the UI: translation on/off, the key pool, default model per provider (+ default server address
-    of the OpenAI-compatible provider), temperature, max output tokens, Gemini thinking budget. Applied LIVE - the
+    of the OpenAI-compatible provider), temperature, max output tokens, Gemini thinking budget (2.5) and thinking
+    level (3 and later). Applied LIVE - the
     pool is rebuilt on the next translation.
 
     payload["pool"] = the keys IN ORDER OF USE: {provider, label, api_key, model, base_url, enabled, from_provider,
@@ -241,6 +242,13 @@ async def update_translation_settings(payload: dict):
         current["translation_temperature"] = t
     if "gemini_thinking_budget" in payload:
         current["gemini_thinking_budget"] = max(-1, int(payload["gemini_thinking_budget"]))
+    if "gemini_thinking_level" in payload:
+        from services.providers.gemini_provider import THINKING_LEVELS
+        level = str(payload["gemini_thinking_level"] or "").strip().lower()
+        if level and level not in THINKING_LEVELS:
+            raise HTTPException(status_code=400, detail=f"Thinking level must be one of {', '.join(THINKING_LEVELS)} "
+                                                        f"or empty (model default)")
+        current["gemini_thinking_level"] = level
     if "translation_max_tokens" in payload:
         n = int(payload["translation_max_tokens"])
         if not 256 <= n <= 65536:

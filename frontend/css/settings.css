@@ -150,6 +150,8 @@
 .key-row { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--bg-panel); }
 .key-row.off { opacity: .62; }
 .key-row.off:focus-within, .key-row.off:hover { opacity: .9; }
+/* the usage details sit inside the row: a dimmed (switched off) row made them see-through - full opacity while open */
+.key-row.off:has(.key-usage:hover), .key-row.off:has(.key-usage:focus-within) { opacity: 1; }
 .key-main { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .key-on { width: 16px; height: 16px; margin: 0 2px 0 0; flex: none; }
 .key-order { display: inline-flex; flex-direction: column; gap: 1px; }
@@ -175,6 +177,34 @@
 .key-usage-bar { flex: 0 0 140px; height: 6px; border-radius: 3px; background: var(--bg-panel-2); border: 1px solid var(--border); overflow: hidden; }
 .key-usage-bar i { display: block; height: 100%; background: var(--accent); }
 .key-usage-bar i.high { background: var(--danger); }
+/* details of the usage line on hover / keyboard focus (was a plain browser tooltip): chart of requests per day */
+.key-usage { position: relative; width: fit-content; border-radius: 4px; outline-offset: 3px; cursor: default; }
+.key-usage-tip { display: none; position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; width: 360px; max-width: 86vw;
+  padding: 12px 14px; background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .3); color: var(--text-secondary); font-size: 12px; line-height: 1.45; cursor: auto; }
+.key-usage:hover .key-usage-tip, .key-usage:focus-within .key-usage-tip { display: block; }
+.key-row:hover, .key-row:focus-within { position: relative; z-index: 5; }   /* the open details over the rows below */
+.key-usage-tip::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }   /* no gap that closes it */
+.key-usage-tip p { margin: 8px 0 0; }
+.usage-tip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.usage-tip-head b { color: var(--text-primary); font-size: 13px; }
+.usage-tip-head span { color: var(--text-muted); font-size: 11px; }
+.usage-chart { position: relative; display: flex; gap: 6px; align-items: flex-end; height: 92px; margin-top: 10px;
+  padding-bottom: 2px; border-bottom: 1px solid var(--border); }
+.usage-day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; height: 100%; min-width: 0; }
+.usage-n { font-size: 10.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.usage-col { position: relative; flex: 1; width: 100%; max-width: 26px; display: flex; align-items: flex-end; }
+.usage-col i { display: block; width: 100%; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--accent); opacity: .75; }
+.usage-col i.full { background: var(--danger); opacity: .8; }
+.usage-day.today .usage-col i { opacity: 1; }
+.usage-day.today .usage-n, .usage-day.today .usage-d { color: var(--text-primary); font-weight: 600; }
+.usage-d { font-size: 10px; color: var(--text-muted); white-space: nowrap; }
+/* the day's limit: a dashed mark at its height in every column (bottom = share of the chart's top value) */
+.usage-limit { position: absolute; left: -3px; right: -3px; border-top: 1px dashed var(--danger); opacity: .7; pointer-events: none; }
+.usage-others { margin-top: 8px; }
+.usage-others ul { margin: 3px 0 0; padding-left: 18px; }
+.usage-others b { color: var(--text-primary); font-weight: 600; }
+.usage-note { color: var(--text-muted); font-size: 11px; }
 .key-actions { display: flex; gap: 8px; margin-top: 8px; }
 .key-ab-note { font-size: 12px; margin: 8px 0 0; }
 .key-ab-note b { color: var(--text-primary); font-weight: 600; }

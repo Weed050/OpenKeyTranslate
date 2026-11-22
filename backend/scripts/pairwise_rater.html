@@ -1,0 +1,1005 @@
+<!doctype html>
+<!--
+  backend/scripts/pairwise_rater.html
+
+  Template of the rater's file for scripts/pairwise_eval.py (blind side-by-side comparison of two translations).
+  `build` puts the pairs into the <script id="pack"> element and writes ONE self-contained file: it opens offline in
+  any browser (file://) and downloads the answers as results_<code>_<pack>.json. No external resources, no network.
+  The rater types a code at the start (P01... - given by the person running the study, who alone knows who is who; no
+  names in the results). The progress is kept in that browser per pack AND per code (localStorage), so several people
+  can rate on one computer and a rater who comes back types the same code and continues. Loading a results file
+  (another computer, a cleared browser) merges it, the newer answer of each pair wins - as `score` does with two files
+  of one code.
+
+  Layout: one column filling the window - the rating bar at the bottom, the texts above it at fixed (minimum) heights,
+  and the page crop in the room left at the top (fitted inside, never stretched, cut or enlarged past its pixels).
+  Whatever the size of the crop or the length of the texts, the buttons stay in the same place from pair to pair
+  (with the crop beside the texts, a tall crop pushed them down and the rater had to look for them every time).
+  Every button shows its key.
+
+  Texts: the comic's text is all capitals, which tires the eyes over a hundred pairs, so it is shown in ordinary
+  letters by default (casing(): sentence starts, "I", names guessed from the pack, codes with digits as written); the
+  header button "Wielkie litery" shows the text as written. Case is never judged (pairwise_eval.py counts outputs that
+  differ only in case as the same) and both sides go through the same rule. The words in which A and B differ get a
+  light mark, the same on both sides (diffMarks(): longest common word sequence) - it shows where to look, not which
+  side is better; a control's damaged stretch is marked like any other difference, so it still has to be read. Some
+  readers find the marks distracting: the header button "Podświetlenie" turns them off (per browser, like the
+  capitals), and answers given without them carry nomarks: true - the marks may change how often a pair is decided.
+  Light / dark follows the system; the header button "Motyw" picks one (per browser; not in the answers - the texts
+  and the marks are the same in both).
+
+  Why the texts are Polish and not behind the app's language files: the rater judges POLISH translations, so the rater
+  reads Polish by definition, and this file never runs inside the app (no i18n.js / lang.js there).
+  Answers: choice -2 / -1 = A clearly / a bit better, 0 = about the same, 1 / 2 = B a bit / clearly better,
+  null = "I can't judge". A = the left (first) translation, B = the right (second) one; which variant sat on which side
+  is only in key.json next to the scripts' output, never in this file.
+-->
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ocena tłumaczeń</title>
+<style>
+  /* light / dark: the system's setting, unless the header button "Motyw" chose one (data-theme on <html>) */
+  :root {
+    color-scheme: light;
+    --bg: #f5f4f0; --surface: #ffffff; --ink: #1d1d1f; --muted: #66666d; --line: #d9d6cf;
+    --accent: #2f62c8; --accent-ink: #ffffff; --a: #2f62c8; --a-soft: #e6edfb; --b: #b0521c; --b-soft: #fbece3;
+    --ok: #2b7a4b; --ok-soft: #e3f3ea; --warn: #9a5800; --warn-soft: #fbf0de; --chip: #eceae5; --focus: #2f62c8;
+    --stage: #e7e5df; --dock-shadow: 0 -6px 20px rgba(0, 0, 0, .08); --diff: #f8e3a0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme=light]) {
+      color-scheme: dark;
+      --bg: #161618; --surface: #222225; --ink: #ececef; --muted: #a2a2aa; --line: #3a3a40;
+      --accent: #7ea6ff; --accent-ink: #0e1222; --a: #8fb0ff; --a-soft: #22304f; --b: #f2a06b; --b-soft: #45291a;
+      --ok: #73d09a; --ok-soft: #1d3a2a; --warn: #f1b866; --warn-soft: #3d2d14; --chip: #2e2e33; --focus: #8fb0ff;
+      --stage: #0e0e10; --dock-shadow: 0 -6px 20px rgba(0, 0, 0, .5); --diff: #5a4914;
+    }
+  }
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --bg: #161618; --surface: #222225; --ink: #ececef; --muted: #a2a2aa; --line: #3a3a40;
+    --accent: #7ea6ff; --accent-ink: #0e1222; --a: #8fb0ff; --a-soft: #22304f; --b: #f2a06b; --b-soft: #45291a;
+    --ok: #73d09a; --ok-soft: #1d3a2a; --warn: #f1b866; --warn-soft: #3d2d14; --chip: #2e2e33; --focus: #8fb0ff;
+    --stage: #0e0e10; --dock-shadow: 0 -6px 20px rgba(0, 0, 0, .5); --diff: #5a4914;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 8px 14px; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.link { border: 0; background: none; padding: 4px 6px; color: var(--muted); text-decoration: underline; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  input[type=text] { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 8px 10px; width: 100%; }
+  .hidden { display: none !important; }
+  .invisible { visibility: hidden; }
+  kbd { display: inline-block; font: 600 11px/1.6 ui-monospace, Consolas, monospace; min-width: 20px; text-align: center; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--bg); color: var(--muted); }
+  button kbd { margin-left: 8px; vertical-align: 1px; }
+  button kbd + kbd { margin-left: 4px; }
+
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1180px; margin: 0 auto; padding: 6px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .bar h1 { font-size: 15px; margin: 0; flex: 1 1 auto; }
+  .bar button { padding: 4px 12px; font-size: 14px; }
+  .bar button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  /* the marks switch shows its own state: its word marked like the texts when on, plain and muted when off (on is the
+     default, so it is not painted in the accent colour all the time) */
+  .bar button.marks-btn[aria-pressed=true] { background: var(--surface); color: var(--ink); border-color: var(--line); }
+  .bar button.marks-btn:hover { border-color: var(--muted); }
+  .marks-btn[aria-pressed=false] { color: var(--muted); }
+  .marks-btn[aria-pressed=false] mark.df { background: none; }
+  .progress { flex: 1 1 220px; display: flex; gap: 10px; align-items: center; font-size: 14px; color: var(--muted); }
+  .progress-track { flex: 1; height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; }
+  .progress-fill { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  .saved { font-size: 13px; color: var(--muted); }
+  .saved.bad { color: var(--warn); }
+
+  main { max-width: 960px; margin: 0 auto; padding: 14px 16px 40px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; }
+
+  /* rating a pair: the page is exactly the window, nothing scrolls. From the bottom up: the rating bar, the reasons,
+     the two translations, the English text - each the same height from pair to pair (fixed or a minimum), so the
+     buttons and the texts stay where they were. The page crop gets whatever room is left at the top and fits inside
+     it at its own proportions (never stretched, never cut, never enlarged past its pixels). */
+  body.rating { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  body.rating header { position: static; flex: none; }
+  body.rating main { flex: 1 1 auto; min-height: 0; max-width: none; width: 100%; padding: 0; display: flex; flex-direction: column; }
+  .intro { max-width: 760px; margin: 0 auto; padding: 18px 20px; }
+  .intro h2 { margin-top: 0; }
+  .intro li { margin-bottom: 6px; }
+  .intro .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
+  .note { background: var(--warn-soft); color: var(--ink); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+  .muted { color: var(--muted); }
+  .label { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+
+  .item { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 960px; margin: 0 auto; padding: 10px 16px 8px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .item > * { flex: none; }
+  .item > .stage { flex: 1 1 0; min-height: 130px; position: relative; display: flex; align-items: center; justify-content: center; padding: 8px; background: var(--stage); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .stage img { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; border-radius: 3px; cursor: zoom-in; box-shadow: 0 1px 6px rgba(0, 0, 0, .3); }
+  .stage .zoom-btn { position: absolute; right: 8px; bottom: 8px; padding: 2px 5px 2px 10px; font-size: 13px; opacity: .94; }
+  .stage .stage-note { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: 13px; color: var(--muted); }
+  .bubble-box { background: #fff; color: #111; border: 2px solid #111; border-radius: 48% / 40%; padding: 18px 28px; text-align: center; font-weight: 700; letter-spacing: .02em; max-width: 380px; max-height: 100%; overflow: auto; }
+  .source-card { padding: 8px 14px 9px; }
+  .source-card .label { margin-bottom: 0; }
+  .source { font-size: 17px; line-height: 1.4; }
+  .context { font-size: 13px; color: var(--muted); margin-top: 3px; line-height: 1.45; min-height: 2.9em; }   /* 2 lines, even with fewer */
+  .context div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }      /* full text in the tooltip */
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .tr { display: flex; gap: 10px; align-items: baseline; min-height: 74px; padding: 9px 14px 10px; border: 1px solid var(--line); border-top: 4px solid var(--a); border-radius: 12px; background: var(--surface); }
+  .tr.b { border-top-color: var(--b); }
+  .tr .side { flex: none; font-size: 13px; font-weight: 800; color: var(--a); }
+  .tr.b .side { color: var(--b); }
+  .tr .text { font-size: 18px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* where A and B differ: the same light mark on both sides; the padding is given back by the margin, so the words
+     do not move */
+  mark.df { background: var(--diff); color: inherit; border-radius: 3px; padding: 0 2px; margin: 0 -2px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .tr.win { background: var(--a-soft); }
+  .tr.b.win { background: var(--b-soft); }
+  .feedback { border-radius: 8px; padding: 8px 12px; font-size: 15px; min-height: 62px; background: var(--chip); }
+  .feedback.good { background: var(--ok-soft); }
+  .feedback.other { background: var(--warn-soft); }
+  .extras { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .extras .label { margin: 0 4px 0 2px; }
+  .chips { display: contents; }
+  .chips button { border-radius: 999px; padding: 3px 12px; font-size: 14px; background: var(--chip); border-color: transparent; }
+  .chips button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+  .chips button:disabled { opacity: .5; }
+
+  /* the rating bar at the bottom of the window */
+  .dock { flex: none; background: var(--bg); border-top: 1px solid var(--line); box-shadow: var(--dock-shadow); }
+  .dock-in { max-width: 960px; margin: 0 auto; padding: 8px 16px 10px; }
+  .scale { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .scale button { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 8px; min-height: 46px; padding: 6px; line-height: 1.2; font-size: 15px; }
+  .scale button kbd { margin: 0; }
+  .scale button.sa { border-color: var(--a); }
+  .scale button.sb { border-color: var(--b); }
+  .scale button[aria-pressed=true].sa { background: var(--a); color: var(--accent-ink); }
+  .scale button[aria-pressed=true].sb { background: var(--b); color: var(--accent-ink); }
+  .scale button[aria-pressed=true].same { background: var(--ink); color: var(--bg); }
+  .scale button[aria-pressed=true] kbd, button.primary kbd { background: transparent; color: inherit; border-color: currentColor; opacity: .75; }
+  .dock-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .dock-row button { padding: 5px 14px; flex: none; }
+  .dock-row input[type=text] { flex: 1 1 160px; width: auto; padding: 5px 10px; font-size: 14px; }
+  .dock-row .next { min-width: 150px; }
+  .dock-row .unsure { text-underline-offset: 3px; }
+  .dock-row .unsure[aria-pressed=true] { color: var(--ink); font-weight: 600; }
+  .dock-row .unsure kbd { text-decoration: none; }
+  @media (max-width: 560px) {
+    .pair { grid-template-columns: 1fr; }
+    .tr { min-height: 0; }
+    .scale { grid-template-columns: 1fr 1fr; }
+    .scale button { min-height: 40px; }
+    .scale button.same { grid-column: 1 / -1; order: 5; }
+    .dock-row { flex-wrap: wrap; justify-content: space-between; }
+    .dock-row input[type=text] { order: -1; flex-basis: 100%; }
+    .dock-row .next { min-width: 0; }
+    .bar .saved:not(.bad) { display: none; }
+  }
+
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); max-width: min(720px, 94vw); padding: 18px 20px; }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  .zoom { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .86); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 14px; cursor: zoom-out; }
+  .zoom img { width: 100%; height: calc(100vh - 64px); object-fit: contain; }
+  .zoom-hint { color: #d6d6dc; font-size: 13px; }
+  .zoom-hint kbd { background: transparent; color: inherit; border-color: #8a8a92; }
+  .done { max-width: 640px; margin: 0 auto; text-align: center; padding: 18px 20px; }
+  .done .big { font-size: 18px; padding: 12px 22px; }
+</style>
+<script>
+  // the theme chosen with the header button, before anything is drawn (no flash of the other one); none = the system's
+  try {
+    var okThemeSaved = window.localStorage.getItem("okt-pairwise-theme");
+    if (okThemeSaved === "light" || okThemeSaved === "dark") document.documentElement.setAttribute("data-theme", okThemeSaved);
+  } catch (e) { /* no storage: the system's setting */ }
+</script>
+</head>
+<body>
+<noscript><p style="padding:16px">Ta strona potrzebuje włączonego JavaScriptu.</p></noscript>
+<header>
+  <div class="bar">
+    <h1 id="title">Ocena tłumaczeń</h1>
+    <div class="progress hidden" id="progress">
+      <span id="progressText"></span>
+      <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+    </div>
+    <span class="saved" id="saved" aria-live="polite"></span>
+    <button type="button" id="marksBtn" class="marks-btn hidden" aria-pressed="true"><mark class="df">Podświetlenie</mark></button>
+    <button type="button" id="caseBtn" class="hidden" aria-pressed="false">Wielkie litery</button>
+    <button type="button" id="themeBtn">Motyw</button>
+    <button type="button" id="helpBtn">Instrukcja</button>
+    <button type="button" id="downloadBtn">Pobierz wyniki</button>
+  </div>
+</header>
+<main id="main"></main>
+
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+  <h2 id="helpTitle" style="margin-top:0">Jak oceniać</h2>
+  <div id="helpBody"></div>
+  <div style="text-align:right;margin-top:12px"><button type="button" class="primary" id="helpClose">Zamknij</button></div>
+</dialog>
+
+<script id="pack" type="application/json">/*__PACK__*/null</script>
+<script>
+(function () {
+  "use strict";
+
+  var raw = document.getElementById("pack").textContent;
+  var PACK;
+  try { PACK = JSON.parse(raw); } catch (e) { PACK = null; }
+  var main = document.getElementById("main");
+  if (!PACK || !PACK.items || !PACK.items.length) {
+    main.textContent = "Ten plik nie ma par do oceny (to szablon – plik dla osoby oceniającej robi skrypt pairwise_eval.py build).";
+    return;
+  }
+  var ITEMS = PACK.items;
+  var STORE_PREFIX = "okt-pairwise-" + PACK.pack_id + "-";     // + the rater's code: one progress per person
+
+  // A = the left / first translation, B = the right / second one (key.json knows which variant is where)
+  var SCALE = [
+    { v: -2, cls: "sa", text: "A wyraźnie lepsze", key: "1" },
+    { v: -1, cls: "sa", text: "A trochę lepsze", key: "2" },
+    { v: 0, cls: "same", text: "Podobne", key: "3" },
+    { v: 1, cls: "sb", text: "B trochę lepsze", key: "4" },
+    { v: 2, cls: "sb", text: "B wyraźnie lepsze", key: "5" }
+  ];
+  // keys = pairwise_eval.py REASONS
+  var REASONS = [
+    { k: "meaning", text: "Znaczenie", tip: "W gorszym coś zgubione, dodane albo przekręcone" },
+    { k: "natural", text: "Naturalność", tip: "Gorsze brzmi sztucznie, „jak tłumaczenie”" },
+    { k: "language", text: "Błąd językowy", tip: "Gramatyka, odmiana, pisownia" },
+    { k: "name", text: "Imię / nazwa", tip: "Imię, nazwa, termin oddane gorzej" },
+    { k: "tone", text: "Ton postaci", tip: "Za grzecznie, za ostro, nie pasuje do postaci" },
+    { k: "picture", text: "Obrazek / kto mówi", tip: "Gorsze nie pasuje do tego, co widać na stronie: kto mówi, do kogo, rodzaj (zrobił / zrobiła), rzecz na rysunku" },
+    { k: "length", text: "Za długie", tip: "Gorsze nie zmieściłoby się dobrze w dymku" }
+  ];
+  // practice pairs: invented sentences (not from the comic), not counted
+  var PRACTICE = [
+    { src: "I'LL NEVER FORGIVE YOU FOR THIS!", left: "NIGDY CI TEGO NIE WYBACZĘ!", right: "JA NIGDY NIE PRZEBACZYĆ TOBIE ZA TO!",
+      ok: [-2, -1], why: "B ma błędy językowe – tak nikt nie mówi. Tu pasuje „A wyraźnie lepsze”." },
+    { src: "WAIT! THE BRIDGE IS ABOUT TO COLLAPSE!", left: "CZEKAJ! MOST ZARAZ RUNIE!", right: "STÓJ! MOST ZARAZ SIĘ ZAWALI!",
+      ok: [0], why: "Oba mówią to samo i brzmią naturalnie, różnią się tylko doborem słów. To jest „Podobne” – częsta i dobra odpowiedź." },
+    { src: "THE DOCTOR SAID SHE NEEDS SURGERY TODAY.", left: "LEKARZ POWIEDZIAŁ, ŻE ONA POTRZEBUJE OPERACJI.", right: "LEKARZ MÓWI, ŻE TRZEBA JĄ DZIŚ OPEROWAĆ.",
+      ok: [1, 2], why: "A brzmi poprawnie, ale zgubiło „dzisiaj”. Znaczenie liczy się bardziej niż brzmienie, więc lepsze jest B." }
+  ];
+
+  var storageOk = true;
+  try { window.localStorage.getItem(STORE_PREFIX); } catch (e) { storageOk = false; }
+  // nobody yet: the intro asks for the code and then loads that code's progress (no "last code" is remembered - on a
+  // shared computer the next person would continue someone else's answers)
+  var state = freshState("");
+
+  function freshState(id) { return { rater: id, started_at: null, index: 0, answers: {}, time: {}, practice: [], phase: "intro" }; }
+  function cleanId(s) { return String(s || "").replace(/\s+/g, " ").trim().slice(0, 40); }
+  // "P01", "p01 " and "P-01" are one person; pairwise_eval.py rater_key() is the same rule
+  function idKey(id) { return slug(cleanId(id)).toLowerCase(); }
+  function loadState(id) {
+    if (!idKey(id)) return null;
+    try {
+      var s = window.localStorage.getItem(STORE_PREFIX + idKey(id));
+      var st = s ? JSON.parse(s) : null;
+      if (!st) return null;
+      if (!st.answers) st.answers = {};
+      if (!st.time) st.time = {};
+      if (!st.practice) st.practice = [];
+      return st;
+    } catch (e) { storageOk = false; return null; }
+  }
+  function saveState() {
+    if (!idKey(state.rater)) return;
+    state.saved_at = new Date().toISOString();
+    try {
+      window.localStorage.setItem(STORE_PREFIX + idKey(state.rater), JSON.stringify(state));
+      showSaved(true);
+    } catch (e) { storageOk = false; showSaved(false); }
+  }
+  function showSaved(ok) {
+    var el = document.getElementById("saved");
+    var msg = ok ? "postęp zapisany w tej przeglądarce" : "ta przeglądarka nie zapisuje postępu – pobieraj wyniki co jakiś czas";
+    el.className = "saved" + (ok ? "" : " bad");
+    el.textContent = state.rater ? state.rater + " · " + msg : msg.charAt(0).toUpperCase() + msg.slice(1);
+  }
+
+  // ------------------------------------------------------------------ small DOM helper (data only via textContent)
+  function h(tag, attrs, children) {
+    var el = document.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v === null || v === undefined || v === false) return;
+      if (k === "class") el.className = v;
+      else if (k === "text") el.textContent = v;
+      else if (k.slice(0, 2) === "on") el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? "" : v);
+    });
+    (children || []).forEach(function (c) {
+      if (c === null || c === undefined) return;
+      el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+    });
+    return el;
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); }
+  function kbd(k) { return h("kbd", { text: k }); }
+
+  // ------------------------------------------------------------------ texts in ordinary letters
+  // The comic's text is all capitals, which tires the eyes over a hundred pairs: by default it is shown in ordinary
+  // letters (the header button "Wielkie litery" brings the text as written back). Case is never judged and both sides
+  // of a pair go through the same rule. Names are guessed, and in the words in which A and B differ (the marked ones)
+  // only when both sides have the same guessed names there: a wrong guess on one side would make it look different
+  // exactly where the rater compares.
+  var CAPS_KEY = "okt-pairwise-caps";              // per browser, not per rater: a reading preference
+  var caps = false;
+  try { caps = window.localStorage.getItem(CAPS_KEY) === "1"; } catch (e) { /* no storage: ordinary letters */ }
+  var retext = null;                               // refills the texts of the pair on screen after the switch
+  var HONORIFICS = { san: 1, kun: 1, chan: 1, sama: 1, dono: 1, senpai: 1, sempai: 1, sensei: 1 };
+  // English words a Polish text keeps as they are without being names
+  var NOT_NAMES = { ten: 1, tak: 1, ale: 1, pan: 1, pod: 1, nad: 1, tam: 1, sam: 1, raz: 1, bez: 1, honor: 1, lobby: 1,
+    hotel: 1, "import": 1, eksport: 1, radar: 1, sonar: 1, status: 1, test: 1, start: 1, stop: 1, "super": 1, film: 1, sport: 1 };
+  // names a translation changes, so the guess below cannot find them (JAPAN -> JAPONIA); Polish adjectives stay lower
+  // case (japoński). Not a guess: capitalised in the marked words too
+  var KNOWN = ["japan", "japanese", "japonia", "tokyo", "tokio", "america", "american", "ameryka", "china", "chinese",
+    "chiny", "korea", "korean", "russia", "russian", "rosja", "europe", "european", "europa", "england", "english", "anglia"];
+  // no vowel = an abbreviation written in capitals (JSDF, HQ), except these (titles, units, Polish abbreviations,
+  // "hm"); with a full stop the ones in NO_STOP do not end a sentence
+  var ABBREV = { mr: 1, mrs: 1, ms: 1, dr: 1, st: 1, jr: 1, sr: 1, nr: 1, np: 1, wg: 1, tj: 1, nt: 1, ws: 1, pkt: 1,
+    km: 1, cm: 1, dm: 1, kg: 1, ml: 1, "zł": 1, gr: 1, mln: 1, mld: 1, hm: 1, sz: 1 };
+  var NO_STOP = { mr: 1, mrs: 1, ms: 1, dr: 1, st: 1, jr: 1, sr: 1, nr: 1, np: 1, wg: 1, tj: 1, prof: 1, gen: 1, ul: 1 };
+  var EN_TITLES = { mr: 1, mrs: 1, ms: 1, dr: 1, st: 1, jr: 1, sr: 1 };
+  var ENDINGS = ["a", "u", "y", "i", "e", "o", "ę", "ą", "em", "iem", "ie", "om", "ów", "owi", "ami", "ach", "ego", "emu", "owie"];
+  var VOWEL = /[aeiouyąęó]/;
+  function letterRuns(s) { return String(s || "").toLowerCase().match(/\p{L}+/gu) || []; }
+  // a name with a Polish ending, a final vowel replaced (RODENIUSA, KUIRA -> KUIRY)
+  function stemOf(w) { return w.length >= 5 && VOWEL.test(w.slice(-1)) ? w.slice(0, -1) : w; }
+  function stemMatch(w, s) { return w.length > s.length && w.slice(0, s.length) === s && ENDINGS.indexOf(w.slice(s.length)) >= 0; }
+  function matches(w, set, stems) { return !!set[w] || stems.some(function (s) { return stemMatch(w, s); }); }
+  // guessed names: a word of the English text kept as it is by the translations - by both translations of one bubble
+  // or by one translation of two different bubbles (QUA, RODENIUS, MAIHARK; KUIRA). A word kept once by one
+  // translation is as often an ordinary word (IMPORT, WYWERN)
+  var votes = {}, seenSrc = {};
+  ITEMS.forEach(function (it) {
+    if (seenSrc[it.src]) return;                   // a repeated pair (or the same text twice) votes once
+    seenSrc[it.src] = 1;
+    var en = {};
+    letterRuns(it.src).forEach(function (w) { if (w.length >= 3 && !HONORIFICS[w] && !NOT_NAMES[w]) en[w] = 1; });
+    [it.left, it.right].forEach(function (t) {
+      var kept = {};
+      letterRuns(t).forEach(function (w) { if (en[w]) kept[w] = 1; });
+      Object.keys(kept).forEach(function (w) { votes[w] = (votes[w] || 0) + 1; });
+    });
+  });
+  var NAMES = {}, STEMS = [], KNOWN_SET = {}, KNOWN_STEMS = KNOWN.map(stemOf);
+  Object.keys(votes).forEach(function (w) { if (votes[w] >= 2) { NAMES[w] = 1; if (w.length >= 4) STEMS.push(stemOf(w)); } });
+  KNOWN.forEach(function (w) { KNOWN_SET[w] = 1; });
+  // which guessed name a word is (its stem: KUIRA and KUIRY are one), "" = none
+  function nameId(w) {
+    if (NAMES[w]) return w.length >= 4 ? stemOf(w) : w;
+    for (var i = 0; i < STEMS.length; i++) if (stemMatch(w, STEMS[i])) return STEMS[i];
+    return "";
+  }
+  // the guessed names in the marked words of one side, as one comparable string
+  function namesIn(text, ranges) {
+    var ids = [];
+    ranges.forEach(function (r) {
+      letterRuns(text.slice(r[0], r[1])).forEach(function (w) { var id = nameId(w); if (id && ids.indexOf(id) < 0) ids.push(id); });
+    });
+    return ids.sort().join(" ");
+  }
+  function title(w) { return w.charAt(0).toUpperCase() + w.slice(1); }
+  function caseWord(w, en, guess) {                // one run of letters, already lower case; guess = names allowed
+    if (en && w === "i") return "I";
+    if (en && EN_TITLES[w]) return title(w);       // Mr, Dr
+    if (w.length >= 2 && w.length <= 6 && !VOWEL.test(w) && !/(.)\1/.test(w) && !ABBREV[w]) return w.toUpperCase();
+    if (matches(w, KNOWN_SET, KNOWN_STEMS) || (guess && matches(w, NAMES, STEMS))) return title(w);
+    return w;
+  }
+  // the first letter of the text and of each sentence after . ! ? - not after an ellipsis ("WAIT... WHAT" is one
+  // sentence), an ordinal ("2. FLOTA") or an abbreviation ("NP."); a text that opens with an ellipsis carries on the
+  // previous bubble's sentence
+  function sentenceStarts(s) {
+    var out = "", run = "", word = "", before = "", up = !/^[\s"'„“«(\[–—-]*(\.\.|…)/.test(s);
+    Array.from(s).forEach(function (c) {
+      if (/[.!?…]/.test(c)) { if (!run) before = word; run += c; word = ""; out += c; return; }
+      if (/\s/.test(c)) {
+        if (run) up = /[!?]/.test(run) || (run === "." && !/\p{N}$/u.test(before) && !NO_STOP[before.toLowerCase()]);
+        run = ""; word = ""; out += c; return;
+      }
+      if (run && /["'»”)\]]/.test(c)) { out += c; return; }       // a closing quote after the punctuation
+      run = "";
+      word = /[\p{L}\p{N}]/u.test(c) ? word + c : "";
+      if (/\p{L}/u.test(c)) { out += up ? c.toUpperCase() : c; up = false; return; }
+      if (/\p{N}/u.test(c)) up = false;
+      out += c;
+    });
+    return out;
+  }
+  // ranges = where this text may not guess names ([start, end) in it), none = everywhere. A part after a hyphen
+  // follows the part before it (QUA-TOYNE), so it is the same on both sides whenever that part is
+  function casing(text, en, ranges) {
+    var t = String(text || "");
+    var letters = (t.match(/\p{L}/gu) || []).length, lower = (t.match(/\p{Ll}/gu) || []).length;
+    if (!letters || lower > letters * 0.1) return t;              // already in ordinary letters
+    function guessAt(pos) { return !ranges || !ranges.some(function (r) { return pos >= r[0] && pos < r[1]; }); }
+    var out = t.replace(/\S+/g, function (tok, off) {
+      if (/\p{N}/u.test(tok)) return tok;                         // a code stays as written: F-15J, P3C, 2ND
+      var prevName = false;
+      return tok.toLowerCase().replace(/\p{L}+/gu, function (w, at, s) {
+        var guess = guessAt(off + at), c = caseWord(w, en, guess);
+        if (c === w && prevName && s.charAt(at - 1) === "-" && !HONORIFICS[w]) c = title(w);    // QUA-TOYNE, not YAGOU-SAN
+        prevName = c !== w;
+        return c;
+      });
+    });
+    return sentenceStarts(out);
+  }
+  function shown(text, en) { return caps ? String(text || "") : casing(text, en); }
+
+  // ------------------------------------------------------------------ where A and B differ
+  // the words of one translation that are not in the other (longest common sequence of words, case and punctuation
+  // left out as in pairwise_eval.words_key) -> [start, end) ranges per side, one per run of such words. Nothing in
+  // common = nothing marked (it would mark everything and say nothing)
+  function wordsOf(s) {
+    var out = [], re = /[\p{L}\p{N}]+/gu, m;
+    while ((m = re.exec(s))) out.push({ key: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length });
+    return out;
+  }
+  function runsOf(words, keep) {
+    var out = [];
+    words.forEach(function (w, i) {
+      if (keep[i]) return;
+      if (i > 0 && !keep[i - 1] && out.length) out[out.length - 1][1] = w.end; else out.push([w.start, w.end]);
+    });
+    return out;
+  }
+  function diffMarks(a, b) {
+    var wa = wordsOf(a), wb = wordsOf(b), n = wa.length, m = wb.length, L = [], i, j;
+    for (i = 0; i <= n; i++) L.push(new Array(m + 1).fill(0));
+    for (i = n - 1; i >= 0; i--) for (j = m - 1; j >= 0; j--) {
+      L[i][j] = wa[i].key === wb[j].key ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    }
+    if (!L[0][0]) return [[], []];
+    var keepA = [], keepB = [];
+    i = 0; j = 0;
+    while (i < n && j < m) {
+      if (wa[i].key === wb[j].key) { keepA[i] = keepB[j] = true; i++; j++; }
+      else if (L[i + 1][j] >= L[i][j + 1]) i++;
+      else j++;
+    }
+    return [runsOf(wa, keepA), runsOf(wb, keepB)];
+  }
+  function withMarks(s, ranges) {
+    var out = [], at = 0;
+    ranges.forEach(function (r) {
+      if (r[0] > at) out.push(s.slice(at, r[0]));
+      out.push(h("mark", { class: "df" }, [s.slice(r[0], r[1])]));
+      at = r[1];
+    });
+    if (at < s.length) out.push(s.slice(at));
+    return out;
+  }
+  function fill(el, children) {
+    clear(el);
+    children.forEach(function (c) { if (c) el.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+  }
+  // the marks can be switched off (some readers find them distracting, or want to read the sentences first). Only
+  // the marks go: the texts stay exactly the same (the names are still not guessed on one side only of a difference -
+  // that is still where the rater compares)
+  var MARKS_KEY = "okt-pairwise-marks";            // per browser, like the capitals
+  var marksOn = true;
+  try { marksOn = window.localStorage.getItem(MARKS_KEY) !== "0"; } catch (e) { /* no storage: marks on */ }
+
+  var caseBtn = document.getElementById("caseBtn");
+  function paintCaseBtn() {
+    caseBtn.setAttribute("aria-pressed", String(caps));
+    caseBtn.setAttribute("title", caps ? "Teksty jak w komiksie, wielkimi literami. Kliknij: zwykłe litery"
+      : "Teksty zwykłymi literami. Kliknij: jak w komiksie, wielkimi literami");
+  }
+  caseBtn.addEventListener("click", function () {
+    caps = !caps;
+    try { window.localStorage.setItem(CAPS_KEY, caps ? "1" : "0"); } catch (e) { /* only for this visit */ }
+    paintCaseBtn();
+    if (retext) retext();
+    if (caseBtn.blur) caseBtn.blur();             // the keys go on rating, not on this button
+  });
+  paintCaseBtn();
+
+  var marksBtn = document.getElementById("marksBtn");
+  function paintMarksBtn() {
+    marksBtn.setAttribute("aria-pressed", String(marksOn));
+    marksBtn.setAttribute("title", marksOn ? "Słowa, którymi A i B się różnią, są podświetlone. Kliknij: bez podświetlenia"
+      : "Bez podświetlenia. Kliknij: podświetl słowa, którymi A i B się różnią");
+  }
+  marksBtn.addEventListener("click", function () {
+    marksOn = !marksOn;
+    try { window.localStorage.setItem(MARKS_KEY, marksOn ? "1" : "0"); } catch (e) { /* only for this visit */ }
+    paintMarksBtn();
+    if (retext) retext();
+    if (marksBtn.blur) marksBtn.blur();
+  });
+  paintMarksBtn();
+
+  // light / dark: follows the system until the rater picks one here (per browser; set in <head> before drawing)
+  var THEME_KEY = "okt-pairwise-theme";
+  var themeBtn = document.getElementById("themeBtn");
+  var darkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function isDark() {
+    var t = document.documentElement.getAttribute("data-theme");
+    return t ? t === "dark" : !!(darkQuery && darkQuery.matches);
+  }
+  function paintThemeBtn() {
+    var dark = isDark();
+    themeBtn.textContent = dark ? "Motyw: ciemny" : "Motyw: jasny";
+    themeBtn.setAttribute("title", dark ? "Ciemny motyw. Kliknij: jasny" : "Jasny motyw. Kliknij: ciemny");
+  }
+  themeBtn.addEventListener("click", function () {
+    var next = isDark() ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try { window.localStorage.setItem(THEME_KEY, next); } catch (e) { /* only for this visit */ }
+    paintThemeBtn();
+    if (themeBtn.blur) themeBtn.blur();
+  });
+  if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener("change", paintThemeBtn);
+  paintThemeBtn();
+
+  // ------------------------------------------------------------------ time on a pair (only while the page is visible)
+  var timer = { id: null, since: null };
+  function timeStart(id) { timeStop(); timer.id = id; timer.since = document.hidden ? null : performance.now(); }
+  function timeStop() {
+    if (timer.id && timer.since !== null) {
+      state.time[timer.id] = (state.time[timer.id] || 0) + Math.round(performance.now() - timer.since);
+    }
+    timer.since = null;
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!timer.id) return;
+    if (document.hidden) { var id = timer.id; timeStop(); timer.id = id; }
+    else timer.since = performance.now();
+  });
+
+  // ------------------------------------------------------------------ help text (intro + dialog)
+  function minutes() { return Math.max(5, Math.round(ITEMS.length * 20 / 60 / 5) * 5); }
+  function helpContent(withCount) {
+    var frag = document.createDocumentFragment();
+    if (withCount) frag.appendChild(h("p", null, ["Zobaczysz " + ITEMS.length + " dymków z komiksu (około " + minutes() + " minut, można w kilku podejściach). " +
+      "Przy każdym jest u góry fragment strony z oryginałem po angielsku (dymek w pomarańczowej ramce), pod nim jego tekst i dwa polskie tłumaczenia: A i B. " +
+      "Wybierz, które lepiej sprawdziłoby się w tym dymku, gdyby komiks wyszedł po polsku."]));
+    frag.appendChild(h("ol", null, [
+      h("li", null, [h("b", { text: "Najpierw znaczenie: " }), "czy mówi to samo, co angielski, i pasuje do sceny (kto mówi, do kogo)? Nic ważnego nie zgubione, nic nie dodane, nic nie przekręcone."]),
+      h("li", null, [h("b", { text: "Potem polszczyzna: " }), "czy brzmi naturalnie, tak jak mówiłaby ta postać, i czy nie ma błędów?"]),
+      h("li", null, [h("b", { text: "Drobiazgi " }), "(przecinek, szyk zdania) – dopiero na końcu."])
+    ]));
+    frag.appendChild(h("p", null, [h("b", { text: "„Podobne” " }), "– oba równie dobre albo równie słabe, albo różnią się czymś bez znaczenia. To częsta i dobra odpowiedź – nie trzeba na siłę wybierać."]));
+    frag.appendChild(h("p", null, [h("b", { text: "„Nie umiem ocenić” " }), "– gdy angielskie zdanie jest niezrozumiałe albo brakuje kontekstu."]));
+    frag.appendChild(h("p", null, [h("mark", { class: "df", text: "Podświetlone" }), " są słowa, którymi A i B się różnią – to tylko podpowiedź, gdzie patrzeć, a nie ocena. " +
+      "Oceniaj całe zdanie: czasem jedno słowo zmienia sens, a czasem nic nie znaczy. Jeśli podświetlenie przeszkadza, wyłącz je przyciskiem „Podświetlenie” u góry."]));
+    frag.appendChild(h("p", null, ["Teksty są pokazane zwykłymi literami, choć w komiksie są wielkimi. Imiona są rozpoznawane automatycznie, więc czasem mogą być małą literą – " +
+      "wielkość liter nie jest oceniana. Przycisk „Wielkie litery” u góry pokazuje zapis z komiksu."]));
+    frag.appendChild(h("p", null, ["Nie trzeba znać się na tłumaczeniu – liczy się wrażenie czytelnika. Bez słownika i tłumacza internetowego; zwykle wystarczy 10–30 sekund na dymek. " +
+      "Po wyborze A albo B można zaznaczyć, co przesądziło (nieobowiązkowe)."]));
+    frag.appendChild(h("p", { class: "note" }, ["Niektóre dymki wrócą drugi raz, a w kilku parach jedno tłumaczenie jest celowo zepsute – tak sprawdzamy samo badanie. Wszystko oceniaj tak samo uważnie."]));
+    frag.appendChild(h("p", { class: "muted" }, ["Skróty: ", kbd("1"), "–", kbd("5"), " ocena, ",
+      kbd("0"), " nie umiem ocenić, ", kbd("Enter"), " albo ", kbd("Spacja"), " dalej, ", kbd("←"), " wstecz, ", kbd("Z"), " powiększ fragment strony (", kbd("Esc"), " zamyka)."]));
+    return frag;
+  }
+  var helpDialog = document.getElementById("helpDialog");
+  document.getElementById("helpBtn").addEventListener("click", function () {
+    var body = document.getElementById("helpBody");
+    clear(body);
+    body.appendChild(helpContent(false));
+    if (helpDialog.showModal) helpDialog.showModal(); else helpDialog.setAttribute("open", "");
+  });
+  document.getElementById("helpClose").addEventListener("click", function () {
+    if (helpDialog.close) helpDialog.close(); else helpDialog.removeAttribute("open");
+  });
+
+  // ------------------------------------------------------------------ results file
+  function answered(id) { var a = state.answers[id]; return !!(a && a.answered); }
+  function countAnswered() { return ITEMS.filter(function (it) { return answered(it.id); }).length; }
+  function slug(s) { return (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/ł/g, "l").replace(/Ł/g, "L").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40); }
+  function resultsName() { return "results_" + slug(state.rater) + "_" + PACK.pack_id + ".json"; }
+  function download() {
+    if (!idKey(state.rater)) {
+      var el = document.getElementById("saved");
+      el.className = "saved bad";
+      el.textContent = "Najpierw wpisz identyfikator i zacznij ocenianie";
+      return;
+    }
+    timeStop();
+    if (timer.id) timeStart(timer.id);
+    var answers = ITEMS.filter(function (it) { return answered(it.id); }).map(function (it) {
+      var a = state.answers[it.id];
+      var row = { id: it.id, choice: a.choice, tags: a.tags || [], comment: a.comment || "", ms: state.time[it.id] || 0, at: a.at };
+      if (a.caps) row.caps = true;
+      if (a.nomarks) row.nomarks = true;
+      return row;
+    });
+    var out = {
+      format: "okt-pairwise-results", version: 1, pack_id: PACK.pack_id, rater: state.rater || "",
+      started_at: state.started_at, saved_at: new Date().toISOString(), n_items: ITEMS.length,
+      n_answered: answers.length, complete: answers.length === ITEMS.length, answers: answers, practice: state.practice || []
+    };
+    var blob = new Blob([JSON.stringify(out, null, 1)], { type: "application/json" });
+    var a = h("a", { href: URL.createObjectURL(blob), download: resultsName() });
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  document.getElementById("downloadBtn").addEventListener("click", download);
+
+  // a results file back into this browser (another computer, cleared data): merged with what is here, per pair the
+  // newer answer wins
+  function importResults(file, typedId, done) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data;
+      try { data = JSON.parse(reader.result); } catch (e) { done("To nie jest plik wyników (zły format)."); return; }
+      if (!data || data.format !== "okt-pairwise-results" || data.pack_id !== PACK.pack_id) {
+        done("Ten plik wyników jest z innej ankiety."); return;
+      }
+      var id = cleanId(data.rater) || cleanId(typedId);
+      if (!idKey(id)) { done("W pliku nie ma identyfikatora – wpisz go powyżej i wczytaj plik jeszcze raz."); return; }
+      if (idKey(typedId) && idKey(typedId) !== idKey(id)) {
+        done("To plik osoby z identyfikatorem „" + id + "”, a wpisano „" + cleanId(typedId) + "”. Popraw identyfikator albo wybierz właściwy plik.");
+        return;
+      }
+      state = loadState(id) || freshState(id);
+      (data.answers || []).forEach(function (a) {
+        var have = state.answers[a.id];
+        if (have && have.answered && (have.at || "") > (a.at || "")) return;      // this browser has a newer answer
+        state.answers[a.id] = { answered: true, choice: a.choice, tags: a.tags || [], comment: a.comment || "", at: a.at, caps: a.caps || undefined,
+          nomarks: a.nomarks || undefined };
+        state.time[a.id] = a.ms || 0;
+      });
+      if (!state.started_at) state.started_at = data.started_at || new Date().toISOString();
+      if (!state.practice.length) state.practice = data.practice || [];
+      state.index = firstOpen();
+      state.phase = "items";
+      saveState();
+      done(null);
+    };
+    reader.onerror = function () { done("Nie udało się odczytać pliku."); };
+    reader.readAsText(file);
+  }
+  function firstOpen() {
+    for (var i = 0; i < ITEMS.length; i++) if (!answered(ITEMS[i].id)) return i;
+    return ITEMS.length;
+  }
+
+  // ------------------------------------------------------------------ progress bar
+  function setProgress() {
+    var bar = document.getElementById("progress");
+    var inItems = state.phase === "items" || state.phase === "done";
+    bar.classList.toggle("hidden", !inItems);
+    if (!inItems) return;
+    var n = countAnswered();
+    document.getElementById("progressText").textContent = state.phase === "done"
+      ? "Ocenione: " + n + " z " + ITEMS.length
+      : "Para " + Math.min(state.index + 1, ITEMS.length) + " z " + ITEMS.length;
+    document.getElementById("progressFill").style.width = (100 * n / ITEMS.length) + "%";
+  }
+
+  // ------------------------------------------------------------------ page zoom
+  var zoomOpen = null;         // opens the page crop of the pair on screen (null = no crop)
+  function closeZoom() {
+    var z = document.querySelector(".zoom");
+    if (z) z.remove();
+    return !!z;
+  }
+
+  // ------------------------------------------------------------------ screens
+  function show() {
+    timeStop();
+    timer.id = null;
+    closeZoom();
+    zoomOpen = null;
+    retext = null;
+    clear(main);
+    var rating = state.phase === "practice" || (state.phase === "items" && state.index < ITEMS.length);
+    document.body.classList.toggle("rating", rating);      // a pair = the whole window, no page scroll
+    caseBtn.classList.toggle("hidden", !rating);
+    marksBtn.classList.toggle("hidden", !rating);
+    if (state.phase === "practice") renderItem(PRACTICE[state.practiceIndex || 0], true);
+    else if (state.phase === "items") {
+      if (state.index >= ITEMS.length) { state.phase = "done"; saveState(); show(); return; }
+      renderItem(ITEMS[state.index], false);
+    } else if (state.phase === "done") renderDone();
+    else renderIntro();
+    setProgress();
+    window.scrollTo(0, 0);
+  }
+
+  function renderIntro() {
+    var idInput = h("input", { type: "text", id: "raterId", maxlength: "40", autocomplete: "off", spellcheck: "false", placeholder: "np. P01" });
+    idInput.value = state.rater || "";
+    var status = h("p", { class: "muted", "aria-live": "polite" });
+    var row = h("div", { class: "row" });
+    var primary = null;
+    var file = h("input", { type: "file", accept: ".json,application/json", class: "hidden" });
+    file.addEventListener("change", function () {
+      if (!file.files[0]) return;
+      importResults(file.files[0], idInput.value, function (err) {
+        file.value = "";
+        if (err) status.textContent = err; else show();
+      });
+    });
+    function begin(phase) {
+      var id = cleanId(idInput.value);
+      if (!idKey(id)) { status.textContent = "Najpierw wpisz identyfikator."; idInput.focus(); return; }
+      state = loadState(id) || freshState(id);          // "p01" continuing "P01" keeps the first spelling
+      if (!state.started_at) state.started_at = new Date().toISOString();
+      state.phase = phase;
+      state.practiceIndex = 0;
+      if (phase === "items") state.index = firstOpen();
+      saveState();
+      show();
+    }
+    // the buttons follow the code typed: "Continue" only for a code that has answers in this browser
+    function refresh() {
+      var saved = loadState(idInput.value);
+      var done = saved ? ITEMS.filter(function (it) { var a = saved.answers[it.id]; return !!(a && a.answered); }).length : 0;
+      clear(row);
+      status.textContent = "";
+      if (done > 0) {
+        primary = h("button", { type: "button", class: "primary", onclick: function () { begin("items"); } },
+          ["Kontynuuj (ocenione " + done + " z " + ITEMS.length + ")"]);
+        row.appendChild(primary);
+      } else {
+        primary = h("button", { type: "button", class: "primary", onclick: function () { begin("practice"); } }, ["Zacznij od 3 przykładów"]);
+        row.appendChild(primary);
+        row.appendChild(h("button", { type: "button", onclick: function () { begin("items"); } }, ["Pomiń przykłady"]));
+      }
+      row.appendChild(h("button", { type: "button", class: "link", onclick: function () { file.click(); } }, ["Wczytaj zapisany plik wyników"]));
+    }
+    idInput.addEventListener("input", refresh);
+    idInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && primary) { e.preventDefault(); primary.click(); }
+    });
+    refresh();
+    main.appendChild(h("section", { class: "card intro" }, [
+      h("h2", { text: "Które tłumaczenie jest lepsze?" }),
+      helpContent(true),
+      h("label", { for: "raterId" }, [h("b", { text: "Twój identyfikator" }),
+        " – kod od osoby, która dała Ci tę ankietę (np. P01). Nie wpisuj imienia ani nazwiska."]),
+      idInput,
+      row,
+      file,
+      status,
+      storageOk ? null : h("p", { class: "note" }, ["Ta przeglądarka nie zapisuje postępu (np. tryb prywatny). Oceniaj w jednym podejściu albo co jakiś czas klikaj „Pobierz wyniki”."]),
+      h("p", { class: "muted", style: "font-size:13px;margin-bottom:0" }, ["Postęp zapisuje się w tej przeglądarce pod Twoim identyfikatorem: po przerwie otwórz ten sam plik, wpisz identyfikator i kliknij „Kontynuuj”. " +
+        "Plik działa bez internetu. Wyniki zostają na tym komputerze, dopóki nie klikniesz „Pobierz wyniki” i nie odeślesz pliku."])
+    ]));
+  }
+
+  function renderItem(it, practice) {
+    var key = practice ? null : it.id;
+    var saved = key ? state.answers[key] : null;
+    var current = saved && saved.answered ? { choice: saved.choice, tags: (saved.tags || []).slice(), comment: saved.comment || "" } : null;
+    if (key) timeStart(key);
+
+    // the page around the bubble, in a frame of fixed height (or a drawn bubble without a page image)
+    var stage;
+    if (it.img) {
+      zoomOpen = function () {
+        if (document.querySelector(".zoom")) return;
+        var z = h("div", { class: "zoom", role: "dialog", "aria-label": "Powiększony fragment strony" }, [
+          h("img", { src: it.img, alt: "" }),
+          h("div", { class: "zoom-hint" }, ["Zamknij: kliknij albo ", kbd("Esc"), " / ", kbd("Z")])]);
+        z.addEventListener("click", function () { z.remove(); });
+        document.body.appendChild(z);
+      };
+      stage = h("div", { class: "stage" }, [
+        h("img", { src: it.img, alt: "Fragment strony komiksu z dymkiem w pomarańczowej ramce", title: "Kliknij, aby powiększyć", onclick: zoomOpen }),
+        h("button", { type: "button", class: "zoom-btn", title: "Powiększ fragment strony", onclick: zoomOpen }, ["Powiększ", kbd("Z")])]);
+    }
+    var box = null;                                // a drawn bubble without a page image
+    if (!it.img) {
+      box = h("div", { class: "bubble-box" });
+      stage = h("div", { class: "stage" }, [box,
+        h("div", { class: "stage-note", text: practice ? "Przykład do rozgrzewki – nie liczy się do wyników" : "Brak podglądu strony" })]);
+    }
+
+    // the bubbles before / after: one line each (the full text in the tooltip), room for both even when one is
+    // missing - the card keeps its height
+    var beforeEl = it.before ? h("div") : null, afterEl = it.after ? h("div") : null;
+    var srcEl = h("div", { class: "source", lang: "en" });
+    var source = h("div", { class: "card source-card" }, [
+      h("div", { class: "label", text: practice ? "Przykład " + ((state.practiceIndex || 0) + 1) + " z " + PRACTICE.length + " – oryginał" : "Oryginał (angielski)" }),
+      srcEl, h("div", { class: "context" }, [beforeEl, afterEl])]);
+
+    var textA = h("div", { class: "text", lang: "pl" }), textB = h("div", { class: "text", lang: "pl" });
+    var trA = h("div", { class: "tr a" }, [h("span", { class: "side", text: "A" }), textA]);
+    var trB = h("div", { class: "tr b" }, [h("span", { class: "side", text: "B" }), textB]);
+    // every text of the pair, in ordinary letters or as written (the header switch calls this again)
+    function fillTexts() {
+      var src = shown(it.src, true), left0 = String(it.left || ""), right0 = String(it.right || "");
+      var raw = diffMarks(left0, right0);          // case-blind: the same words as written or in ordinary letters
+      // guessed names in the marked words only when both sides have the same ones there (KUIRA / KUIRY)
+      var free = namesIn(left0, raw[0]) === namesIn(right0, raw[1]);
+      var left = caps ? left0 : casing(left0, false, free ? null : raw[0]);
+      var right = caps ? right0 : casing(right0, false, free ? null : raw[1]);
+      var marks = left.length === left0.length && right.length === right0.length ? raw : diffMarks(left, right);
+      fill(srcEl, [src]);
+      if (box) fill(box, [src]);
+      [[beforeEl, it.before, "Poprzedni dymek: "], [afterEl, it.after, "Następny dymek: "]].forEach(function (c) {
+        if (!c[0]) return;
+        var t = shown(c[1], true);
+        fill(c[0], [h("b", { text: c[2] }), t]);
+        c[0].setAttribute("title", t);
+      });
+      fill(textA, withMarks(left, marksOn ? marks[0] : []));
+      fill(textB, withMarks(right, marksOn ? marks[1] : []));
+    }
+    fillTexts();
+    retext = fillTexts;
+    // practice: the answer's explanation, in a box that is there from the start (nothing jumps when it fills)
+    var feedback = h("div", { class: "feedback" + (practice ? "" : " hidden"), "aria-live": "polite",
+      text: "Wybierz ocenę – zobaczysz, jak ten przykład oceniamy my." });
+
+    // optional extras under the texts: always there (greyed out until A or B is picked), so nothing jumps
+    var chipButtons = REASONS.map(function (r) {
+      return h("button", { type: "button", "aria-pressed": "false", title: r.tip, "data-k": r.k, onclick: function () { toggleTag(r.k); } }, [r.text]);
+    });
+    var extras = h("div", { class: "extras" + (practice ? " hidden" : "") }, [
+      h("span", { class: "label", title: "Nieobowiązkowe – po wyborze A albo B", text: "Co przesądziło?" }),
+      h("div", { class: "chips" }, chipButtons)]);
+    // the comment sits in the rating bar (Enter there = next); hidden but kept in place during practice
+    var comment = h("input", { type: "text", maxlength: "300", placeholder: "Uwaga do tej pary (nieobowiązkowa)", "aria-label": "Uwaga do tej pary",
+      class: practice ? "invisible" : null, disabled: practice });
+    comment.value = current ? current.comment : "";
+    comment.addEventListener("input", function () { if (current) { current.comment = comment.value; persist(); } });
+
+    // the rating bar, fixed to the bottom of the window
+    var scaleButtons = SCALE.map(function (s) {
+      return h("button", { type: "button", class: s.cls, "aria-pressed": "false", "data-v": String(s.v),
+        title: "Skrót: " + s.key, onclick: function () { choose(s.v); } }, [h("span", { text: s.text }), kbd(s.key)]);
+    });
+    var unsure = h("button", { type: "button", class: "link unsure" + (practice ? " invisible" : ""), "aria-pressed": "false",
+      title: "Skrót: 0", disabled: practice, onclick: function () { choose(null); } }, ["Nie umiem ocenić", kbd("0")]);
+    var back = h("button", { type: "button", class: "back", title: "Skrót: ← albo Backspace", onclick: goBack }, ["Wstecz", kbd("←")]);
+    var next = h("button", { type: "button", class: "primary next", title: "Skrót: Enter albo spacja", onclick: goNext }, ["Dalej", kbd("Enter"), kbd("Spacja")]);
+    if (!practice && state.index === 0) back.disabled = true;
+    if (practice && (state.practiceIndex || 0) === 0) back.disabled = true;
+    var dock = h("div", { class: "dock" }, [h("div", { class: "dock-in" }, [
+      h("div", { class: "scale", role: "group", "aria-label": "Ocena" }, scaleButtons),
+      h("div", { class: "dock-row" }, [back, comment, unsure, next])])]);
+
+    main.appendChild(h("section", { class: "item" }, [stage, source, h("div", { class: "pair" }, [trA, trB]), feedback, extras]));
+    main.appendChild(dock);
+
+    function paint() {
+      var c = current ? current.choice : undefined;
+      scaleButtons.forEach(function (b) { b.setAttribute("aria-pressed", String(current !== null && String(c) === b.getAttribute("data-v"))); });
+      unsure.setAttribute("aria-pressed", String(current !== null && c === null));
+      trA.classList.toggle("win", c === -1 || c === -2);
+      trB.classList.toggle("win", c === 1 || c === 2);
+      var decided = current !== null && c !== null && c !== 0;
+      chipButtons.forEach(function (b) {
+        b.disabled = !decided;
+        b.setAttribute("aria-pressed", String(decided && current.tags.indexOf(b.getAttribute("data-k")) >= 0));
+      });
+      next.disabled = current === null;
+      if (practice && current !== null) {
+        var good = it.ok.indexOf(c) >= 0;
+        feedback.className = "feedback " + (good ? "good" : "other");
+        feedback.textContent = (good ? "Tak też byśmy to ocenili. " : "My ocenilibyśmy to inaczej. ") + it.why;
+      }
+    }
+    function persist() {
+      if (!key || current === null) return;
+      // caps / nomarks: the last change of this answer was made with the texts shown in capitals / without the marks
+      // (the header switches)
+      state.answers[key] = { answered: true, choice: current.choice, tags: current.tags, comment: current.comment, at: new Date().toISOString(),
+        caps: caps || undefined, nomarks: marksOn ? undefined : true };
+      saveState();
+      setProgress();
+    }
+    function choose(v) {
+      if (current === null) current = { choice: v, tags: [], comment: comment.value };
+      current.choice = v;
+      if (v === null || v === 0) current.tags = [];
+      if (practice) {
+        state.practice = (state.practice || []).filter(function (p) { return p.n !== (state.practiceIndex || 0) + 1; });
+        state.practice.push({ n: (state.practiceIndex || 0) + 1, choice: v });
+        saveState();
+      }
+      persist();
+      paint();
+    }
+    function toggleTag(k) {
+      if (!current) return;
+      var i = current.tags.indexOf(k);
+      if (i >= 0) current.tags.splice(i, 1); else current.tags.push(k);
+      persist();
+      paint();
+    }
+    function goNext() {
+      if (current === null) return;
+      timeStop();                       // the time of this pair goes into the save below
+      if (practice) {
+        state.practiceIndex = (state.practiceIndex || 0) + 1;
+        if (state.practiceIndex >= PRACTICE.length) { state.phase = "items"; state.index = firstOpen(); }
+      } else {
+        state.index += 1;
+      }
+      saveState();
+      show();
+    }
+    function goBack() {
+      timeStop();
+      if (practice) { if (state.practiceIndex > 0) state.practiceIndex -= 1; }
+      else if (state.index > 0) state.index -= 1;
+      saveState();
+      show();
+    }
+    keyHandler = function (e) {
+      var typing = e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA");
+      if (e.key === "Enter" && !e.shiftKey) {
+        if (typing && e.target !== comment) return;
+        // a rating / reason button keeps the focus after a click: Enter there means "next", not "that button again";
+        // Enter on any other button (Back, Next, Zoom, the header) is that button
+        var t = e.target;
+        if (t && t.tagName === "BUTTON" && !(t.closest && t.closest(".scale, .chips, .unsure"))) return;
+        e.preventDefault();
+        goNext();
+        return;
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === " " || e.key === "Spacebar") {
+        // Space = Enter ("next"), for a rater who picks with the mouse and confirms with the keyboard. Same exception as
+        // Enter: on Back / Next / Zoom / the header Space stays that button's own click
+        var sp = e.target;
+        if (sp && sp.tagName === "BUTTON" && !(sp.closest && sp.closest(".scale, .chips, .unsure"))) return;
+        e.preventDefault();
+        goNext();
+        return;
+      }
+      var s = SCALE.filter(function (x) { return x.key === e.key; })[0];
+      if (s) { e.preventDefault(); choose(s.v); return; }
+      if (e.key === "0" && !practice) { e.preventDefault(); choose(null); return; }
+      if ((e.key === "z" || e.key === "Z") && zoomOpen) { e.preventDefault(); zoomOpen(); return; }
+      if (e.key === "ArrowLeft" || e.key === "Backspace") { e.preventDefault(); goBack(); }
+    };
+    paint();
+  }
+
+  function renderDone() {
+    var n = countAnswered();
+    var missing = ITEMS.length - n;
+    main.appendChild(h("section", { class: "card done" }, [
+      h("h2", { text: missing ? "Prawie gotowe" : "Gotowe – dziękujemy!" }),
+      h("p", null, ["Ocenione pary: " + n + " z " + ITEMS.length + "."]),
+      missing ? h("p", null, [h("button", { type: "button", onclick: function () { state.phase = "items"; state.index = firstOpen(); saveState(); show(); } },
+        ["Przejdź do pierwszej bez oceny (brakuje " + missing + ")"])]) : null,
+      h("p", null, [h("button", { type: "button", class: "primary big", onclick: download }, ["Pobierz wyniki (plik .json)"])]),
+      h("p", { class: "muted" }, ["Plik " + resultsName() + " trafi do folderu pobranych plików. Odeślij go osobie, która dała Ci tę ankietę. " +
+        "Można jeszcze wrócić i zmienić odpowiedzi – wtedy pobierz plik ponownie i odeślij nowszy."]),
+      h("p", null, [h("button", { type: "button", class: "link", onclick: function () { state.phase = "items"; state.index = ITEMS.length - 1; saveState(); show(); } }, ["Wróć do ostatniej pary"]),
+        h("button", { type: "button", class: "link", onclick: function () { state = freshState(""); document.getElementById("saved").textContent = ""; show(); } }, ["Następna osoba na tym komputerze"])])
+    ]));
+  }
+
+  var keyHandler = null;
+  // a button that has the focus clicks on Space when the key goes UP (Firefox too, even after preventDefault on the
+  // key down): swallow that for the rating buttons, where Space means "next"
+  document.addEventListener("keyup", function (e) {
+    if ((e.key !== " " && e.key !== "Spacebar") || !(state.phase === "items" || state.phase === "practice")) return;
+    var t = e.target;
+    if (t && t.tagName === "BUTTON" && t.closest && t.closest(".scale, .chips, .unsure")) e.preventDefault();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (document.querySelector(".zoom")) {
+      if (e.key === "Escape" || e.key === "z" || e.key === "Z" || e.key === " ") { e.preventDefault(); closeZoom(); }
+      return;
+    }
+    if (helpDialog.hasAttribute("open")) return;
+    if ((state.phase === "items" || state.phase === "practice") && keyHandler) keyHandler(e);
+  });
+
+  document.getElementById("title").textContent = PACK.title || "Ocena tłumaczeń";
+  if (!storageOk) showSaved(false);
+  show();
+})();
+</script>
+</body>
+</html>

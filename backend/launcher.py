@@ -169,6 +169,23 @@ def _smoke(backend: Backend) -> list[str]:
           flush=True)
     if not emb.get("ok"):
         failed.append("memory model")
+    # the OCR model loads in the background since 2026-11-22 (before, the API started only after it had loaded, so
+    # "the API started" proved it): wait for its load to end (downloads it on a fresh machine)
+    ocr_state, end = {}, time.monotonic() + 900
+    while time.monotonic() < end:
+        status, body = _get(f"{base}/system/ocr", timeout=30)
+        try:
+            ocr_state = json.loads(body) if status == 200 else {}
+        except ValueError:
+            ocr_state = {}
+        if ocr_state.get("state") in ("ready", "error"):
+            break
+        time.sleep(2)
+    ok = ocr_state.get("state") == "ready"
+    print(f"[SMOKE] {'ok  ' if ok else 'FAIL'} OCR model ({ocr_state.get('state')}, "
+          f"{ocr_state.get('loaded_in') or ocr_state.get('error') or 'no answer'})", flush=True)
+    if not ok:
+        failed.append("OCR model")
     return failed
 
 
@@ -242,7 +259,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--devtools", action="store_true", help="the app window with the browser developer tools")
     parser.add_argument("--smoke-test", action="store_true",
                         help="start, check the API, the pages and the app window, stop (build check)")
+    parser.add_argument("--desktop-shortcut", action="store_true",
+                        help="put an OpenKeyTranslate shortcut on the desktop and quit (\"Create desktop shortcut.bat\")")
     args = parser.parse_args(argv)
+
+    if args.desktop_shortcut:
+        from services.shortcut_service import create_desktop_shortcut
+        try:
+            print(f"Shortcut created: {create_desktop_shortcut()}", flush=True)
+            return 0
+        except RuntimeError as e:
+            print(f"The shortcut could not be created: {e}", flush=True)
+            return 1
 
     window_reason = None
     want_window = not (args.browser or args.no_browser or args.smoke_test)

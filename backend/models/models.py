@@ -267,8 +267,10 @@ class GlossaryTerm(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     # Where the term came from (since 2026-11-11; NULL on older rows - there auto_detected is all that is known):
     # "manual" typed by the user, "scan" repeated-fix pattern found in the corrections, "ai" extracted by the LLM,
-    # "import" from a glossary file. Every suggestion was ACCEPTED by the user; proposed_term = the Polish term as it
-    # was suggested, so target_term != proposed_term means the user changed it before accepting.
+    # "edit" the same repeated-fix pattern, accepted in the editor's "Add to glossary?" box right after a save (since
+    # 2026-11-19; that box stored "scan" before), "import" from a glossary file. Every suggestion was ACCEPTED by the
+    # user; proposed_term = the Polish term as it was suggested, so target_term != proposed_term means the user changed
+    # it before accepting (the editor box got an editable field on 2026-11-19 - before, both were always equal there).
     origin = Column(String, nullable=True)
     proposed_term = Column(String, nullable=True)
 

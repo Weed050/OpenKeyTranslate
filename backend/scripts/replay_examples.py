@@ -439,7 +439,7 @@ def _send_all(todo, pool, model, args, req_path, bub_path):
             # 01.12.2026): these outputs would mix models inside the variants - not kept, the run stops
             _append(req_path, {"page_id": p["id"], "variant": v, "at": now, "ok": False, "model": model,
                                "served_model": served, "error": f"served by {served}, not {model} - outputs not kept",
-                               "temperature": args.temperature})
+                               "temperature": args.temperature, **pool.current_call_settings})
             print(f"[REPLAY] stopping after {sent} request(s) - asked for {model} but {served} answered (the provider "
                   f"re-routes this model id). The answer was NOT kept; the variants must stay on one model.")
             return
@@ -457,7 +457,9 @@ def _send_all(todo, pool, model, args, req_path, bub_path):
                 "glossary": len(e["glossary"]),
             })
         _append(req_path, {"page_id": p["id"], "variant": v, "at": now, "ok": True, "model": pool.current_model,
-                           "served_model": served, "key_label": pool.current_key_label, "temperature": args.temperature, "seconds": seconds,
+                           "served_model": served, "key_label": pool.current_key_label, "temperature": args.temperature,
+                           # Gemini (since 2026-11-21): thinking_level / thinking_budget sent, temperature_ignored
+                           **pool.current_call_settings, "seconds": seconds,
                            "items": len(payload), "payload_chars": len(json.dumps(payload, ensure_ascii=False)),
                            "examples": sum(len(i.get("examples", [])) for i in payload),
                            "missing": sum(1 for i in payload if not result.get(i["id"]))})

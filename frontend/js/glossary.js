@@ -15,6 +15,7 @@ import { offerMemoryCleanup } from "./memory-links.js";
 import { diffHtml } from "./diff.js";
 
 import { askOk, notify } from "./dialogs.js";
+import { ready, _, _n, _h, locale } from "./lang.js";
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
 
@@ -55,7 +56,8 @@ function renderTerms() {
     });
 }
 
-window.addEventListener("DOMContentLoaded", () => {
+// js/lang.js: the page starts once the language file is in (a DOMContentLoaded listener could miss the event)
+ready.then(() => {
     if (!projectId) return; // noProject banner already handled by memory.js
     loadGlossary();
 });
@@ -65,14 +67,14 @@ async function loadGlossary() {
     try {
         allTerms = await api.glossary.listByProject(projectId);
     } catch (e) {
-        listEl.innerHTML = `<p class="text-muted">Couldn't load glossary: ${e.message}</p>`;
+        listEl.innerHTML = `<p class="text-muted">${_h("Couldn't load glossary: {error}", { error: escapeHtml(e.message) })}</p>`;
         return;
     }
 
-    document.getElementById("glossaryCountBadge").textContent = `${allTerms.length} terms`;
+    document.getElementById("glossaryCountBadge").textContent = _n(allTerms.length, "{n} term", "{n} terms");
 
     if (!allTerms.length) {
-        listEl.innerHTML = `<p class="text-muted">No glossary terms yet. Add one above, or scan corrections for suggestions.</p>`;
+        listEl.innerHTML = `<p class="text-muted">${_h("No glossary terms yet. Add one above, or scan corrections for suggestions.")}</p>`;
         return;
     }
 
@@ -84,23 +86,33 @@ async function loadGlossary() {
  * = the user changed the proposed Polish term before accepting (the proposal is in the tooltip).
  * Rows added before 11.11.2026 have no origin: auto_detected tells only "a suggestion (scan or AI)" vs "typed or
  * imported", so those two get a combined label instead of a guess.
+ * "edit" (since 19.11.2026) = accepted in the editor's "Add to glossary?" box after a save; it used to fall through to
+ * the "scan / AI ... added before the app noted which" label.
  */
 const ORIGINS = {
-    manual: ["typed", "Typed by you in the fields above"],
-    scan: ["scan", "Suggested by the scan of your corrections (the same fix made more than once) and accepted by you"],
-    ai: ["AI", "Found by 'Find terms with AI' in your corrections and accepted by you"],
-    import: ["import", "Imported from a glossary file"],
-    old_auto: ["scan / AI", "Accepted from a suggestion - 'Scan corrections' or 'Find terms with AI'; added before the app noted which of the two"],
-    old_manual: ["typed / import", "Typed by you or imported from a file - added before the app noted which of the two"],
+    manual: [_("typed"), _("Typed by hand in the fields above")],
+    scan: [_("scan"), _("Suggested by the scan of the corrections (the same fix made more than once) and accepted")],
+    edit: [_("editor"), _("Suggested in the editor right after a correction was saved (the same fix made more than once) and accepted there")],
+    ai: [_("AI"), _("Found by 'Find terms with AI' in the corrections and accepted")],
+    import: [_("import"), _("Imported from a glossary file")],
+    old_auto: [_("scan / AI"), _("Accepted from a suggestion - 'Scan corrections' or 'Find terms with AI'; added before the app noted which of the two")],
+    old_manual: [_("typed / import"), _("Typed by hand or imported from a file - added before the app noted which of the two")],
 };
-const ORIGIN_RANK = { manual: 0, old_manual: 1, import: 2, scan: 3, ai: 4, old_auto: 5 };
+const ORIGIN_RANK = { manual: 0, old_manual: 1, import: 2, scan: 3, edit: 4, ai: 5, old_auto: 6 };
 const originOf = (t) => (ORIGINS[t.origin] ? t.origin : t.auto_detected ? "old_auto" : "old_manual");
 
 function originBadge(t) {
     const entry = ORIGINS[originOf(t)];
     const changed = !!t.proposed_term && t.proposed_term !== t.target_term;
-    const title = entry[1] + (changed ? ` - you changed the proposal "${t.proposed_term}"` : "");
-    return `<span class="badge" title="${escapeHtml(title)}">${entry[0]}${changed ? " ✎" : ""}</span>`;
+    const title = entry[1] + (changed ? _(" - changed from the proposal \"{term}\"", { term: t.proposed_term }) : "");
+    return `<span class="badge" title="${escapeHtml(title)}">${escapeHtml(entry[0])}${changed ? " ✎" : ""}</span>`;
+}
+
+/** Tooltip of the "Used" cell. */
+function usedTip(t) {
+    if (!t.used) return _("Never given to the AI yet (the word did not appear in a translated bubble since it was added)");
+    const fired = _n(t.used, "Fired in {n} translated bubble", "Fired in {n} translated bubbles");
+    return t.last_used ? fired + _(", last on {date}", { date: new Date(t.last_used).toLocaleString(locale()) }) : fired;
 }
 
 function termRow(t) {
@@ -111,14 +123,14 @@ function termRow(t) {
         <summary>
             <span class="cell main"><span>${escapeHtml(t.source_term)}</span></span>
             <span class="cell main"><span>&rarr; ${escapeHtml(t.target_term)}</span></span>
-            <span class="cell num" title="${t.used ? `Fired in ${t.used} translated bubble(s)${t.last_used ? `, last on ${escapeHtml(new Date(t.last_used).toLocaleString())}` : ""}` : "Never given to the AI yet (the word did not appear in a translated bubble since it was added)"}">${t.used || 0}&times;</span>
+            <span class="cell num" title="${escapeHtml(usedTip(t))}">${t.used || 0}&times;</span>
             <span class="cell">${originBadge(t)}</span>
-            <span class="cell num" title="${added ? escapeHtml(added.toLocaleString()) : ""}">${added ? escapeHtml(added.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })) : ""}</span>
+            <span class="cell num" title="${added ? escapeHtml(added.toLocaleString(locale())) : ""}">${added ? escapeHtml(added.toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" })) : ""}</span>
         </summary>
         <div class="item-body">
             <div style="display:flex; gap:8px;">
-                <button class="copy-btn usage-toggle" data-usage="${t.id}" title="The translated bubbles where this term was given to the AI: where they are, what the AI wrote, what the bubble says now">Show where it fired (${t.used || 0})</button>
-                <button class="danger" data-id="${t.id}">Delete term</button>
+                <button class="copy-btn usage-toggle" data-usage="${t.id}" title="${_h("The translated bubbles where this term was given to the AI: where they are, what the AI wrote, what the bubble says now")}">${_h("Show where it fired ({n})", { n: t.used || 0 })}</button>
+                <button class="danger" data-id="${t.id}">${_h("Delete term")}</button>
             </div>
             <div class="usage-panel hidden" id="glossary-usage-${t.id}"></div>
         </div>
@@ -149,13 +161,13 @@ async function toggleUsage(termId) {
         return;
     }
 
-    panel.innerHTML = `<p class="usage-empty">Loading...</p>`;
+    panel.innerHTML = `<p class="usage-empty">${_h("Loading...")}</p>`;
     try {
         const usage = await api.glossary.usage(termId);
         usageCache.set(termId, usage);
         renderUsage(panel, usage, termById(termId));
     } catch (e) {
-        panel.innerHTML = `<p class="usage-empty">Couldn't load usage: ${e.message}</p>`;
+        panel.innerHTML = `<p class="usage-empty">${_h("Couldn't load usage: {error}", { error: escapeHtml(e.message) })}</p>`;
     }
 }
 
@@ -175,43 +187,45 @@ function markTerm(text, term) {
 
 function renderUsage(panel, usage, term) {
     if (!usage.length) {
-        panel.innerHTML = `<p class="usage-empty">Never fired yet: no translated bubble contained &ldquo;${escapeHtml(term.source_term || "")}&rdquo; since the term was added.</p>`;
+        panel.innerHTML = `<p class="usage-empty">${_h("Never fired yet: no translated bubble contained \"{term}\" since the term was added.", { term: escapeHtml(term.source_term || "") })}</p>`;
         return;
     }
-    const head = `<div class="usage-head">Given to the AI with ${usage.length} bubble(s), newest first. Highlighted: ${escapeHtml(term.source_term || "")} &rarr; ${escapeHtml(term.target_term || "")}.</div>`;
+    const head = `<div class="usage-head">${escapeHtml(_n(usage.length, "Given to the AI with {n} bubble, newest first. Highlighted: {source} → {target}.",
+        "Given to the AI with {n} bubbles, newest first. Highlighted: {source} → {target}.",
+        { source: term.source_term || "", target: term.target_term || "" }))}</div>`;
     panel.innerHTML = head + usage.map((u) => {
         const hasZeroShot = u.zero_shot_output != null;
         const hasMemory = u.memory_injected_output != null;
         const ai = hasMemory ? u.memory_injected_output : u.zero_shot_output;
-        const page = (u.file_name || "").replace(/\.[^.]+$/, "") || `page #${u.page_id}`;
-        const bubble = u.bubble_no ? ` &middot; #${u.bubble_no}` : ' &middot; <span title="Deleted, merged or split since">bubble gone</span>';
+        const page = (u.file_name || "").replace(/\.[^.]+$/, "") || _("page #{id}", { id: u.page_id });
+        const bubble = u.bubble_no ? ` &middot; #${u.bubble_no}` : ` &middot; <span title="${_h("Deleted, merged or split since")}">${_h("bubble gone")}</span>`;
         const href = `editor.html?project=${encodeURIComponent(projectId)}&page=${u.page_id}${u.bubble_no ? `&bubble=${u.bubble_no - 1}` : ""}`;
         let now;
-        if (u.current_translation == null) now = `<span class="text-muted">bubble no longer on the page</span>`;
-        else if ((u.current_translation || "").trim() === (ai || "").trim()) now = `${markTerm(u.current_translation, term.target_term)} <span class="text-muted">(same as the AI)</span>`;
-        else now = `<span title="Changes from the AI text to what the bubble says now">${diffHtml(ai || "", u.current_translation, escapeHtml)}</span>`;
+        if (u.current_translation == null) now = `<span class="text-muted">${_h("bubble no longer on the page")}</span>`;
+        else if ((u.current_translation || "").trim() === (ai || "").trim()) now = `${markTerm(u.current_translation, term.target_term)} <span class="text-muted">${_h("(same as the AI)")}</span>`;
+        else now = `<span title="${_h("Changes from the AI text to what the bubble says now")}">${diffHtml(ai || "", u.current_translation, escapeHtml)}</span>`;
         return `
         <div class="usage-row">
-            <div class="usage-where"><b>${escapeHtml(u.chapter || "?")}</b> <span>${escapeHtml(page)}${bubble}</span> <span>${formatDate(u.created_at)}</span>
-                <a href="${href}" title="Open this bubble in the editor">Open &rarr;</a></div>
+            <div class="usage-where"><b>${escapeHtml(u.chapter || "?")}</b> <span>${escapeHtml(page)}${bubble}</span> <span>${escapeHtml(formatDate(u.created_at))}</span>
+                <a href="${href}" title="${_h("Open this bubble in the editor")}">${_h("Open")} &rarr;</a></div>
             <div class="usage-source">${markTerm(u.source_text, term.source_term)}</div>
-            ${hasZeroShot ? `<div class="usage-variant"><span class="usage-variant-label">${hasMemory ? "Zero-shot (no memory)" : "AI translation"}:</span><span>${markTerm(u.zero_shot_output, term.target_term)}</span></div>` : ""}
-            ${hasMemory ? `<div class="usage-variant"><span class="usage-variant-label">Memory-injected:</span><span>${markTerm(u.memory_injected_output, term.target_term)}</span></div>` : ""}
-            <div class="usage-variant"><span class="usage-variant-label">In the bubble now:</span><span>${now}</span></div>
+            ${hasZeroShot ? `<div class="usage-variant"><span class="usage-variant-label">${hasMemory ? _h("Zero-shot (no memory):") : _h("AI translation:")}</span><span>${markTerm(u.zero_shot_output, term.target_term)}</span></div>` : ""}
+            ${hasMemory ? `<div class="usage-variant"><span class="usage-variant-label">${_h("Memory-injected:")}</span><span>${markTerm(u.memory_injected_output, term.target_term)}</span></div>` : ""}
+            <div class="usage-variant"><span class="usage-variant-label">${_h("In the bubble now:")}</span><span>${now}</span></div>
         </div>`;
     }).join("");
 }
 
 async function deleteTerm(id, rowEl) {
-    if (!(await askOk("Remove this glossary term? It will stop being injected into future translations.", { ok: "Remove", danger: true }))) return;
+    if (!(await askOk(_("Remove this glossary term? It will stop being injected into future translations."), { ok: _("Remove"), danger: true }))) return;
     try {
         await api.glossary.delete(id);
         rowEl.remove();
         allTerms = allTerms.filter((t) => t.id !== id);
         usageCache.delete(id);
-        document.getElementById("glossaryCountBadge").textContent = `${allTerms.length} terms`;
+        document.getElementById("glossaryCountBadge").textContent = _n(allTerms.length, "{n} term", "{n} terms");
     } catch (e) {
-        notify(`Delete failed: ${e.message}`);
+        notify(_("Delete failed: {error}", { error: e.message }));
     }
 }
 
@@ -223,7 +237,7 @@ document.getElementById("glossaryAddBtn")?.addEventListener("click", async () =>
     const source_term = sourceInput.value.trim();
     const target_term = targetInput.value.trim();
     if (!source_term || !target_term) {
-        status.textContent = "Enter both an English and a Polish term.";
+        status.textContent = _("Enter both an English and a Polish term.");
         return;
     }
 
@@ -231,10 +245,10 @@ document.getElementById("glossaryAddBtn")?.addEventListener("click", async () =>
         await api.glossary.add(projectId, { source_term, target_term });
         sourceInput.value = "";
         targetInput.value = "";
-        status.textContent = "Term added.";
+        status.textContent = _("Term added.");
         loadGlossary();
     } catch (e) {
-        status.textContent = `Failed: ${e.message}`;
+        status.textContent = _("Failed: {error}", { error: e.message });
     }
 });
 
@@ -251,8 +265,8 @@ async function runSuggestionScan(fetchSuggestions, busyText, emptyText) {
         // a readable sentence (the key pool summarizes provider errors); long raw replies stay folded
         const msg = e.message || String(e);
         status.innerHTML = msg.length > 300
-            ? `<span class="import-error">Scan failed.</span> <details style="display:inline"><summary>details</summary><span class="text-muted">${escapeHtml(msg)}</span></details>`
-            : `<span class="import-error">Scan failed: ${escapeHtml(msg)}</span>`;
+            ? `<span class="import-error">${_h("Scan failed.")}</span> <details style="display:inline"><summary>${_h("details")}</summary><span class="text-muted">${escapeHtml(msg)}</span></details>`
+            : `<span class="import-error">${_h("Scan failed: {error}", { error: escapeHtml(msg) })}</span>`;
         return;
     }
     status.textContent = "";
@@ -270,14 +284,14 @@ async function runSuggestionScan(fetchSuggestions, busyText, emptyText) {
 
 document.getElementById("scanSuggestionsBtn")?.addEventListener("click", () => runSuggestionScan(
     () => api.glossary.suggestions(projectId),
-    "Scanning corrections...",
-    "No repeat-fix patterns found in the stored corrections yet.",
+    _("Scanning corrections..."),
+    _("No repeat-fix patterns found in the stored corrections yet."),
 ));
 
 document.getElementById("scanSuggestionsLlmBtn")?.addEventListener("click", () => runSuggestionScan(
     () => api.glossary.suggestionsLlm(projectId),
-    "Asking the translation model to extract terms from your corrections...",
-    "The model found no terminology changes in your corrections (only grammar / style edits).",
+    _("Asking the translation model to extract terms from the corrections..."),
+    _("The model found no terminology changes in the corrections (only grammar / style edits)."),
 ));
 
 function suggestionRow(s) {
@@ -287,12 +301,12 @@ function suggestionRow(s) {
         <span><strong>${escapeHtml(s.source_term)}</strong></span>
         <span class="suggestion-arrow">${escapeHtml(s.old_translation || "-")} &rarr;</span>
         <input type="text" data-target value="${escapeHtml(s.new_translation)}" class="suggestion-target"
-               title="Polish term - use the base (dictionary) form, the model inflects it">
-        <span class="badge" title="How many corrections show this pattern">${s.occurrences}×</span>
-        ${s.method === "llm" ? '<span class="badge" title="Extracted by the LLM">AI</span>' : ""}
+               title="${_h("Polish term - use the base (dictionary) form, the model inflects it")}">
+        <span class="badge" title="${_h("How many corrections show this pattern")}">${s.occurrences}×</span>
+        ${s.method === "llm" ? `<span class="badge" title="${_h("Extracted by the LLM")}">${_h("AI")}</span>` : ""}
         <span class="suggestion-example" title="${escapeHtml(s.example_source_text)}">${escapeHtml(s.example_source_text)}</span>
-        <button class="primary" data-accept>Accept</button>
-        <button class="copy-btn" data-reject>Dismiss</button>
+        <button class="primary" data-accept>${_h("Accept")}</button>
+        <button class="copy-btn" data-reject>${_h("Dismiss")}</button>
     `;
     // the field is as wide as its text (a long term used to scroll inside 180 px next to an empty half of the row)
     const targetInput = row.querySelector("[data-target]");
@@ -311,7 +325,7 @@ function suggestionRow(s) {
             loadGlossary();
             offerMemoryCleanup(projectId, s.old_translation, target);
         } catch (e) {
-            notify(`Couldn't add term: ${e.message}`);
+            notify(_("Couldn't add term: {error}", { error: e.message }));
         }
     });
     row.querySelector("[data-reject]").addEventListener("click", () => row.remove());
@@ -341,14 +355,14 @@ document.getElementById("importGlossaryFile")?.addEventListener("change", async 
         notify(result.message);
         loadGlossary();
     } catch (err) {
-        notify(`Import failed: ${err.message}`);
+        notify(_("Import failed: {error}", { error: err.message }));
     }
     e.target.value = "";
 });
 
 function formatDate(iso) {
-    if (!iso) return "unknown date";
-    return new Date(iso).toLocaleString();
+    if (!iso) return _("unknown date");
+    return new Date(iso).toLocaleString(locale());
 }
 
 function escapeHtml(text) {

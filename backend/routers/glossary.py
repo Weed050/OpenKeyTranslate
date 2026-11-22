@@ -18,6 +18,9 @@ from services.terminology import extract_terms_llm
 
 router = APIRouter(prefix="/glossary", tags=["Glossary"])
 
+# GlossaryTerm.origin values; "import" (last) only comes from a glossary file
+ORIGINS = ("manual", "scan", "ai", "edit", "import")
+
 
 @router.get("/by-project/{project_id}")
 async def list_terms(project_id: int, db: Session = Depends(get_db)):
@@ -70,7 +73,9 @@ async def add_term(project_id: int, payload: dict, db: Session = Depends(get_db)
             )
 
     auto = bool(payload.get("auto_detected", False))
-    origin = payload.get("origin") if payload.get("origin") in ("manual", "scan", "ai") else ("scan" if auto else "manual")
+    # "edit" = accepted from the editor's "Add to glossary?" box right after a save (since 2026-11-19; before that the
+    # box stored "scan", the same as Memory -> Glossary -> Scan)
+    origin = payload.get("origin") if payload.get("origin") in ORIGINS[:-1] else ("scan" if auto else "manual")
     proposed = (payload.get("proposed_term") or "").strip() or None
     term = GlossaryTerm(
         project_id=project_id, source_term=source_term, target_term=target_term,
@@ -176,7 +181,7 @@ async def import_glossary(project_id: int, payload: dict, db: Session = Depends(
             project_id=project_id, source_term=source_term, target_term=target_term,
             auto_detected=row.get("auto_detected", False), occurrences=row.get("occurrences", 1),
             # a file written by this app keeps where the term came from; any other file = "import"
-            origin=row.get("origin") if row.get("origin") in ("manual", "scan", "ai", "import") else "import",
+            origin=row.get("origin") if row.get("origin") in ORIGINS else "import",
             proposed_term=(row.get("proposed_term") or None),
         ))
         existing.add(key)

@@ -34,13 +34,16 @@ Pipeline Stages:
 # os.environ['KMP_DUPLICATE_LIB_OK'] = 'TRUE'
 
 import cv2
+import json
 import numpy as np
 import logging
+import os
+import threading
+import time
 from contextlib import contextmanager
 
-from core.ocr_runtime import apply_env, paddle_kwargs
-apply_env()   # environment flags / cache folders MUST be set before paddle is imported
-from paddleocr import PaddleOCR  # noqa: E402
+from core.ocr_runtime import apply_env, paddle_kwargs, cache_dirs
+apply_env()   # environment flags / cache folders MUST be set before paddle is imported (PageOCR.load imports it)
 
 from core.config import (
 
@@ -95,11 +98,75 @@ class PageOCR:
     So it is OFF by default (setting ocr_detect_page_rotation). A page whose whole scan IS sideways is re-OCR'd with it
     on (editor Re-OCR -> "the whole page is rotated", kept as detect_rotation in the page JSON). Sideways text INSIDE an
     upright page does not need it: tall text lines are turned and 0/180-checked line by line (use_textline_orientation).
+
+    Loaded in the background (since 2026-11-22): importing paddle and building the models took most of the start-up
+    (the backend answered only after it), and on a first start without internet the download failed inside the import
+    - the whole app did not start, though only the OCR needs those files. Now main.py starts load() in a thread, the
+    app is usable at once (projects, editing, lettering, translation of pages already read), GET /system/ocr reports
+    the load (the frontend shows it in a corner and locks the OCR buttons until it is ready), and every OCR call waits
+    for it (engine). A failed load (no internet on the first start) can be retried (POST /system/ocr/retry).
     """
 
-    def __init__(self, engine):
-        self.engine = engine
+    def __init__(self):
+        self._engine = None
         self.override = None          # the page's own choice while it is processed (page_rotation()); None = setting
+        self._lock = threading.Lock()
+        self._ready = threading.Event()
+        self.state = "idle"           # idle -> loading -> ready | error
+        self.error = None
+        self.started = None
+        self.loaded_in = None
+        self.download = False         # the model files were not on disk when the load started (first start)
+
+    def start(self) -> None:
+        """Start loading in a background thread (no-op while loading / loaded)."""
+        with self._lock:
+            if self.state in ("loading", "ready"):
+                return
+            self.state, self.error, self.started = "loading", None, time.time()
+            self.download = not _models_on_disk()
+            self._ready.clear()
+        threading.Thread(target=self._load, name="OCR load", daemon=True).start()
+
+    def _load(self) -> None:
+        try:
+            from paddleocr import PaddleOCR
+            engine = PaddleOCR(**paddle_kwargs())
+        except BaseException as e:                       # noqa: BLE001 - reported to the user, the app keeps running
+            message = f"{type(e).__name__}: {e}"
+            print(f"[OCR] the OCR model failed to load: {message}")
+            with self._lock:
+                self.state = "error"
+                self.error = message
+            self._ready.set()
+            return
+        took = time.time() - self.started
+        with self._lock:
+            self._engine, self.state, self.loaded_in = engine, "ready", round(took, 1)
+        self._ready.set()
+        print(f"[OCR] model ready in {took:.1f} s")
+        if not self.download:
+            _remember_load_time(took)                    # the countdown of the next start (a download is not typical)
+
+    def status(self) -> dict:
+        """GET /system/ocr: state, seconds since the load started, the usual load time (None = unknown), error."""
+        with self._lock:
+            elapsed = round(time.time() - self.started, 1) if self.started and self.state == "loading" else None
+            return {"state": self.state, "elapsed": elapsed, "expected": _usual_load_time(),
+                    "loaded_in": self.loaded_in, "download": self.download, "error": self.error}
+
+    @property
+    def engine(self):
+        """The PaddleOCR instance - waits while it loads (an OCR call made right after the start), raises when the
+        load failed (the message says why; GET /system/ocr and the corner notice too)."""
+        if self._engine is not None:
+            return self._engine
+        self.start()
+        run_progress.note("waiting for the OCR model to load", code="ocr_loading")   # editor progress panel
+        self._ready.wait()
+        if self._engine is None:
+            raise RuntimeError(OCR_NOT_LOADED + (self.error or "unknown error"))
+        return self._engine
 
     def detect_rotation(self) -> bool:
         return self.override if self.override is not None else bool(get_setting("ocr_detect_page_rotation", False))
@@ -109,12 +176,60 @@ class PageOCR:
         return self.engine.predict(image, **kwargs)
 
     def __getattr__(self, name):
+        if name.startswith("_"):                         # never wait for the engine for internals (copy, pickle)
+            raise AttributeError(name)
         return getattr(self.engine, name)
+
+
+OCR_NOT_LOADED = "The OCR model could not be loaded: "
+"""Start of the error of an OCR call after a failed load (the frontend shows the rest)."""
+
+_LOAD_TIME_FILE = "ocr_load_time.json"
+
+
+def _models_on_disk() -> bool:
+    """Whether PaddleX already has model folders in its cache (False on a first start = they get downloaded)."""
+    try:
+        folder = os.path.join(cache_dirs()["paddlex"], "official_models")
+        return os.path.isdir(folder) and any(os.scandir(folder))
+    except (OSError, KeyError):
+        return False
+
+
+def _load_time_path() -> str:
+    from core.config import APP_ROOT_DIR
+    return os.path.join(APP_ROOT_DIR, "logs", _LOAD_TIME_FILE)
+
+
+def _usual_load_time() -> float | None:
+    """Seconds the last loads from disk took (the median of up to 5) - the corner notice counts down from it."""
+    try:
+        with open(_load_time_path(), encoding="utf-8") as f:
+            times = sorted(float(t) for t in json.load(f).get("seconds", []))
+        return round(times[len(times) // 2], 1) if times else None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def _remember_load_time(seconds: float) -> None:
+    path = _load_time_path()
+    try:
+        try:
+            with open(path, encoding="utf-8") as f:
+                times = list(json.load(f).get("seconds", []))
+        except (OSError, ValueError, AttributeError):
+            times = []
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"seconds": (times + [round(seconds, 1)])[-5:]}, f)
+    except OSError:
+        pass                                             # only a display hint
 
 
 # Device (CPU / GPU), oneDNN, threads and extra Paddle flags come from settings.json - see core/ocr_runtime.py.
 # (Before: edit device='gpu' here and comment/uncomment four os.environ lines to switch builds.)
-ocr = PageOCR(PaddleOCR(**paddle_kwargs()))
+# Loaded in the background: main.py calls ocr.start(); an OCR call before that loads it (PageOCR).
+ocr = PageOCR()
 
 
 @contextmanager

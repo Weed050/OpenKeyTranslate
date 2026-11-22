@@ -4,6 +4,220 @@ All notable changes to OpenKeyTranslate. Versions follow `APP_VERSION` in `backe
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-22
+
+### Added
+- **Study results page** (History > Research view > *Study results*): the results of the replay of examples (the
+  thesis study) - average chrF++ per variant, differences with 95% intervals, per-bubble balance, similarity bins,
+  bubble explorer, API requests, raw rows. It reads the `research` folder by itself (every `replay_...` run is a
+  project tab; *Reload* after the script has added results); files from elsewhere can still be dropped onto the page.
+  The page was first made as a standalone file; it now uses the app's theme and palette.
+- **Language of the texts** (Settings > Appearance > *Language*): English or Polski for now. Translated so far: the
+  project list, the page list (with its export / add chapters / find & replace dialogs), the page editor (toolbar,
+  bubble list and panel, Lettering, merge / split, clean tools, OCR debug view, messages), Memory (corrections and
+  glossary), Settings (every card, the key rows and their test results, the keyboard shortcut names, the palette
+  names, the folder list of Storage & uninstall), the sidebar, the confirmation dialogs, the stage names and the Study results page (written in Polish before, now in English with a
+  Polish translation); History and the texts of Help follow, and messages that come from the backend (errors) stay English. Texts are kept in language files (`frontend/lang/<code>.json`: English text -> translation), so a new
+  language needs no programming: *Add a language…* makes a file with every text and an empty value next to it, you
+  fill the values in (by hand or with a chat), and pick the language. Your files are in the `lang` folder of the app
+  data, go into the Backup and are listed in Storage & uninstall; a file for Polski can fix single built-in texts.
+  After an update that translates more pages, *Add missing texts* puts the new ones into your file. Numbers and dates
+  on a translated page follow the language (0,67 in Polish, 0.67 in English; in English the dates keep the system's
+  format).
+- **Backup includes the study results** (Settings > Backup, ticked by default): the `research` folder (replay runs
+  with the full page texts, work metrics). Moving to another computer used to leave it behind. On import a run that
+  is already there is kept, and the imported copy is put next to it (`<name>_imported_<time>`), so two runs are never
+  mixed. Settings > Storage & uninstall lists the folder too.
+- **Blind comparison by readers for the thesis study** (`backend/scripts/pairwise_eval.py`, no API): chrF++ against
+  the user's final text favours the variant that kept the app's draft, so people check it directly. `build` picks
+  bubbles where two replay variants differ in words (default A0 = no examples vs A2 = nearest examples, 120 pairs
+  from all given projects) and writes one HTML file for the reader. The file opens offline in any browser and shows
+  the page around the bubble, the English text with the bubbles before and after it, and the two Polish versions as
+  A and B in random order. The reader rates them on 5 steps (with "about the same" and "can't judge"), can mark
+  what decided it (meaning, natural Polish, language error, name, tone, "the picture / who speaks", too long), and
+  starts with 3 practice pairs. One column that fills the window: the rating buttons sit at the bottom and the texts
+  right above them, in the same place on every pair; the page crop takes the room left at the top, at its own
+  proportions and never enlarged past its pixels (*Enlarge* or Z shows it big). Every button shows its key (1-5,
+  0, Enter or Space = next, ←, Z), so a reader can pick with the mouse and confirm with the keyboard. The words in
+  which A and B differ get a light mark, the same on both sides (where to look, not which is better); a reader who
+  finds it distracting turns it off with *Podświetlenie* in the header, and the results note answers given without
+  it. Light or dark follows the system, *Motyw* in the header picks one. The comic's
+  all-capitals text is shown in ordinary letters (sentence starts, names guessed from the pack, never guessed on one
+  side only of a marked difference); *Wielkie litery* in the header shows it as written, and the results note
+  answers given that way. Every reader gets the same file and types a code at the start
+  (P01, P02... - only the person running the study knows who is who). Progress stays in that browser under that
+  code, so several people can rate on one computer and a reader who comes back continues; *Download results* saves
+  `results_<code>_<pack>.json`, and a results file can be loaded back on another computer. About 10% of the pairs
+  come back with the sides swapped, and 4 control pairs have one deliberately damaged side. `score` reads the
+  results files (two files of one code are merged, the newer answer of each pair wins) and reports: the preference
+  with a 95% interval and a sign test, per project, split by whether one side is the final text; self-consistency,
+  position bias, controls, time and reasons; agreement between readers; how often chrF++ picks the readers' side.
+  One pack per comic (`--name`); `score` finds the pack by itself when there is only one. `refresh` puts the
+  current reader's page around an already built pack (the same pairs, sides and pack id), so a fix of the page
+  reaches readers who already started without losing their progress. The reader's file holds
+  the comic's text and page crops: give it only to the readers, never publish it.
+
+### Changed
+- **"Add to glossary?" after a save finds more real terms and fewer wrong ones.** It used to count a fix only for a
+  name spelled like the English word, and only when the Polish words were exactly the same each time (WIWERNY ->
+  WYWERNY and WIWERNA -> WYWERNA were two different fixes); QUA-TOYNE -> QUA-TOYN was dropped as "only an ending",
+  and a translated term (DRAGOON -> SMOCZY JEŹDZIEC) was never found. Now the fix is read from your edit itself and
+  tied to the English words it belongs to; a changed ending alone (declining a word), grammar words, and a word you
+  translate differently in other lines do not count. Replayed on the corrections of all projects in time order, every
+  suggestion judged only on the corrections that came after it: before 3 suggestions (1 right), now 5 (4 right, 1 the
+  user later translated otherwise), and 13 later fixes instead of 5 that the glossary entry would have saved. The
+  same check is behind Memory > Glossary > *Scan corrections*.
+- The box itself: the Polish term is an editable field (put the base form before *Add*; the proposal is kept in
+  `proposed_term`); after *Add*, when translated bubbles or memory entries still use the old form, one Find & replace
+  with a preview is offered for both; *Not a term* is saved in the project (`project_prefs.json`), not in the browser,
+  so the app window, the browser and another PC no longer ask again. Terms added from the box are stored with
+  `origin: "edit"` (they were "scan", the same as the Scan button); the Source column of the glossary shows them as
+  *editor*.
+- **Connected balloons are no longer read as one bubble.** Two lobes of one white area (a balloon joined to the next
+  one, two balloons whose outlines touch or overlap) were glued into one bubble, because the step that joins pieces of
+  one balloon saw a single interior; the translation was then typeset across both lobes and the bubble had to be split
+  by hand (The Legendary Mechanic ch1 p1: four such balloons on one page). The app now measures how narrow the white
+  area gets between the two texts and keeps them apart when it narrows to a waist. On the 243 reviewed pages of all
+  projects (their final bubbles as the reference) the bubbles to split by hand go from 51 to 37, and to merge from
+  4 to 5 (two captions in one panel that had been merged by hand). Applies to pages OCR'd from now on (or *Re-OCR*).
+- **Split > Move the picked lines to**: on a page with many bubbles the list starts with the 5 bubbles nearest to the
+  picked lines, then all bubbles in page order (a long webtoon page has 25+ bubbles).
+- **The zoom percentage in the editor is now the size against the image's own pixels** (100% = actual size). It was
+  relative to "fit height", so a webtoon strip fitted to the width read "2915%".
+- **Gemini 3 and newer: thinking level setting** (Settings > Translation & API keys > *Gemini 3+ thinking level*:
+  Minimal / Low / Medium / High / model default; default Minimal). The thinking budget only works for Gemini 2.5, so
+  3.6 Flash (the default model for new installs) thought at its default Medium on every page: slower, and thinking
+  tokens count against *Max output tokens*, so a dense page could come back cut off. Minimal is the closest to the
+  budget 0 used so far; models without it (Pro, 3.8 Flash, Gemini 4) get Low. A level a model refuses is reported as
+  such for that key instead of a raw 400.
+- **Temperature is no longer sent to Gemini 3.6 Flash, 3.5 Flash-Lite and newer Gemini models**: they ignore it
+  (Google: a later generation will reject it with an error). History shows such translations as *ignored* in the
+  Temperature column.
+- Logged per translation (History, `injection_json`): `thinking_level` (the level sent to Gemini 3+, empty = none
+  sent), `thinking_budget` (when a 2.5 budget was sent) and `temperature_ignored` (the model that answered does not
+  use the temperature - the logged value is the setting). The replay script writes the same fields to
+  `requests.jsonl`. Earlier rows have none of them: Gemini 3 rows from before this change ran at the model's default
+  thinking level.
+
+- **A translation server that is overloaded no longer keeps a page waiting for minutes, and says so.** Gemini 3.8
+  Flash answered 503 "high demand" only after 1.5-4 minutes per try, and the app tried three times; the editor then
+  said only "No key could translate - key_dlapn_new: server error". Now a Gemini request gives up after 120 s, a slow
+  failure is not repeated on the same key, and the message says in your language that the server of that model is
+  overloaded - the provider's problem, not your key - and what to do (try later, or a key with another model). The
+  other reasons (daily quota, rate limit, no connection, rejected key, no credits) are worded the same way. The run
+  card shows what the translation waits for ("server overloaded (503) - trying again in 3 s") in your language.
+- **Stop waiting for a translation**: *Skip translation* on the "Run OCR + translation" card (the page opens with the
+  text read by the OCR, *Retranslate* translates it later), and *Stop* in the bar above the page while the page (or
+  one bubble) is translated - *Retranslate*, an opened page translated with the latest corrections, the translation
+  step of *Re-OCR*. The stop works within a quarter of a second, also in the middle of a request (its late answer is
+  dropped).
+- **A bar above the page while it is translated, and after it failed.** It says what the translation waits for and
+  for how long ("waiting for the answer - key X, gemini-3.8-flash - 0:43 of max. 2:00"), whether you can go on
+  working meanwhile, and has *Stop*. A failed translation stays there with the reason and *Retranslate* until you
+  close it - it used to be a message that went away after 9 s, also while you were busy erasing, or a dialog.
+- **Retranslate of the whole page shows "Translating..." on the bubbles it sends** (as a single bubble's Retranslate
+  and the parts of a split did), and the button shows how long it runs and what it waits for.
+- **You can go on working on a page while it is translated.** The result is written into the page as it is when the
+  answer comes: an *Erase text*, a saved translation, an edited source text or a merge made meanwhile stays (before,
+  the retranslation wrote back the copy of the page it read at the start, so a slow server could undo minutes of
+  work); a bubble you changed meanwhile keeps your version. A second translation of the same page, a single bubble's
+  *Retranslate* or a *Re-OCR* is refused while one runs (its buttons wait, with the reason), and saving the page from
+  two places at once can no longer lose one of the changes.
+- **A page reloaded (F5) while it is translated follows the translation** instead of showing "no AI translation"
+  while the app still waits: the bubbles show "Translating...", the bar shows the wait, and how it ended is reported
+  (also when it ended while the page was closed - once).
+- An opened page that is translated with the latest corrections (the next page prepared in the background) can be
+  used meanwhile - selecting bubbles waited for the translation before.
+- **Back-to-top button on the project list** (the same as on the page list); a little more space around the title
+  of the page list.
+- **Model field of a key: a list of every model, not only the one typed.** The browser's list filtered by what was
+  already in the field, so a key set to gemini-3.5-flash-lite listed only that one model. The list now shows all of
+  them, the ones matching the typed text first; the provider default and models other keys use are marked. The same
+  list for the default models of Groq and Gemini.
+- **Key usage details are a proper panel** (hover or keyboard focus on the usage line): requests per day as a small
+  chart with the day's limit, the last time a limit was reached, and the models the key was used with before - after
+  a model change the line starts from 0 (limits are per model), and the earlier requests looked lost.
+- **New project**: a *+ New project* button next to the title jumps to the form (it is below the list of projects).
+  The folder is picked first; the name is proposed from the folders: a picked chapter folder
+  (`.../Give My Regards to Black Jack/official_vol2/chapter8`) gives "Give My Regards to Black Jack" instead of
+  "chapter8", with the other names (series + volume, the volume, the folder itself) in a list under the field, and a
+  line says what the import will make of the folder (one chapter / how many chapter folders).
+- **The page list shows the project's name as its title** (under a small "Pages"), selectable to copy; the folder
+  path on hover.
+- **Rename and archive a project.** The "..." of a project card (and a "..." that shows up next to a project in the
+  sidebar when the mouse is over it) has *Rename…* (the project folder on disk is renamed too; refused while a page
+  of the project is being processed or translated, or when the name is taken), *Archive* / *Restore from the
+  archive* (archived projects are listed apart: in a folded *Archived* group at the bottom of the project list and
+  under *Archived* in the sidebar - nothing on disk changes), *Open folder* and *Delete project…*. The same menu sits
+  next to the project's name on its page list. The title *Projects* of the project list reloads it, and *+ New
+  project* sits level with it.
+- **Retranslate says what it translates.** The toolbar button is *Retranslate page*, the one in the bubble panel
+  *Retranslate bubble*. The page button asks each time, with this page's numbers: the bubbles that still have the AI
+  text (your edited ones stay), all of them (edits overwritten), or only the open bubble. *Don't ask again* in that
+  window (or Settings > Editor) remembers the answer; Shift+click asks anyway.
+- **Other pages translating in the background are shown.** A translation keeps going when you move to another page;
+  the editor of that page now shows it under the page's own bar ("In the background: Chapter_8 / page_001.jpg -
+  translation 0:43", *Go to page*, *Stop*) and how it ended. Before nothing showed it until you went back.
+- **Add bubble: you choose what the typed text is.** One button as before: drag a rectangle, the text is read and
+  translated. When nothing is read there (hand lettering, a drawn sound effect, an empty spot), you type the text and
+  pick: *Translate it* (the English text, the AI translates it), *No translation* (the English text is kept, you type
+  the translation), *Polish text* (already the translation) or *Translator's note* (your own addition). Polish text and
+  notes go onto the page as you type them (not in capitals), are never translated nor stored in the memory, and are
+  placed and styled in Lettering like any bubble. Bubbles you typed in (also the English ones) now survive a *Re-OCR*
+  of the page - they were lost before.
+- **The same text in several bubbles of a page is translated once** ("HAH" six times = one entry of the request); the
+  others get the same translation.
+- **The app is ready sooner: the OCR model loads in the background.** The window opened only after the OCR model had
+  loaded (and on a first start without internet the app did not start at all, though only the OCR needs that
+  download). Now projects, editing, Lettering and translation work at once; a notice in the bottom-left corner shows
+  the loading with the time left (from the previous starts), the buttons that read pages are dimmed until it is ready,
+  and a failed download says so with *Try again*. The start window shows the logo with a short animation.
+- **Desktop shortcut**: Settings > About > *Create desktop shortcut*, and the file `Create desktop shortcut.bat` in the
+  folder of the exe (a ready-made shortcut cannot be shipped in the zip - it would point at the build machine's
+  folder).
+- **Help in Polish** (all topics, the example pictures' captions and the keyboard shortcut list), and Help explains
+  the new buttons (Translate page / bubble, Add bubble, Opacity, the project menu, the start, working offline).
+- **A step-by-step start guide** (PDF, Polish) in the zip of the exe: download, unpack, SmartScreen, desktop shortcut,
+  key, project folder, first page, troubleshooting.
+- **Lettering: opacity of the letters** (*Opacity*, 5-100% per bubble; the outline goes with them) - the drawing
+  shows through, in the preview and in every export.
+- **When the program is not running, the pages say so.** A bar at the top tells that OpenKeyTranslate is not
+  answering and how to start it again (with *Reload the page*), and an editor page shows that instead of "Couldn't
+  load this page: Failed to fetch" next to *Run OCR + translation*. The bar goes away by itself once the program
+  answers again.
+- Clearer Polish names: keyboard shortcuts (Lettering: larger / smaller font, reset the bubble's layout; "also works
+  in text fields" with an explanation instead of "also while typing"), the usage chart of a key, the rectangle
+  cleaning method; the logs are explained where they are offered (Backup, About, Storage), and the advice of the OCR
+  self-test is shown in the page's language.
+
+### Fixed
+- Library warnings in the log (google-genai's "[ WARNING] ... automatic function calling") were filed as errors in
+  errors.log; they are warnings now.
+- **White text on a black ground was erased only in pieces.** The letter mask looked for dark letters, so on a
+  black caption box it took the holes of A / R / O for letters: those letters lost bits, the others stayed, a line
+  without such letters was erased as a whole rectangle. Light letters on a plain dark ground are now recognised and
+  erased as letters, a glow around them too. White letters with a black outline on a screentone and dark letters
+  with a white outline keep the old way. Of all 279 processed pages of the existing projects 6 change: the black
+  caption box, white text on a dark gradient (Black Jack ch1 p11, now clean) and scanlator credit pages; glowing
+  white text on black (Eternally Regressing Knight ch0 p7) is still not clean - two lines now leave dark letter shapes
+  instead of half-erased white ones. Applies when a page is processed or its image rebuilt.
+- **"μg/dL" in an all-capitals line became "ΜG/DL"** (the capital Greek mu, which reads as a Latin M): the micro sign
+  keeps its case when a translation is put in capitals.
+- **The key usage details in Settings were see-through on a switched-off key** (the dimmed row dimmed them too).
+- **A message in the editor vanished 1.5 s after the mouse passed over it**, however long it was meant to stay.
+- **After an update the app could keep using an old stylesheet or script** for days: the files had no caching rule,
+  so the browser (and the app window) guessed how long they stay fresh. They are now checked every time (an
+  unchanged file answers "not modified"). Files cached before this version may still be used once - reload with
+  Ctrl+F5 after updating.
+- **The key usage counts of the replay script disappeared from Settings.** The script and the running app each kept
+  the file in memory and saved it whole, so the app's next request wrote its old copy over the script's counts. The
+  file is now read again whenever the other one changed it.
+- **Settings > Backup could not export to another drive.** With the app data on C: (the default) and the backup saved
+  to D: or a USB stick, the export stopped at once with "ValueError: Paths don't have the same drive". The check that
+  keeps the backup out of the projects folder now treats another drive as "outside", and it ignores the case of the
+  letters. Deleting a project whose folder is on another drive and importing a backup had the same check and the same
+  fix.
+
 ## [0.6.1] - 2026-11-16
 
 ### Added

@@ -6,8 +6,8 @@ THE single bubble-interior detector (flood fill), shared by:
   * inpainting      - erase text pixels the OCR boxes missed, but only INSIDE a verified white bubble
                       (utils/inpainting.build_erase_mask)
   * typesetting     - the writable rectangle for the translated text (utils/typesetting.py)
-  * bubble refine   - merge one bubble that OCR cut into pieces; re-OCR a bubble whose text is not fully detected
-                      (services/bubble_refine.py)
+  * bubble refine   - merge one bubble that OCR cut into pieces; re-OCR a bubble whose text is not fully detected;
+                      keep the texts of two lobes of a connected balloon apart (neck_ratio) (services/bubble_refine.py)
 Before, typesetting had its own copy of this algorithm and inpainting had none (it trusted OCR boxes only).
 
 HOW IT WORKS
@@ -183,6 +183,61 @@ def find_interior(image_bgr: np.ndarray, seed_point, ref_bbox, dark_thresh: int 
             brightness=float(gray[region].mean()), area=int((hull > 0).sum()),
         )
     return reject(last_reason)
+
+
+def neck_ratio(it: Interior, box_a, box_b, text_boxes=()) -> float | None:
+    """
+    How freely the interior joins two text blocks (x1, y1, x2, y2): the widest disc that can travel from block a to
+    block b inside the interior, divided by the widest disc that fits around the smaller of the two blocks.
+    About 1.0 = nothing narrows between them (a convex balloon always gives 1.0); well below 1 = the blocks sit in two
+    lobes joined by a waist (connected balloons, two balloons whose outlines touch or overlap). None = no measurement
+    (a block lies outside the interior window).
+
+    text_boxes (the OCR line boxes of both blocks) count as interior, padded over the dilated wall around the letters:
+    a line whose letters touch the outline on both sides ("EMERGENCY!!" across a narrow balloon) walls the fill off at
+    that line and would otherwise look like a waist inside one balloon.
+    """
+    ox, oy = it.origin
+    mask = (it.hull > 0).astype(np.uint8)
+    h, w = mask.shape
+    for x1, y1, x2, y2 in text_boxes:
+        pad = max(4.0, 0.2 * (y2 - y1))
+        bx1, by1 = max(0, int(x1 - pad) - ox), max(0, int(y1 - pad) - oy)
+        bx2, by2 = min(w, int(round(x2 + pad)) - ox), min(h, int(round(y2 + pad)) - oy)
+        if bx2 > bx1 and by2 > by1:
+            mask[by1:by2, bx1:bx2] = 1
+    ys, xs = np.nonzero(mask)
+    if not len(xs):
+        return None
+    cx1, cy1 = max(0, int(xs.min()) - 2), max(0, int(ys.min()) - 2)          # work on the balloon, not the whole window
+    mask = mask[cy1:int(ys.max()) + 3, cx1:int(xs.max()) + 3]
+    dist = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
+    mh, mw = dist.shape
+
+    def peak(box):
+        x1, y1, x2, y2 = (int(round(v)) for v in box)
+        x1, y1 = max(0, x1 - ox - cx1), max(0, y1 - oy - cy1)
+        x2, y2 = min(mw, x2 - ox - cx1), min(mh, y2 - oy - cy1)
+        if x2 <= x1 or y2 <= y1:
+            return None, 0.0
+        sub = dist[y1:y2, x1:x2]
+        py, px = divmod(int(np.argmax(sub)), sub.shape[1])
+        return (x1 + px, y1 + py), float(sub[py, px])
+
+    pa, ra = peak(box_a)
+    pb, rb = peak(box_b)
+    if pa is None or pb is None or ra <= 0 or rb <= 0:
+        return None
+    lo, hi = 0.0, min(ra, rb)            # binary search for the widest disc that still gets from a to b
+    for _ in range(10):
+        mid = (lo + hi) / 2
+        _, labels = cv2.connectedComponents((dist >= mid).astype(np.uint8), connectivity=8)
+        la = labels[pa[1], pa[0]]
+        if la != 0 and la == labels[pb[1], pb[0]]:
+            lo = mid
+        else:
+            hi = mid
+    return lo / min(ra, rb)
 
 
 def detect_bubble_interior(image_bgr, seed_point, ocr_bbox, dark_thresh=180, border_dilate=2, max_growth=None):

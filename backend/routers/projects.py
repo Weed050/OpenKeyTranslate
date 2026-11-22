@@ -19,7 +19,8 @@ from models.models import Project, Chapter
 from models.schemas import ProjectSchema
 from core.database import get_db
 from core.config import WORKSPACE_DIR
-from utils.chapter_labels import sanitize_label
+from utils.chapter_labels import sanitize_label, scan_source, suggest_project_names
+from utils.paths import is_inside, same_path
 from services.chapter_import import auto_selections, import_selected
 
 # Initialize the router for project-related endpoints
@@ -48,15 +49,128 @@ def project_progress(project_id: int, db: Session = Depends(get_db)):
     return project_progress(project)
 
 
+@router.get("/{project_id}/runs")
+def project_runs(project_id: int, db: Session = Depends(get_db)):
+    """
+    Pages of this project with a run going on now (a translation, Re-OCR, processing - services/run_progress.py):
+    [{page_id, chapter, file_name, kind, elapsed, bubble?}]. The editor shows the OTHER pages here ("Page 3 is still
+    being translated") - a run keeps going when the user moves to another page, and before 22.11.2026 nothing showed it.
+    """
+    from models.models import Page
+    from services import run_progress
+    ids = run_progress.active()
+    if not ids:
+        return []
+    out = []
+    for page in db.query(Page).filter(Page.id.in_(ids)).all():
+        if page.chapter is None or page.chapter.project_id != project_id:
+            continue
+        snap = run_progress.snapshot(page.id)
+        if not snap:
+            continue                                # ended meanwhile
+        if snap.get("kind") == "process" and "translate" not in (snap.get("steps") or []):
+            continue                                # the next page prepared ahead (OCR only) - no news for the user
+        out.append({"page_id": page.id, "chapter": page.chapter.number, "file_name": page.file_name,
+                    "kind": snap.get("kind"), "elapsed": snap.get("elapsed"), "bubble": snap.get("bubble")})
+    return sorted(out, key=lambda r: r["page_id"])
+
+
+def _project_busy(project: Project) -> bool:
+    """A page of the project is being processed / translated / waits in the queue (its files are in use)."""
+    from routers.pages import page_busy
+    return any(page_busy(page.id) for chapter in project.chapters for page in chapter.pages)
+
+
+@router.patch("/{project_id}")
+def update_project(project_id: int, payload: dict, db: Session = Depends(get_db)):
+    """
+    {"name": "New name"} renames the project - the project FOLDER too (<workspace>/<name> is the only place its files
+    are, see models.Project.workspace_path); {"status": "archived" | "active"} moves it to / out of the archive (the
+    sidebar and the project list show archived projects apart; nothing on disk changes).
+
+    Rename: refused while a page of the project runs (its files are open) or when the name / folder is taken; the
+    export log's destinations inside the old folder are rewritten (else every page exported to <project>/exported
+    would lose its "exported" stage). Research folders (research/replay_<name>...) keep the name they were made with.
+    """
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    payload = payload or {}
+    if "status" in payload:
+        if payload["status"] not in ("active", "archived"):
+            raise HTTPException(status_code=400, detail="status must be active or archived")
+        project.status = payload["status"]
+        db.commit()
+    if "name" in payload:
+        raw = (payload.get("name") or "").strip()
+        new_name = sanitize_label(raw, default="") if raw else ""
+        if not new_name:
+            raise HTTPException(status_code=400, detail="Type a name for the project.")
+        if new_name != project.name:
+            _rename_project(project, new_name, db)
+    db.refresh(project)
+    return {"id": project.id, "name": project.name, "status": project.status or "active",
+            "workspace_path": project.workspace_path}
+
+
+def _rename_project(project: Project, new_name: str, db: Session) -> None:
+    from services.page_progress import EXPORT_LOG_NAME
+    from services.page_export import load_page_json, write_page_json
+    old_dir = os.path.abspath(project.workspace_path)
+    root = os.path.dirname(old_dir)
+    new_dir = os.path.join(root, new_name)
+    same_folder = os.path.normcase(old_dir) == os.path.normcase(new_dir)     # only the letter case changes (Windows)
+    other = db.query(Project).filter(Project.name == new_name, Project.id != project.id).first()
+    if other or (os.path.exists(new_dir) and not same_folder):
+        raise HTTPException(status_code=409, detail="A project or folder with this name already exists.")
+    if not is_inside(new_dir, root) or same_path(new_dir, root):
+        raise HTTPException(status_code=400, detail="This name cannot be used for a folder.")
+    if _project_busy(project):
+        raise HTTPException(status_code=409, detail="A page of this project is being processed or translated - "
+                                                    "wait for it to finish, then rename.")
+    if os.path.isdir(old_dir):
+        try:
+            os.rename(old_dir, new_dir)
+        except OSError as e:
+            raise HTTPException(status_code=409, detail=f"The project folder could not be renamed - is a file of it "
+                                                        f"open in another program or in Explorer? ({e.strerror or e})")
+    try:
+        project.name = new_name
+        project.workspace_path = new_name           # the setter keeps only the folder name
+        db.commit()
+    except Exception:
+        db.rollback()
+        if os.path.isdir(new_dir) and not same_folder:
+            os.rename(new_dir, old_dir)             # the DB still has the old name: the folder follows it back
+        raise
+    log_path = os.path.join(new_dir, EXPORT_LOG_NAME)
+    if os.path.isfile(log_path):
+        try:
+            log = load_page_json(log_path)
+            changed = False
+            for entry in log.values():
+                dest = entry.get("dest") if isinstance(entry, dict) else None
+                if isinstance(dest, str) and is_inside(dest, old_dir):
+                    entry["dest"] = os.path.join(new_dir, os.path.relpath(dest, old_dir))
+                    changed = True
+            if changed:
+                write_page_json(log_path, log)
+        except Exception as e:                      # noqa: BLE001 - display data only (the "exported" stage)
+            print(f"[PROJECTS] export log not updated after the rename: {type(e).__name__}: {e}")
+    print(f"[PROJECTS] renamed project {project.id}: {os.path.basename(old_dir)} -> {new_name}")
+
+
 @router.get("/{project_id}/prefs")
 def get_project_prefs(project_id: int, db: Session = Depends(get_db)):
-    """Project-wide choices (services/project_prefs.py): {"bubble_order": "rtl" | null, "lettering_style": {...}}."""
+    """Project-wide choices (services/project_prefs.py): {"bubble_order": "rtl" | null, "lettering_style": {...},
+    "glossary_not_terms": [...]}."""
     from services import project_prefs
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     return {"bubble_order": project_prefs.bubble_order(project.workspace_path),
-            "lettering_style": project_prefs.lettering_style(project.workspace_path)}
+            "lettering_style": project_prefs.lettering_style(project.workspace_path),
+            "glossary_not_terms": sorted(project_prefs.not_terms(project.workspace_path))}
 
 
 @router.patch("/{project_id}/prefs")
@@ -65,6 +179,8 @@ def set_project_prefs(project_id: int, payload: dict, db: Session = Depends(get_
     {"lettering_style": {font, bold, italic, stroke, color} | null} - Lettering "Use in whole project" (null = back to
     the Settings font and plain black letters); {"bubble_order": "ttb" | "rtl" | "ltr" | null} - order of pages OCR'd
     from now on. Bubbles with a style of their own and pages already sorted keep theirs.
+    {"glossary_not_terms_add": ["WYVERN", ...]} - words marked "Not a term" in the editor's "Add to glossary?" box
+    (added to the stored list; only adding - no client can wipe the list by sending an old copy of it).
     """
     from services import project_prefs
     project = db.query(Project).filter(Project.id == project_id).first()
@@ -78,6 +194,11 @@ def set_project_prefs(project_id: int, payload: dict, db: Session = Depends(get_
         if order is not None and order not in project_prefs.ORDERS:
             raise HTTPException(status_code=400, detail="bubble_order must be ttb, rtl or ltr")
         patch["bubble_order"] = order
+    if "glossary_not_terms_add" in (payload or {}):
+        added = project_prefs.clean_not_terms(payload["glossary_not_terms_add"])
+        if added:
+            patch["glossary_not_terms"] = project_prefs.clean_not_terms(
+                sorted(project_prefs.not_terms(project.workspace_path)) + added)
     project_prefs.save(project.workspace_path, patch)
     return get_project_prefs(project_id, db)
 
@@ -105,10 +226,13 @@ def replace_translations(project_id: int, payload: dict, db: Session = Depends(g
 
 
 @router.get("/select-folder")
-async def select_folder():
+async def select_folder(db: Session = Depends(get_db)):
     """
     Open a native OS directory selection dialog using Tkinter.
-    Returns the absolute path of the selected folder.
+    Returns {"path"} of the selected folder ("" = cancelled) and, for the new-project form, what the import will make
+    of it: "chapters" (how many folders with pages), "is_chapter" (the folder holds the pages itself = ONE chapter)
+    and "suggestions" = [{"name", "why", "exists"}] - project names from the folder and the ones above it, best first
+    (utils/chapter_labels.suggest_project_names; before 22.11.2026 the form took the folder's own name, "chapter8").
     """
 
     root = tkinter.Tk()
@@ -116,7 +240,17 @@ async def select_folder():
     root.attributes('-topmost', True) # Ensure the dialog appears on top of other windows
     folder_path = filedialog.askdirectory(title="Select a folder with images")
     root.destroy()
-    return {"path": folder_path}
+    if not folder_path or not os.path.isdir(folder_path):
+        return {"path": folder_path or ""}
+    try:
+        chapters, _ = scan_source(folder_path)
+    except OSError:
+        chapters = []
+    is_chapter = any(c["rel"] == "." for c in chapters)
+    taken = {p.name.lower() for p in db.query(Project).all()}
+    suggestions = [{**s, "exists": s["name"].lower() in taken or os.path.exists(os.path.join(WORKSPACE_DIR, s["name"]))}
+                   for s in suggest_project_names(folder_path, is_chapter)]
+    return {"path": folder_path, "chapters": len(chapters), "is_chapter": is_chapter, "suggestions": suggestions}
 
 @router.post("/import")
 async def import_folder(data: dict, db: Session = Depends(get_db)):
@@ -179,8 +313,8 @@ async def delete_project(project_id: int, db: Session = Depends(get_db)):
 
     folder = os.path.abspath(project.workspace_path)
     root = os.path.abspath(WORKSPACE_DIR)
-    # never rmtree anything outside the workspace root, whatever the name in the DB says
-    if os.path.commonpath([folder, root]) == root and folder != root:
+    # never rmtree anything outside the workspace root, whatever the name in the DB says (another drive = outside)
+    if is_inside(folder, root) and not same_path(folder, root):
         shutil.rmtree(folder, ignore_errors=True)
     db.delete(project)
     db.commit()

@@ -14,6 +14,8 @@
  * the same text, but in the app's own window - themed, with words on the buttons, Esc / click outside = Cancel.
  */
 
+import { _ } from "./lang.js";
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function ensureStyles() {
@@ -41,8 +43,8 @@ function splitMessage(message, fallbackTitle) {
  * @param {string} message  the question (first short paragraph = the title)
  * @param {{ok?: string, cancel?: string, danger?: boolean, title?: string}} [o]
  */
-export async function askOk(message, { ok = "OK", cancel = "Cancel", danger = false, title = "" } = {}) {
-    const m = splitMessage(message, "Please confirm");
+export async function askOk(message, { ok = _("OK"), cancel = _("Cancel"), danger = false, title = "" } = {}) {
+    const m = splitMessage(message, _("Please confirm"));
     const { choice } = await choose({
         title: title || m.title,
         html: m.html,
@@ -53,8 +55,8 @@ export async function askOk(message, { ok = "OK", cancel = "Cancel", danger = fa
 
 /** alert() replacement: shows the message with one OK button; resolves when it is closed. */
 export async function notify(message, { title = "" } = {}) {
-    const m = splitMessage(message, "Message");
-    await choose({ title: title || m.title, html: m.html, buttons: [{ id: "ok", label: "OK", primary: true }] });
+    const m = splitMessage(message, _("Message"));
+    await choose({ title: title || m.title, html: m.html, buttons: [{ id: "ok", label: _("OK"), primary: true }] });
 }
 
 /**
@@ -78,7 +80,7 @@ export function choose({ title, html = "", buttons, remember = "", width = "min(
         dlg.innerHTML = `
             <div class="choice-head">
                 <h2>${esc(title)}</h2>
-                <button type="button" class="icon-btn choice-close" aria-label="Close" title="Close without choosing (Esc)">&times;</button>
+                <button type="button" class="icon-btn choice-close" aria-label="${esc(_("Close"))}" title="${esc(_("Close without choosing (Esc)"))}">&times;</button>
             </div>
             <div class="choice-body">${html}</div>
             ${remember ? `<label class="checkbox-label"><input type="checkbox" data-remember> ${esc(remember)}</label>` : ""}

@@ -18,15 +18,16 @@
 
 import { api } from "./api.js";
 import { pageId, state, escapeHtml, showToast } from "./editor-shared.js";
-
 import { askOk } from "./dialogs.js";
+import { _, _n, _h, escHtml } from "./lang.js";
+
 const MODE_KEY = "okt-review-mode";
 const UNDO_KEY = "okt-review-undo";        // sessionStorage: what "Next page" accepted on the page before
 
 export const REVIEW_MODES = {
-    bubble: { label: "Next page: just go", tip: "Next page accepts nothing - every bubble is reviewed on its own (Save, or moving on from it)" },
-    text: { label: "Next page: accept text", tip: "Next page first accepts every bubble you have not reviewed yet (their AI text stays as it is), then goes on" },
-    all: { label: "Next page: accept text + layout", tip: "Next page accepts every unreviewed bubble AND marks the bubbles / lettering of the page as checked, then goes on" },
+    bubble: { label: _("Next page: just go"), tip: _("Next page accepts nothing - every bubble is reviewed on its own (Save, or moving on from it)") },
+    text: { label: _("Next page: accept text"), tip: _("Next page first accepts every bubble that is not reviewed yet (their AI text stays as it is), then goes on") },
+    all: { label: _("Next page: accept text + layout"), tip: _("Next page accepts every unreviewed bubble AND marks the bubbles / lettering of the page as checked, then goes on") },
 };
 
 /** Callbacks from editor.js: status(bubble) -> "edited" | "accepted" | null, rerender(), saveIfChanged(). */
@@ -87,9 +88,9 @@ export function renderReviewControls(slot) {
     const mode = reviewMode();
     slot.innerHTML = `
         <button type="button" id="acceptPageBtn" ${open ? "" : "disabled"}
-                title="${open ? `Mark the ${open} bubble(s) without a marker as Accepted - their AI text stays as it is. Undo in the message.` : "Every translated bubble of this page is reviewed"}">&#10003; Accept page${open ? ` (${open})` : ""}</button>
+                title="${open ? escHtml(_n(open, "Mark the {n} bubble without a marker as Accepted - its AI text stays as it is. Undo in the message.", "Mark the {n} bubbles without a marker as Accepted - their AI text stays as it is. Undo in the message.")) : _h("Every translated bubble of this page is reviewed")}">&#10003; ${_h("Accept page")}${open ? ` (${open})` : ""}</button>
         <button type="button" id="layoutCheckBtn" class="toggle-btn${layoutOn ? " on" : ""}" aria-pressed="${layoutOn}"
-                title="${layoutOn ? "Bubbles / layout of this page are marked as checked - click to undo" : "Mark the bubbles of this page as checked: boxes, reading order, cleaning, lettering. Translation reviewed + this = Fully reviewed"}">&#9638; Layout checked</button>
+                title="${layoutOn ? _h("Bubbles / layout of this page are marked as checked - click to undo") : _h("Mark the bubbles of this page as checked: boxes, reading order, cleaning, lettering. Translation reviewed + this = Fully reviewed")}">&#9638; ${_h("Layout checked")}</button>
         <select id="reviewModeSelect" class="review-mode${mode !== "bubble" ? " is-fast" : ""}" title="${escapeHtml(REVIEW_MODES[mode].tip)}">
             ${Object.entries(REVIEW_MODES).map(([id, m]) => `<option value="${id}" ${id === mode ? "selected" : ""}>${escapeHtml(m.label)}</option>`).join("")}
         </select>`;
@@ -98,13 +99,13 @@ export function renderReviewControls(slot) {
     slot.querySelector("#reviewModeSelect").addEventListener("change", async (e) => {
         const select = e.target;
         const m = select.value;
-        if (m !== "bubble" && !(await askOk(`${REVIEW_MODES[m].label}\n\n${REVIEW_MODES[m].tip}.\n\nBubbles accepted this way are recorded as "accepted with the page". Turn it on?`, { ok: "Turn it on" }))) {
+        if (m !== "bubble" && !(await askOk(`${REVIEW_MODES[m].label}\n\n${REVIEW_MODES[m].tip}.\n\n${_("Bubbles accepted this way are recorded as \"accepted with the page\". Turn it on?")}`, { ok: _("Turn it on") }))) {
             select.value = reviewMode();
             return;
         }
         setReviewMode(m);
         refresh();
-        showToast(m === "bubble" ? "Review mode: bubble by bubble" : `Review mode: ${REVIEW_MODES[m].label}`, 3000);
+        showToast(m === "bubble" ? _("Review mode: bubble by bubble") : _("Review mode: {mode}", { mode: REVIEW_MODES[m].label }), 3000);
     });
 }
 
@@ -118,16 +119,20 @@ async function acceptPage({ ask }) {
     if (!(await hooks.saveIfChanged())) return;
     const open = openBubbles();
     if (!open.length) return;
-    if (ask && !(await askOk(`Accept ${open.length} bubble(s) you have not reviewed yet?\n\nTheir AI text is kept as it is and marked as Accepted (recorded as "accepted with the page").`, { ok: "Accept" }))) return;
+    if (ask && !(await askOk(_n(open.length,
+        "Accept {n} bubble that is not reviewed yet?\n\nIts AI text is kept as it is and marked as Accepted (recorded as \"accepted with the page\").",
+        "Accept {n} bubbles that are not reviewed yet?\n\nTheir AI text is kept as it is and marked as Accepted (recorded as \"accepted with the page\")."),
+        { ok: _("Accept") }))) return;
     try {
         const r = await api.pages.review(pageId, { accept: true });
         applyAccepted(r.accepted);
         refresh();
         const left = untranslatedCount();
-        showToast(`Accepted ${r.accepted.length} bubble(s)${left ? ` - ${left} without a translation still open` : ""}`, 6000,
-                  r.accepted.length ? { label: "Undo", run: () => undoAccept(pageId, r.accepted, false) } : null);
+        showToast(_n(r.accepted.length, "Accepted {n} bubble", "Accepted {n} bubbles")
+                  + (left ? " - " + _n(left, "{n} without a translation still open", "{n} without a translation still open") : ""), 6000,
+                  r.accepted.length ? { label: _("Undo"), run: () => undoAccept(pageId, r.accepted, false) } : null);
     } catch (e) {
-        showToast(`Accept page failed: ${e.message}`, 5000);
+        showToast(_("Accept page failed: {error}", { error: e.message }), 5000);
     }
 }
 
@@ -137,9 +142,9 @@ async function toggleLayoutChecked() {
         const r = await api.pages.review(pageId, { layout: on });
         state.layoutCheckedAt = r.layout_checked_at;
         refresh();
-        showToast(on ? "Layout checked ✓" : "Layout check removed", 2000);
+        showToast(on ? _("Layout checked ✓") : _("Layout check removed"), 2000);
     } catch (e) {
-        showToast(`Couldn't save the layout check: ${e.message}`, 5000);
+        showToast(_("Couldn't save the layout check: {error}", { error: e.message }), 5000);
     }
 }
 
@@ -151,9 +156,9 @@ async function undoAccept(targetPageId, ids, layoutWasSet) {
             if (layoutWasSet) state.layoutCheckedAt = null;
             refresh();
         }
-        showToast("Undone", 2000);
+        showToast(_("Undone"), 2000);
     } catch (e) {
-        showToast(`Undo failed: ${e.message}`, 5000);
+        showToast(_("Undo failed: {error}", { error: e.message }), 5000);
     }
 }
 
@@ -187,10 +192,10 @@ export function offerUndoFromPreviousPage() {
     sessionStorage.removeItem(UNDO_KEY);
     if (!info || info.pageId === String(pageId)) return;
     const parts = [];
-    if (info.ids.length) parts.push(`${info.ids.length} bubble(s) accepted`);
-    if (info.layout) parts.push("layout checked");
-    const where = info.label ? ` (${info.label})` : "";
-    const left = info.untranslated ? ` - ${info.untranslated} without a translation left open` : "";
-    showToast(`Previous page${where}: ${parts.join(" + ")}${left}`, 8000,
-              { label: "Undo", run: () => undoAccept(info.pageId, info.ids, info.layout) });
+    if (info.ids.length) parts.push(_n(info.ids.length, "{n} bubble accepted", "{n} bubbles accepted"));
+    if (info.layout) parts.push(_("layout checked"));
+    const left = info.untranslated ? " - " + _n(info.untranslated, "{n} without a translation left open", "{n} without a translation left open") : "";
+    const what = parts.join(" + ");
+    showToast((info.label ? _("Previous page ({page}): {what}", { page: info.label, what }) : _("Previous page: {what}", { what })) + left, 8000,
+              { label: _("Undo"), run: () => undoAccept(info.pageId, info.ids, info.layout) });
 }

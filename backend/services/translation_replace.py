@@ -25,7 +25,7 @@ import os
 from datetime import datetime, timezone
 
 from services.memory_service import replacer
-from services.page_export import load_page_json, page_paths, write_page_json
+from services.page_export import load_page_json, page_json_lock, page_paths, write_page_json
 
 
 def _pages_in_order(project):
@@ -55,25 +55,26 @@ def replace_in_translations(project, find: str, replace: str, mode: str = "word"
         path = page_paths(page)["json"]
         if not os.path.exists(path):
             continue
-        data = load_page_json(path)
-        touched = False
-        for no, b in enumerate(data.get("bubbles", []), start=1):
-            before = b.get("translation") or ""
-            if b.get("skip") or not before.strip():
-                continue
-            after = pattern.sub(substitute, before)
-            if after == before:
-                continue
-            key = f"{page.id}:{b['bubble_id']}"
-            changes.append({"key": key, "page_id": page.id, "bubble_id": b["bubble_id"], "chapter": chapter.number,
-                            "file_name": page.file_name, "bubble_no": no, "source": b.get("text", ""),
-                            "before": before, "after": after, "reviewed": bubble_reviewed(b)})
-            if apply and (wanted is None or key in wanted):
-                if b.get("confirmed_translation") == before:
-                    b["confirmed_translation"] = after       # reviewed with the old text: still reviewed
-                b["translation"] = after
-                b.setdefault("bulk_edits", []).append({"at": now, "find": find, "replace": replace})
-                touched = True
-        if touched:
-            write_page_json(path, data)
+        with page_json_lock(path):          # a page saved in the editor meanwhile keeps its change
+            data = load_page_json(path)
+            touched = False
+            for no, b in enumerate(data.get("bubbles", []), start=1):
+                before = b.get("translation") or ""
+                if b.get("skip") or not before.strip():
+                    continue
+                after = pattern.sub(substitute, before)
+                if after == before:
+                    continue
+                key = f"{page.id}:{b['bubble_id']}"
+                changes.append({"key": key, "page_id": page.id, "bubble_id": b["bubble_id"], "chapter": chapter.number,
+                                "file_name": page.file_name, "bubble_no": no, "source": b.get("text", ""),
+                                "before": before, "after": after, "reviewed": bubble_reviewed(b)})
+                if apply and (wanted is None or key in wanted):
+                    if b.get("confirmed_translation") == before:
+                        b["confirmed_translation"] = after       # reviewed with the old text: still reviewed
+                    b["translation"] = after
+                    b.setdefault("bulk_edits", []).append({"at": now, "find": find, "replace": replace})
+                    touched = True
+            if touched:
+                write_page_json(path, data)
     return changes

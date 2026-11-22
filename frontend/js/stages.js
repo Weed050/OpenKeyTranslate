@@ -15,40 +15,45 @@
  * Colours: css/tokens.css --stage-* (fixed muted hues, one per stage - see the comment there).
  */
 
-/** Bar / filter groups, best first (= left to right on a bar). `how` = how a page gets there (Help table). */
+import { _, _n } from "./lang.js";
+
+/**
+ * Bar / filter groups, best first (= left to right on a bar). `how` = how a page gets there (Help table).
+ * label = the stage as a category ("3 Translated (AI)"), short = said of ONE page (its tile badge).
+ */
 export const STAGE_GROUPS = [
-    { id: "exported", label: "Exported", short: "exported",
-      tip: "Reviewed and exported after its last change",
-      how: "Export pages / Export page after the review. Only shown when “Show exported” is on in the legend." },
-    { id: "checked", label: "Fully reviewed", short: "fully reviewed",
-      tip: "Translation reviewed AND the bubbles (boxes, order, cleaning, lettering) checked",
-      how: "Translation reviewed + “Layout checked” in the editor (button under the image, or the review mode)." },
-    { id: "reviewed", label: "Translation reviewed", short: "translation reviewed",
-      tip: "You accepted or edited the text of every bubble - ready to export",
-      how: "Every bubble has the Edited or Accepted marker (Save, moving on, or Accept page)." },
-    { id: "translated", label: "Translated (AI)", short: "AI-translated",
-      tip: "Every bubble translated by the AI, not all of them reviewed by you yet",
-      how: "The translation ran for every bubble; the review is still open." },
-    { id: "partial", label: "Partly translated", short: "partly translated",
-      tip: "Some bubbles have a translation, some not (failed batch, bubbles added / split later)",
-      how: "A translation batch failed, or bubbles were added / split / re-read after it - Retranslate fills the gaps." },
-    { id: "ocr", label: "OCR done", short: "OCR done",
-      tip: "Text read and erased by the OCR, nothing translated yet",
-      how: "OCR + cleaning ran (also prefetched pages): opening the page translates it, or use Retranslate." },
-    { id: "todo", label: "Not started", short: "not started",
-      tip: "OCR has not run yet (also queued, running or failed)",
-      how: "Imported only. Open the page (Run OCR + translation) or “Go to next unprocessed”." },
+    { id: "exported", label: _("Exported"), short: _("exported"),
+      tip: _("Reviewed and exported after its last change"),
+      how: _("Export pages / Export page after the review. Only shown when “Show exported” is on in the legend.") },
+    { id: "checked", label: _("Fully reviewed"), short: _("fully reviewed"),
+      tip: _("Translation reviewed AND the bubbles (boxes, order, cleaning, lettering) checked"),
+      how: _("Translation reviewed + “Layout checked” in the editor (button under the image, or the review mode).") },
+    { id: "reviewed", label: _("Translation reviewed"), short: _("translation reviewed"),
+      tip: _("You accepted or edited the text of every bubble - ready to export"),
+      how: _("Every bubble has the Edited or Accepted marker (Save, moving on, or Accept page).") },
+    { id: "translated", label: _("Translated (AI)"), short: _("AI-translated"),
+      tip: _("Every bubble translated by the AI, not all of them reviewed by you yet"),
+      how: _("The translation ran for every bubble; the review is still open.") },
+    { id: "partial", label: _("Partly translated"), short: _("partly translated"),
+      tip: _("Some bubbles have a translation, some not (failed batch, bubbles added / split later)"),
+      how: _("A translation batch failed, or bubbles were added / split / re-read after it - Retranslate fills the gaps.") },
+    { id: "ocr", label: _("OCR done"), short: _("OCR done"),
+      tip: _("Text read and erased by the OCR, nothing translated yet"),
+      how: _("OCR + cleaning ran (also prefetched pages): opening the page translates it, or use Retranslate.") },
+    { id: "todo", label: _("Not started"), short: _("not started"),
+      tip: _("OCR has not run yet (also queued, running or failed)"),
+      how: _("Imported only. Open the page (Run OCR + translation) or “Go to next unprocessed”.") },
 ];
 
 const BY_ID = Object.fromEntries(STAGE_GROUPS.map((g) => [g.id, g]));
 
 /** Badge of one page: exact status, also the ones grouped under "Not started". */
 export const PAGE_BADGES = {
-    pending: ["not started", "OCR, cleaning and translation have not run yet"],
-    queued: ["queued", "Waiting for the background processing"],
-    processing: ["processing", "OCR / cleaning / translation running"],
-    failed: ["failed", "Processing failed - open the page to see why"],
-    excluded: ["excluded", "Left out of the project (Restore brings it back)"],
+    pending: [_("not started"), _("OCR, cleaning and translation have not run yet")],
+    queued: [_("queued"), _("Waiting for the background processing")],
+    processing: [_("processing"), _("OCR / cleaning / translation running")],
+    failed: [_("failed"), _("Processing failed - open the page to see why")],
+    excluded: [_("excluded"), _("Left out of the project (Restore brings it back)")],
     ...Object.fromEntries(STAGE_GROUPS.filter((g) => g.id !== "todo").map((g) => [g.id, [g.short, g.tip]])),
 };
 
@@ -136,7 +141,7 @@ export function stageBarHtml(counts) {
 
 /** Multi-line tooltip: "3 Translation reviewed\n2 Translated (AI)..." (empty groups left out). */
 export function stageTip(counts) {
-    return activeGroups().filter((g) => counts[g.id]).map((g) => `${counts[g.id]}  ${g.label}`).join("\n") || "no pages";
+    return activeGroups().filter((g) => counts[g.id]).map((g) => `${counts[g.id]}  ${g.label}`).join("\n") || _("no pages");
 }
 
 /**
@@ -146,7 +151,7 @@ export function stageTip(counts) {
 export function stageChipsHtml(counts, esc) {
     const chips = activeGroups().filter((g) => g.id !== "todo" && counts[g.id])
         .map((g) => `<span class="stage-chip" title="${esc(`${counts[g.id]} ${g.label}: ${g.tip}`)}"><i class="dot stage-${g.id}"></i>${counts[g.id]}</span>`);
-    if (counts.todo) chips.push(`<span class="stage-chip muted" title="${esc(BY_ID.todo.tip)}">${counts.todo} not started</span>`);
+    if (counts.todo) chips.push(`<span class="stage-chip muted" title="${esc(BY_ID.todo.tip)}">${esc(_n(counts.todo, "{n} not started", "{n} not started"))}</span>`);
     return chips.join("");
 }
 
@@ -154,7 +159,7 @@ export function stageChipsHtml(counts, esc) {
 export function exportedDraftNote(stageCounts, esc) {
     const n = (stageCounts && stageCounts.exported_draft) || 0;
     if (!n || !trackExported()) return "";
-    return `<span class="legend-note" title="${esc("Exported with AI text nobody has reviewed yet - they stay in their stage (Translated (AI) etc.) until you review them")}">${n} exported before the review</span>`;
+    return `<span class="legend-note" title="${esc(_("Exported with AI text nobody has reviewed yet - they stay in their stage (Translated (AI) etc.) until you review them"))}">${esc(_n(n, "{n} exported before the review", "{n} exported before the review"))}</span>`;
 }
 
 /** Legend chips with dots, names and counts (project card; the page list builds a clickable one from this list). */

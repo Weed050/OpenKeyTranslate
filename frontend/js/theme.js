@@ -25,22 +25,25 @@
     const TINT_KEY = "okt-tint";
     const PREFS = ["system", "light", "dark"];
     const TINTS = ["off", "subtle", "strong"];
+    // label / hint: English, translated where they are shown (Settings > Appearance: tr() of js/lang.js)
+    const N_ = (s) => s;
     const PALETTES = [
-        { id: "default", label: "Slate", hint: "Neutral grey surfaces, blue accent (the original look)" },
-        { id: "mono", label: "Ink", hint: "No color at all - nothing in the UI competes with the page colors" },
-        { id: "paper", label: "Washi", hint: "Warm paper tones, crimson accent" },
-        { id: "rust", label: "Rust", hint: "Warm surfaces, brick red accent" },
-        { id: "ember", label: "Persimmon", hint: "Warm surfaces, orange accent" },
-        { id: "yuzu", label: "Yuzu", hint: "Yellow-tinted surfaces, golden accent" },
-        { id: "grove", label: "Matcha", hint: "Green-tinted surfaces, green accent" },
-        { id: "jade", label: "Jade", hint: "Teal-tinted surfaces, teal accent" },
-        { id: "ocean", label: "Tide", hint: "Blue-tinted surfaces, sky blue accent" },
-        { id: "iris", label: "Wisteria", hint: "Violet-tinted surfaces, violet accent" },
-        { id: "plum", label: "Plum", hint: "Magenta-tinted surfaces, plum accent" },
-        { id: "sakura", label: "Sakura", hint: "Pink-tinted surfaces, cherry blossom accent" },
+        { id: "default", label: N_("Slate"), hint: N_("Neutral grey surfaces, blue accent (the original look)") },
+        { id: "mono", label: N_("Ink"), hint: N_("No color at all - nothing in the UI competes with the page colors") },
+        { id: "paper", label: N_("Washi"), hint: N_("Warm paper tones, crimson accent") },
+        { id: "rust", label: N_("Rust"), hint: N_("Warm surfaces, brick red accent") },
+        { id: "ember", label: N_("Persimmon"), hint: N_("Warm surfaces, orange accent") },
+        { id: "yuzu", label: N_("Yuzu"), hint: N_("Yellow-tinted surfaces, golden accent") },
+        { id: "grove", label: N_("Matcha"), hint: N_("Green-tinted surfaces, green accent") },
+        { id: "jade", label: N_("Jade"), hint: N_("Teal-tinted surfaces, teal accent") },
+        { id: "ocean", label: N_("Tide"), hint: N_("Blue-tinted surfaces, sky blue accent") },
+        { id: "iris", label: N_("Wisteria"), hint: N_("Violet-tinted surfaces, violet accent") },
+        { id: "plum", label: N_("Plum"), hint: N_("Magenta-tinted surfaces, plum accent") },
+        { id: "sakura", label: N_("Sakura"), hint: N_("Pink-tinted surfaces, cherry blossom accent") },
     ];
     const PALETTE_IDS = PALETTES.map((p) => p.id);
-    const LABELS = { system: "Theme: System", light: "Theme: Light", dark: "Theme: Dark" };
+    // texts: js/i18n.js loads after this file (window.oktI18n exists from DOMContentLoaded on)
+    const _ = (s) => (window.oktI18n ? window.oktI18n.t(s) : s);
     const media = window.matchMedia("(prefers-color-scheme: light)");
     const listeners = [];
     let printing = false;
@@ -124,11 +127,15 @@
         btn.id = "themeToggleBtn";
         btn.type = "button";
         btn.className = "sidebar-link sidebar-button";
-        btn.title = "Switch light / dark (System follows your OS setting). Colors: Settings > Appearance";
-        const label = () => { btn.textContent = LABELS[get()]; };
+        const label = () => {
+            const pref = get();
+            btn.textContent = pref === "light" ? _("Theme: Light") : pref === "dark" ? _("Theme: Dark") : _("Theme: System");
+            btn.title = _("Switch light / dark (System follows your OS setting). Colors: Settings > Appearance");
+        };
         btn.addEventListener("click", () => set(PREFS[(PREFS.indexOf(get()) + 1) % PREFS.length]));
         onChange(label);
         label();
+        window.oktI18n?.ready.then(label);     // the language file may come in after the button is made
         footer.appendChild(btn);
     }
 

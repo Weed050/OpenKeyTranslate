@@ -230,12 +230,25 @@ def restore_bubble(ocr_data: dict, snap: dict) -> dict:
     return restored
 
 
-def add_bubble(ocr_data: dict, box, image, ocr_region_fn, protected=(), manual_text: str | None = None) -> dict:
+OWN_KINDS = ("note", "target")
+"""What an own-text bubble is (its "own_kind"): "note" = a translator's note - something the original does not say,
+usually put on an empty spot; "target" = the translation of lettering on the page the user typed straight in the target
+language (the OCR could not read the original). Both are drawn as typed and never translated; the kind only names it
+in the editor and in the research data (manual_ops add_note / add_own_text)."""
+
+
+def add_bubble(ocr_data: dict, box, image, ocr_region_fn, protected=(), manual_text: str | None = None,
+               own_text: str | None = None, own_kind: str = "note") -> dict:
     """
     OCR a rectangle the user drew and add its content as a NEW bubble (text OCR never saw).
     `manual_text`: the OCR cannot read this text (drawn sound effects, hand lettering) and the user typed it - no OCR
     runs, the bubble is the drawn rectangle with that text, marked "manual_text": true. It has NO text lines, so the
     cleaning erases nothing for it: the original lettering is removed with the clean tools (Fill / Redraw).
+    `own_text`: the user's OWN text in the target language (a translator's note, a sign the original has no words
+    for) - no OCR and nothing to translate: "text" is empty, "translation" is the typed text, "own_text": true. Like a
+    manual_text bubble it has no lines (nothing erased) and survives a Re-OCR (bubble_post.keep_typed_bubbles); page
+    Retranslate never touches it (routers/pages.py). No AI draft, so the evaluation counts it as "no_draft". 2026-11-22.
+    `own_kind`: one of OWN_KINDS, stored as "own_kind" (a bubble without it = "note", the first version).
     """
     ih, iw = image.shape[:2]
     x1, y1, x2, y2 = (float(v) for v in box)
@@ -245,6 +258,20 @@ def add_bubble(ocr_data: dict, box, image, ocr_region_fn, protected=(), manual_t
         raise BubbleEditError("The selected area is too small.", 400)
     bubbles = ocr_data.setdefault("bubbles", [])
     bubble_id = f"bubble_{_next_number([b['bubble_id'] for b in bubbles], 'bubble_')}"
+
+    if own_text is not None:
+        written = " ".join(str(own_text).split())      # own line breaks: Lettering > Lines
+        if not written:
+            raise BubbleEditError("Type the text of the note.", 400)
+        if own_kind not in OWN_KINDS:
+            raise BubbleEditError(f"own_kind must be one of {', '.join(OWN_KINDS)}.", 400)
+        bubble = {"bubble_id": bubble_id, "text": "", "translation": written, "ai_translation": "",
+                  "box": rect_poly((round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1))), "line_count": 0,
+                  "added_by_user": True, "manual_text": True, "own_text": True, "own_kind": own_kind}
+        cy = (y1 + y2) / 2
+        index = next((i for i, b in enumerate(bubbles) if center(bbox_of(b["box"]))[1] > cy), len(bubbles))
+        bubbles.insert(index, bubble)
+        return {"bubble": bubble, "index": index}
 
     if manual_text is not None:
         typed = " ".join(str(manual_text).split())
@@ -695,6 +722,7 @@ def set_layout(ocr_data: dict, bubble_id: str, changes: dict, base: dict | None 
       valign     middle | top | bottom
       font       font family name (services/font_service.py); null = the default font (Settings)
       bold / italic  true / false (imitated when the family has no such file)
+      opacity    percent 5..100 of the letters and the outline (100 / null = opaque, not stored)
       lines      the translation with the user's OWN line breaks: a list of lines or one text with "\n"; null / [] =
                  automatic wrap. Only the breaks may differ from the translation (spaces and letter case are free, a
                  break may fall inside a word) - the words are edited in Translate. Ignored by the renderer once the
@@ -743,6 +771,18 @@ def set_layout(ocr_data: dict, bubble_id: str, changes: dict, base: dict | None 
                 layout["lines"] = lines
             else:
                 layout.pop("lines", None)        # one line = nothing forced: automatic wrap
+    if "opacity" in changes:
+        if changes["opacity"] in (None, ""):
+            layout.pop("opacity", None)
+        else:
+            try:
+                value = max(5, min(100, int(round(float(changes["opacity"])))))
+            except (TypeError, ValueError):
+                raise BubbleEditError("opacity must be a number (percent)", 400)
+            if value >= 100:
+                layout.pop("opacity", None)
+            else:
+                layout["opacity"] = value
     if "font_size" in changes:
         if changes["font_size"] in (None, "", 0):
             layout.pop("font_size", None)

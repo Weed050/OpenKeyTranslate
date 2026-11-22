@@ -7,12 +7,12 @@
  * fall through to the previous/next page once you run off either end.
  */
  
-import { api } from "./api.js";
+import { api, backendDownHint } from "./api.js";
 import { PAGE_BADGES, shownStage } from "./stages.js";
 import { renderSidebar } from "./nav.js";
-import { params, pageId, state, el, escapeHtml, showToast, openOrAlert, groupByChapter, compareChapterNames } from "./editor-shared.js";
+import { params, pageId, state, el, escapeHtml, showToast, openOrAlert, groupByChapter, compareChapterNames, translationErrorText } from "./editor-shared.js";
 import { showPagePicker } from "./pagepicker.js";
-import { memoryEntryUrl, offerMemoryCleanup } from "./memory-links.js";
+import { memoryEntryUrl, termStem } from "./memory-links.js";
 import { initMerge, isMergePick, toggleMergePick, clearMergePicks, renderMergeBar, openMergeDialog } from "./editor-merge.js";
 import { initSplit, startSplit, cancelSplit, isSplitting, renderSplitOverlay, splitDragStart } from "./editor-split.js";
 import { initLettering, isLettering, setMode, toggleMode, enterCurrentMode, checkReviewedOnLoad, renderLetteringOverlay,
@@ -22,7 +22,10 @@ import { initReview, renderReviewControls, reviewBeforeNextPage, offerUndoFromPr
 import { initOcrDebug, renderOcrDebug, invalidateOcrDebug } from "./editor-ocrdebug.js";
 import { openReplaceDialog } from "./replace-dialog.js";
 import { choose, wordDiff, askOk, notify } from "./dialogs.js";
-import { watchRun, progressHtml, shortLabel, formatElapsed } from "./editor-progress.js";
+import { ready, _, _n, _h, escHtml } from "./lang.js";
+import { watchRun, progressHtml, shortLabel, formatElapsed, progressDetail } from "./editor-progress.js";
+import { showRunBar, showFailureBar, showNoteBar, hideRunBar, runBarState } from "./editor-runbar.js";
+import { watchOtherRuns } from "./editor-otherruns.js";
 
 const enterAt = params.get("enterAt"); // "first" | "last" | null - set when arriving via cross-page nav
 const resumeBubbleIndex = params.get("bubble"); // set by the dashboard's "Resume where I left off" link
@@ -116,7 +119,8 @@ function autoGrowTextarea(el) {
 }
  
  
-window.addEventListener("DOMContentLoaded", init);
+// js/lang.js: the page starts once the language file is in (a DOMContentLoaded listener could miss the event)
+ready.then(init);
  
 async function init() {
     el.editorLayout = document.getElementById("editorLayout");
@@ -171,7 +175,7 @@ async function init() {
     initOcrDebug();            // "OCR debug" button when switched on in Settings > Editor (js/editor-ocrdebug.js)
  
     if (!pageId && !state.projectId) {
-        document.querySelector(".main-content").innerHTML = "<p>Missing ?project= or ?page= in the URL.</p>";
+        document.querySelector(".main-content").innerHTML = `<p>${_h("Missing ?project= or ?page= in the URL.")}</p>`;
         return;
     }
  
@@ -229,12 +233,14 @@ async function init() {
 async function loadPage() {
     // Ask for the status FIRST: GET /pages/{id} answers 404 for a page that has no OCR result yet, which is a normal
     // state (pending / queued / failed) but showed up as a red error in the browser console on every such page.
+    let running = null;                 // a run of this page the backend still does (the page was reloaded meanwhile)
     try {
-        const { status } = await api.pages.status(pageId);
+        const { status, progress } = await api.pages.status(pageId);
         if (status !== "processed") {
             await showProcessPrompt(null);
             return;
         }
+        running = progress;
     } catch { /* status endpoint unavailable - fall through to the normal load */ }
 
     let data;
@@ -272,7 +278,8 @@ async function loadPage() {
         state.preview = !state.letteringTextHidden;
     }
     loadImage();
-    if (data.pending_translation) await translatePendingPage(); // prefetched page: translate NOW, with the corrections made since
+    // prefetched page: translate NOW, with the corrections made since (unless that already runs - followRunOnLoad below)
+    if (data.pending_translation && !running) translatePendingPage();
     renderBubbleList();
     renderBubbleDetail();
     prefetchNextPage();
@@ -293,24 +300,223 @@ async function loadPage() {
     // Lettering mode on a page that is not fully reviewed switches to Translate (editor-lettering.js)
     await checkReviewedOnLoad();
     offerUndoFromPreviousPage();        // review mode "Next page: accept ...": Undo for the page just left
+    followRunOnLoad();                  // a translation of this page still waiting since before a reload (F5)
+    watchOtherRuns();                   // other pages of the project still translating in the background
 }
  
 /**
  * A prefetched page only has OCR + a clean image. Translating it here (when it is opened) instead of at
  * prefetch time means correction-memory and glossary already contain what the user fixed on the previous page.
+ * Not awaited by loadPage (since 22.11.2026): the page is usable meanwhile - a slow server took minutes, and the
+ * selection / review checks waited for it. The bar above the page shows the wait and Stop (js/editor-runbar.js).
  */
 async function translatePendingPage() {
-    el.bubbleListHeader.textContent = "Translating with your latest corrections...";
-    showToast("Translating this page with your latest corrections...", 60000);
+    let followAfter = false;
+    ownRuns += 1;
+    state.bubbles.filter((b) => !b.skip).forEach((b) => state.translating.add(b.bubble_id));
+    renderBubbleList();                     // the list shows the page's bubbles as "Translating..." meanwhile
+    lockTools("pending");
+    showRunBar({ kind: "retranslate", step: "translate", elapsed: 0, step_elapsed: 0 }, "pending");
+    const stop = watchRun(pageId, (p) => { if (p) showRunBar(p, "pending"); });
     try {
-        await api.pages.retranslate(pageId);
-        const fresh = await api.pages.get(pageId);
-        state.bubbles = fresh.bubbles;
-        showToast("Translated", 1500);
+        const result = await api.pages.retranslate(pageId);
+        stop();
+        hideRunBar();
+        state.translating.clear();
+        await refreshBubbles();
+        showToast(retranslatedText(result), 1800);
     } catch (e) {
+        stop();
         console.error("[EDITOR] Pending translation failed:", e);
-        showToast(`Translation failed: ${e.message} - use Retranslate`, 7000);
+        state.translating.clear();
+        renderBubbleList();
+        renderBubbleDetail();
+        if (e.status === 409 && !e.info) followAfter = true;       // already translated by a run started before
+        else reportTranslationError(e, { pending: true });
+    } finally {
+        stop();
+        if (followAfter) hideRunBar();
+        unlockTools();
+        ownRuns -= 1;
+        if (followAfter) followRunOnLoad();
     }
+}
+
+/** Translations of this page this editor started and waits for itself (followRunOnLoad leaves those alone). */
+let ownRuns = 0;
+
+/**
+ * The page's bubbles again from the backend after a translation of it ended - the selection stays (loadPage starts
+ * the page over). Typed text of the open bubble is saved first; a bubble still shown as "Translating..." has none.
+ */
+async function refreshBubbles() {
+    const keepId = state.selectedIndex !== null ? state.bubbles[state.selectedIndex]?.bubble_id : null;
+    const input = document.getElementById("translationInput");
+    if (input && !input.disabled) await saveIfChanged();
+    let fresh;
+    try {
+        fresh = await api.pages.get(pageId);
+    } catch (e) {
+        console.error("[EDITOR] Reloading the bubbles failed:", e);
+        return;
+    }
+    state.bubbles = fresh.bubbles;
+    const idx = keepId ? state.bubbles.findIndex((b) => b.bubble_id === keepId) : -1;
+    state.selectedIndex = idx >= 0 ? idx : null;
+    renderBubbleList();
+    renderBubbleDetail();
+    if (state.preview) refreshPageImage();          // "Preview text" shows the typeset translation
+}
+
+/** The answer of POST /retranslate in the user's words (the backend's message is English). */
+function retranslatedText(r) {
+    if (!r?.bubble_count) return _("Nothing to translate - every bubble is edited or skipped");
+    const parts = [r.empty_count
+        ? _n(r.empty_count, "Translated - {n} bubble still came back empty", "Translated - {n} bubbles still came back empty")
+        : _("Translated")];
+    if (r.kept_edited) parts.push(_n(r.kept_edited, "{n} edited or skipped bubble kept", "{n} edited or skipped bubbles kept"));
+    if (r.changed_meanwhile) {
+        parts.push(_n(r.changed_meanwhile, "{n} bubble you changed meanwhile kept your version",
+            "{n} bubbles you changed meanwhile kept your version"));
+    }
+    return parts.join("; ");
+}
+
+/**
+ * A translation of this page that did not happen: stopped by the user = a short note; the page busy (409, the text
+ * comes worded by api.js) = a message; else why it failed, in the bar above the page until the user closes it.
+ */
+function reportTranslationError(e, { pending = false, bubbleId = null } = {}) {
+    if (e.kind === "cancelled") {
+        showNoteBar(bubbleId ? _("Translation stopped - the bubble kept its text.")
+            : pending ? _("Translation stopped - the page has the text read by the OCR. Retranslate page translates it.")
+            : _("Translation stopped - the page is as it was."));
+        markRunSeen();
+        return;
+    }
+    if (e.status === 409 && !e.info) {
+        showToast(e.message, 7000);
+        return;
+    }
+    const reason = translationErrorText(e.info, e.message);
+    const retry = bubbleId
+        ? { label: _("Retranslate bubble"), run: () => retranslateBubbleById(bubbleId) }
+        : { label: _("Retranslate page"), run: () => runRetranslate(false, true) };
+    showFailureBar(pending ? _("This page was not translated: {reason}", { reason })
+        : _("Retranslate failed: {error}", { error: reason }), retry);
+    markRunSeen();
+}
+
+/* how the last run of a page ended (GET /status last_run) is reported once - after that it was seen */
+const seenKey = () => `okt-run-seen-${pageId}`;
+function rememberSeen(last) {
+    if (!last?.ended) return;
+    try { sessionStorage.setItem(seenKey(), String(last.ended)); } catch { /* private mode */ }
+}
+function alreadySeen(last) {
+    try { return sessionStorage.getItem(seenKey()) === String(last.ended); } catch { return false; }
+}
+function markRunSeen() {
+    api.pages.status(pageId).then((s) => rememberSeen(s.last_run)).catch(() => {});
+}
+
+/**
+ * A run of this page that goes on without this editor - the page was reloaded (F5) or opened again while the backend
+ * still waits for the translation: it is shown like one started here, and how it ended is reported. Without a run:
+ * how the last one ended, if it failed and the user has not seen that yet (the answer went to the closed page).
+ */
+async function followRunOnLoad() {
+    if (ownRuns) return;
+    let st;
+    try { st = await api.pages.status(pageId); } catch { return; }
+    if (ownRuns) return;
+    if (st.progress) followRun(st.progress);
+    else reportLastRun(st.last_run);
+}
+
+let followingRun = false;
+
+function followRun(first) {
+    if (followingRun) return;
+    followingRun = true;
+    const kind = first.kind;
+    const marked = kind === "retranslate" ? markPageTranslating(false) : [];
+    if (kind === "bubble" && first.bubble) {
+        state.translating.add(first.bubble);
+        marked.push(first.bubble);
+        renderBubbleList();
+        renderBubbleDetail();
+    }
+    lockTools(kind);
+    showRunBar(first, kind);
+    const stop = watchRun(pageId, async (p) => {
+        if (p) { showRunBar(p, kind); return; }
+        stop();
+        followingRun = false;
+        unlockTools();
+        let last = null;
+        try { last = (await api.pages.status(pageId)).last_run; } catch { /* reported as far as known */ }
+        hideRunBar();
+        marked.forEach((id) => state.translating.delete(id));
+        if (kind === "reocr" || kind === "process") await loadPage();     // the page was read again
+        else await refreshBubbles();
+        reportLastRun(last, { fresh: true });
+    });
+}
+
+/** How a run of this page ended (GET /status last_run), once: a failure stays in the bar, a success is a message. */
+function reportLastRun(last, { fresh = false } = {}) {
+    if (!last || alreadySeen(last)) return;
+    rememberSeen(last);
+    const err = last.error;
+    if (err?.kind === "cancelled") {
+        if (fresh) showNoteBar(_("Translation stopped - the page is as it was."));
+        return;
+    }
+    const retry = last.kind === "bubble" && last.bubble
+        ? { label: _("Retranslate bubble"), run: () => retranslateBubbleById(last.bubble) }
+        : { label: _("Retranslate page"), run: () => runRetranslate(false, true) };
+    const reason = err ? translationErrorText(err, err.message) : "";
+    if (err && last.ok) {                       // Re-OCR / processing kept its OCR result, the translation failed
+        showFailureBar(_("The page was read, but not translated: {reason}", { reason }), retry);
+    } else if (err) {
+        const reocr = last.kind === "reocr" || last.kind === "process";
+        showFailureBar(reocr ? _("Re-OCR failed: {error}", { error: reason }) : _("Retranslate failed: {error}", { error: reason }),
+            reocr ? null : retry);
+    } else if (fresh) {
+        showToast(last.kind === "reocr" ? _("Re-OCR done") : _("Translated"), 2500);
+    }
+}
+
+/** Toolbar buttons a run of the page refuses (409) or makes pointless until it ends - disabled, with the reason. */
+const RUN_LOCKS = {
+    retranslate: ["retranslateBtn", "reocrBtn"],
+    pending: ["retranslateBtn", "reocrBtn"],
+    bubble: ["retranslateBtn", "reocrBtn"],
+    reocr: ["retranslateBtn", "cleanAreaBtn", "cleanToolMenuBtn", "undoCleanBtn", "reinpaintBtn", "addBubbleBtn"],
+    process: ["retranslateBtn", "reocrBtn", "cleanAreaBtn", "cleanToolMenuBtn", "undoCleanBtn", "reinpaintBtn", "addBubbleBtn"],
+};
+
+function lockTools(kind) {
+    const why = kind === "reocr" || kind === "process"
+        ? _("Wait until the page is read again (the bar above the page shows how far it is)")
+        : _("Wait until the translation of this page ends - or press Stop in the bar above the page");
+    for (const id of RUN_LOCKS[kind] || []) {
+        const b = document.getElementById(id);
+        if (!b || b.disabled) continue;
+        b.disabled = true;
+        b.dataset.runLocked = b.title || "";
+        b.title = why;
+    }
+}
+
+function unlockTools() {
+    if (ownRuns > 1 || followingRun) return;         // another run of this page still holds them
+    document.querySelectorAll("[data-run-locked]").forEach((b) => {
+        b.disabled = false;
+        b.title = b.dataset.runLocked;
+        delete b.dataset.runLocked;
+    });
 }
 
 function prefetchNextPage() {
@@ -329,6 +535,12 @@ async function showProcessPrompt(error) {
     el.processBtn.disabled = false;
     el.processStatus.textContent = "";
     showRunProgress(null);
+    // no answer at all: nothing on this card can work (it showed "Failed to fetch" next to "Run OCR + translation")
+    const offline = !!error?.offline;
+    el.processBtn.classList.toggle("hidden", offline);
+    document.getElementById("processHint")?.classList.toggle("hidden", offline);
+    document.getElementById("excludePromptBtn")?.classList.toggle("hidden", offline);
+    document.getElementById("showRawBtn")?.classList.toggle("hidden", offline);
     const thumb = document.getElementById("processThumb");          // the page itself, top part (a webtoon strip)
     const thumbBox = document.getElementById("processThumbBox");
     thumb.onerror = () => thumbBox.classList.add("no-image");
@@ -343,12 +555,17 @@ async function showProcessPrompt(error) {
     // stayed blank while viewing an unprocessed page
     await loadChapterNav();
     renderProcessPromptInfo();
+    watchOtherRuns();
  
     const isNotProcessed = !error || /not.*processed/i.test(error.message || "");
     const msgEl = document.getElementById("processPromptMsg");
  
+    if (offline) {
+        msgEl.innerHTML = `<b>${_h("This page cannot be shown - OpenKeyTranslate is not running.")}</b><br>${backendDownHint()}`;
+        return;
+    }
     if (!isNotProcessed) {
-        msgEl.textContent = `Couldn't load this page: ${error.message}`;
+        msgEl.textContent = _("Couldn't load this page: {error}", { error: error.message });
         return;
     }
  
@@ -359,20 +576,20 @@ async function showProcessPrompt(error) {
         state.rawPath = raw_path;
         if (status === "queued" || status === "processing") {
             msgEl.textContent = status === "queued"
-                ? "This page is waiting in the background queue - it opens by itself when it is done."
-                : "This page is being processed in the background - it opens by itself when it is done.";
+                ? _("This page is waiting in the background queue - it opens by itself when it is done.")
+                : _("This page is being processed in the background - it opens by itself when it is done.");
             el.processBtn.disabled = true;
             pollUntilProcessed();
             return;
         }
         if (status === "failed") {
-            msgEl.textContent = "Processing failed for this page.";
+            msgEl.textContent = _("Processing failed for this page.");
             if (lastError) { errEl.textContent = lastError; errEl.classList.remove("hidden"); }
             return;
         }
     } catch { /* status endpoint failed - fall through to the normal prompt */ }
  
-    msgEl.textContent = "This page hasn't been processed yet.";
+    msgEl.textContent = _("This page hasn't been processed yet.");
 }
  
 function renderProcessPromptInfo() {
@@ -392,9 +609,9 @@ function renderProcessPromptInfo() {
     const [stageLabel, stageWhat] = PAGE_BADGES[stage] || [current.status, ""];
     infoEl.innerHTML = `
         <div class="process-prompt-meta">
-            <span class="field-label">Chapter</span><span>${escapeHtml(current.chapter)}</span>
-            <span class="field-label">Page</span><span>${escapeHtml(current.file_name)} <span class="text-muted">(${idxInChapter + 1} of ${chapterPages.length} in the chapter)</span></span>
-            <span class="field-label">Stage</span><span><span class="badge stage-badge" data-status="${escapeHtml(stage)}" title="${escapeHtml(stageWhat)}">${escapeHtml(stageLabel)}</span></span>
+            <span class="field-label">${_h("Chapter")}</span><span>${escapeHtml(current.chapter)}</span>
+            <span class="field-label">${_h("Page")}</span><span>${escapeHtml(current.file_name)} <span class="text-muted">${_h("({n} of {total} in the chapter)", { n: idxInChapter + 1, total: chapterPages.length })}</span></span>
+            <span class="field-label">${_h("Stage")}</span><span><span class="badge stage-badge" data-status="${escapeHtml(stage)}" title="${escHtml(stageWhat)}">${escapeHtml(stageLabel)}</span></span>
         </div>
     `;
 }
@@ -409,7 +626,7 @@ function pollUntilProcessed() {
                 await loadPage();
             } else if (status === "failed") {
                 showRunProgress(null);
-                document.getElementById("processPromptMsg").textContent = "Background processing failed - try running it manually.";
+                document.getElementById("processPromptMsg").textContent = _("Background processing failed - try running it manually.");
                 el.processBtn.disabled = false;
             } else {
                 showRunProgress(progress);         // the background run's steps, like a run started here
@@ -429,16 +646,26 @@ function showRunProgress(progress) {
     box.classList.toggle("hidden", !progress);
     hint?.classList.toggle("hidden", !!progress);
     if (progress) box.innerHTML = progressHtml(progress);
+    if (!box.dataset.wired) {                  // "Skip translation" (rebuilt with every snapshot: one listener here)
+        box.dataset.wired = "1";
+        box.addEventListener("click", async (e) => {
+            const skip = e.target.closest("[data-run-skip]");
+            if (!skip) return;
+            skip.disabled = true;
+            skip.textContent = _("Stopping...");
+            try { await api.pages.cancelRun(pageId); } catch { /* the run ended meanwhile */ }
+        });
+    }
 }
  
 function renderPageTools() {
     el.pageToolsMenu.innerHTML = `
-        <button class="copy-btn" id="copyJsonPathBtn" title="Copy the translation JSON's file path">Copy path</button>
-        <button class="copy-btn" id="openFolderBtn" title="Open this page's folder in the file explorer">Open folder</button>
-        <button class="copy-btn" id="openJsonBtn" title="Reveal the translation JSON in the file explorer">Open JSON</button>
-        <button class="copy-btn" id="replaceBtn" title="Find &amp; replace in the translations of every page of the project (e.g. a term you changed your mind about) - preview first">Find &amp; replace...</button>
-        <button class="copy-btn" id="openRawBtn" title="Reveal the ORIGINAL page file (raw folder) in the file explorer - the Original button shows it here">Show original file</button>
-        <button class="copy-btn danger" id="excludePageBtn" title="Remove this page from the list without deleting the file (for stray/junk scans)">Delete page</button>
+        <button class="copy-btn" id="copyJsonPathBtn" title="${_h("Copy the translation JSON's file path")}">${_h("Copy path")}</button>
+        <button class="copy-btn" id="openFolderBtn" title="${_h("Open this page's folder in the file explorer")}">${_h("Open folder")}</button>
+        <button class="copy-btn" id="openJsonBtn" title="${_h("Reveal the translation JSON in the file explorer")}">${_h("Open JSON")}</button>
+        <button class="copy-btn" id="replaceBtn" title="${_h("Find & replace in the translations of every page of the project (e.g. a term you changed your mind about) - preview first")}">${_h("Find & replace...")}</button>
+        <button class="copy-btn" id="openRawBtn" title="${_h("Reveal the ORIGINAL page file (raw folder) in the file explorer - the Original button shows it here")}">${_h("Show original file")}</button>
+        <button class="copy-btn danger" id="excludePageBtn" title="${_h("Remove this page from the list without deleting the file (for stray/junk scans)")}">${_h("Delete page")}</button>
     `;
     const more = document.getElementById("toolbarMore");
     if (more && !more.dataset.wired) {           // close the More menu on a click outside it / after picking an entry
@@ -449,36 +676,27 @@ function renderPageTools() {
     document.getElementById("copyJsonPathBtn").addEventListener("click", async (e) => {
         await navigator.clipboard.writeText(state.jsonPath || "");
         const btn = e.target;
-        btn.textContent = "Copied";
-        setTimeout(() => { btn.textContent = "Copy path"; }, 1200);
+        btn.textContent = _("Copied");
+        setTimeout(() => { btn.textContent = _("Copy path"); }, 1200);
     });
     document.getElementById("openFolderBtn").addEventListener("click", () => openOrAlert(state.pageFolder));
     document.getElementById("openJsonBtn").addEventListener("click", () => openOrAlert(state.jsonPath));
     document.getElementById("openRawBtn").addEventListener("click", () => openOrAlert(state.rawPath));
     document.getElementById("replaceBtn").addEventListener("click", async () => {
         if (!(await saveIfChanged())) return;            // the open bubble's typed text first: the replace reads the files
-        const selected = state.selectedIndex === null ? null : state.bubbles[state.selectedIndex].bubble_id;
         const typed = window.getSelection?.().toString().trim().slice(0, 80) || "";
-        openReplaceDialog(state.projectId, {
-            initialFind: typed,
-            onDone: async (keys) => {
-                if (keys.some((k) => k.startsWith(`${pageId}:`))) {      // this page changed: show the new text
-                    await reloadBubbles(selected);
-                    if (state.preview) refreshPageImage();
-                }
-            },
-        });
+        openReplaceDialog(state.projectId, { initialFind: typed, onDone: reloadAfterReplace() });
     });
     document.getElementById("excludePageBtn").addEventListener("click", excludeCurrentPage);
 }
  
 async function excludeCurrentPage() {
-    if (!(await askOk("Remove this page from the list? The image file stays on disk - toggle 'Show excluded' in the page list to undo.", { ok: "Remove from the list" }))) return;
+    if (!(await askOk(_("Remove this page from the list? The image file stays on disk - toggle 'Show excluded' in the page list to undo."), { ok: _("Remove from the list") }))) return;
     try {
         await api.pages.exclude(pageId);
         window.location.href = `editor.html?project=${state.projectId}`;
     } catch (e) {
-        notify(`Couldn't exclude page: ${e.message}`);
+        notify(_("Couldn't exclude page: {error}", { error: e.message }));
     }
 }
  
@@ -507,39 +725,164 @@ async function runProcess() {
     try {
         const result = await api.pages.process(pageId);
         stop();
-        el.processStatus.textContent = "Done - opening the page...";
+        el.processStatus.textContent = _("Done - opening the page...");
         await loadPage();
-        if (result.translation_error) showToast(result.message, 7000);
+        if (result.translation_error) showTranslationFailure(result.translation_error_info, result.message);
     } catch (e) {
         stop();
         showRunProgress(null);
         console.error("[EDITOR] Processing failed:", e);
-        el.processStatus.textContent = `Failed: ${e.message}`;
+        el.processStatus.textContent = _("Failed: {error}", { error: e.message });
         el.processBtn.disabled = false;
     }
 }
  
-async function runRetranslate(overwriteEdited = false) {
-    const warn = overwriteEdited
-        ? "Re-translate EVERY bubble, including the ones you edited? Your edits on this page will be overwritten (corrections already in memory stay)."
-        : "Re-translate this page? Bubbles you edited and skipped bubbles are kept (Shift+click overwrites edited ones too).";
-    if (!(await askOk(warn))) return;
+/**
+ * A page run that kept its OCR result but not a translation (process / Re-OCR): the reason in the user's language
+ * (editor-shared.js translationErrorText), with Retranslate one click away. Skipped by the user = a short note only.
+ */
+function showTranslationFailure(info, fallback) {
+    const retry = { label: _("Retranslate page"), run: () => runRetranslate(false, true) };
+    markRunSeen();
+    if (info?.kind === "cancelled") {
+        showNoteBar(_("Translation skipped - the page has the text read by the OCR. Retranslate page translates it."), 12000, retry);
+        return;
+    }
+    // stays until closed (it used to be a 9-s message that went while the user was busy on the page)
+    showFailureBar(_("The page was read, but not translated: {reason}", { reason: translationErrorText(info, fallback) }), retry);
+}
 
+/** "Translating..." on the bubbles a page retranslation sends (the edited / skipped ones are kept as they are). */
+function markPageTranslating(overwriteEdited) {
+    const ids = state.bubbles
+        .filter((b) => !b.skip && (overwriteEdited || (b.translation || "") === (b.ai_translation || "")))
+        .map((b) => b.bubble_id);
+    ids.forEach((id) => state.translating.add(id));
+    renderBubbleList();
+    renderBubbleDetail();
+    return ids;
+}
+
+function unmarkTranslating(ids) {
+    ids.forEach((id) => state.translating.delete(id));
+    renderBubbleList();
+    renderBubbleDetail();
+}
+
+/**
+ * Translate the whole page again. While it runs: "Translating..." on the bubbles it sends, the time on the toolbar
+ * button, and after a few seconds the bar above the page with what the backend waits for ("key X, gemini-3.8-flash -
+ * 0:43 of max. 2:00") and Stop (POST /pages/{id}/run/cancel). The rest of the page stays editable: the backend writes
+ * the result into the page as it is then (routers/pages.py retranslate_page). A failure stays in the bar until closed.
+ * Before 22.11.2026 a key answering 503 only after minutes kept the page in "Retranslating..." with no way out.
+ */
+async function runRetranslate(overwriteEdited = false, skipConfirm = false) {
+    if (!skipConfirm) {
+        // "Don't ask again" in the question (or Settings > Editor) -> this answer every time; Shift+click asks anyway
+        const saved = overwriteEdited ? "ask" : retranslateScopePref();
+        const choice = saved !== "ask" ? saved : await askRetranslateScope(overwriteEdited);
+        if (!choice) return;
+        if (choice === "bubble") { retranslateCurrentBubble(); return; }
+        overwriteEdited = choice === "all";
+        if (saved !== "ask") {
+            showToast(choice === "all" ? _("Translating all bubbles again, edits too (Settings > Editor: change it; Shift+click asks)")
+                                       : _("Translating the bubbles with the AI text again (Settings > Editor: change it; Shift+click asks)"), 4000);
+        }
+    }
+    // the open bubble's typed text first: marking it "Translating..." below would empty its field
+    if (!(await saveIfChanged())) return;
+
+    ownRuns += 1;
     const btn = document.getElementById("retranslateBtn");
     const originalText = btn.textContent;
+    const originalTitle = btn.title;
     btn.disabled = true;
-    btn.textContent = "Retranslating...";
+    btn.textContent = _("Retranslating...");
+    if (runBarState() === "failed") hideRunBar();          // the old failure is being retried
+    const marked = markPageTranslating(overwriteEdited);
+    lockTools("retranslate");
+    const stop = watchRun(pageId, (p) => {
+        if (!p) return;
+        btn.title = `${progressDetail(p)}${progressDetail(p) ? " - " : ""}${_("running for {time}", { time: formatElapsed(p.elapsed) })}`;
+        btn.textContent = p.elapsed >= 5 ? _("Retranslating... {time}", { time: formatElapsed(p.elapsed) }) : _("Retranslating...");
+        if (p.elapsed >= 3 || p.cancel) showRunBar(p, "retranslate");     // a quick answer needs no bar
+    });
 
     try {
         const result = await api.pages.retranslate(pageId, overwriteEdited);
-        showToast(result.message, 3500);
+        stop();
+        hideRunBar();
+        state.translating.clear();
         await loadPage();
+        showToast(retranslatedText(result), 3500);
     } catch (e) {
-        notify(`Retranslate failed: ${e.message}`);
+        stop();
+        if (runBarState() === "run") hideRunBar();
+        unmarkTranslating(marked);
+        reportTranslationError(e);
     } finally {
+        stop();
+        unlockTools();
+        ownRuns -= 1;
         btn.disabled = false;
         btn.textContent = originalText;
+        btn.title = originalTitle;
     }
+}
+
+/**
+ * What "Retranslate page" translates - asked every time, with the numbers of this page: "ai" = the bubbles that still
+ * have the AI text (edited / skipped / own texts stay), "all" = also the edited ones (their edits are overwritten),
+ * "bubble" = only the open bubble (the same as Retranslate bubble in the panel). null = cancelled. Shift+click starts
+ * with "all" picked. Before 22.11.2026 a yes/no question, and it was unclear whether the button translates everything.
+ */
+const RETRANSLATE_SCOPE_KEY = "okt-retranslate-scope";
+
+/** The remembered answer of the question below: "ask" (default) | "ai" | "all" - same key as js/settings.js. */
+function retranslateScopePref() {
+    try {
+        const v = localStorage.getItem(RETRANSLATE_SCOPE_KEY);
+        return v === "ai" || v === "all" ? v : "ask";
+    } catch { return "ask"; }
+}
+
+async function askRetranslateScope(preferAll = false) {
+    const open = state.bubbles.filter((b) => !b.skip && !b.own_text);
+    const edited = open.filter((b) => (b.translation || "") !== (b.ai_translation || "")).length;
+    const fresh = open.length - edited;
+    const current = state.selectedIndex !== null ? state.bubbles[state.selectedIndex] : null;
+    const canBubble = current && !current.skip && !current.own_text && (current.text || "").trim();
+    const buttons = [];
+    if (canBubble) {
+        buttons.push({ id: "bubble", left: true, label: _("Only bubble {n}", { n: state.selectedIndex + 1 }),
+            title: _("The open bubble only - its neighbours are sent as context, nothing else changes") });
+    }
+    if (edited) {
+        buttons.push({ id: "all", danger: true, primary: preferAll && edited > 0,
+            label: _n(open.length, "All {n} bubble (edits overwritten)", "All {n} bubbles (edits overwritten)"),
+            title: _("Also the bubbles you edited: your text is replaced by a new AI draft (corrections already saved to memory stay)") });
+    }
+    if (fresh || !edited) {
+        buttons.push({ id: "ai", primary: !(preferAll && edited), label: fresh
+            ? _n(fresh, "Translate {n} bubble", "Translate {n} bubbles")
+            : _("Nothing to translate") });
+    }
+    const lines = [_n(fresh, "{n} bubble still has the AI text - it is translated again.", "{n} bubbles still have the AI text - they are translated again.")];
+    if (edited) lines.push(_n(edited, "{n} bubble you edited stays as it is (unless you pick All).", "{n} bubbles you edited stay as they are (unless you pick All)."));
+    const kept = state.bubbles.length - open.length;
+    if (kept) lines.push(_n(kept, "{n} skipped bubble or own text is never translated.", "{n} skipped bubbles or own texts are never translated."));
+    const { choice, remember } = await choose({
+        title: _("Translate this page again?"),
+        html: `<p>${lines.map((l) => escapeHtml(l)).join("<br>")}</p>
+               <p class="text-muted" style="font-size:12px;">${_h("While it runs you can keep working on the page; the bar above the page shows the wait and Stop.")}</p>`,
+        buttons,
+        remember: _("Don't ask again - always translate like this (only bubble = not remembered; change it in Settings > Editor)"),
+    });
+    if (remember && (choice === "ai" || choice === "all")) {
+        try { localStorage.setItem(RETRANSLATE_SCOPE_KEY, choice); } catch { /* private mode */ }
+    }
+    if (choice === "ai" && !fresh) return null;
+    return choice;
 }
 
 /** Re-OCR confirmation with the page's "whole page is rotated" choice. Resolves to null (cancelled) or the choice. */
@@ -549,14 +892,14 @@ function askReocrOptions() {
         dlg.className = "import-dialog";
         dlg.style.width = "min(560px, 94vw)";
         dlg.innerHTML = `
-            <h2 style="margin:0;">Run OCR + inpainting again on this page?</h2>
-            <p class="text-muted" style="margin:0;">Bubbles whose text did not change keep their translation and your edits. New or changed bubbles are translated. This can take a while.</p>
-            <label class="checkbox-label" title="Turns on PaddleOCR's whole-image orientation step for this page only (it is off by default because it wrongly turns upright manga strips). Sideways text INSIDE an upright page does not need it.">
-                <input type="checkbox" id="reocrRotated" ${state.detectRotation ? "checked" : ""}> The whole page is rotated (scan lying sideways or upside down)
+            <h2 style="margin:0;">${_h("Run OCR + inpainting again on this page?")}</h2>
+            <p class="text-muted" style="margin:0;">${_h("Bubbles whose text did not change keep their translation and the edits. New or changed bubbles are translated. This can take a while.")}</p>
+            <label class="checkbox-label" title="${_h("Turns on PaddleOCR's whole-image orientation step for this page only (it is off by default because it wrongly turns upright manga strips). Sideways text INSIDE an upright page does not need it.")}">
+                <input type="checkbox" id="reocrRotated" ${state.detectRotation ? "checked" : ""}> ${_h("The whole page is rotated (scan lying sideways or upside down)")}
             </label>
             <div class="import-footer">
-                <button data-act="cancel">Cancel</button>
-                <button class="primary" data-act="ok">Re-OCR</button>
+                <button data-act="cancel">${_h("Cancel")}</button>
+                <button class="primary" data-act="ok">${_h("Re-OCR")}</button>
             </div>`;
         let answer = null;
         dlg.querySelector('[data-act="cancel"]').addEventListener("click", () => dlg.close());
@@ -577,21 +920,34 @@ async function runReocr() {
     const originalText = btn.textContent;
     const originalTitle = btn.title;
     btn.disabled = true;
-    btn.textContent = "Re-OCR...";
-    // what the run does, on the button itself ("Re-OCR: reading 40%") - the page stays visible meanwhile
+    btn.textContent = _("Re-OCR...");
+    ownRuns += 1;
+    lockTools("reocr");                  // the backend refuses clean tools / bubble edits (409) until it ends
+    // what the run does, on the button itself ("Re-OCR: reading 40%") and in the bar above the page (with Stop while
+    // it translates) - the page stays visible meanwhile
     const stop = watchRun(pageId, (p) => {
         if (!p) return;
-        btn.textContent = `Re-OCR: ${shortLabel(p)}`;
-        btn.title = `${p.detail || ""}${p.detail ? " - " : ""}running for ${formatElapsed(p.elapsed)}`;
+        btn.textContent = _("Re-OCR: {step}", { step: shortLabel(p) });
+        const detail = progressDetail(p);
+        btn.title = `${detail}${detail ? " - " : ""}${_("running for {time}", { time: formatElapsed(p.elapsed) })}`;
+        if (p.elapsed >= 2 || p.cancel) showRunBar(p, "reocr");
     });
     try {
         const result = await api.pages.reocr(pageId, options.detectRotation);
-        showToast(result.message, 5000);
+        stop();
+        hideRunBar();
         await loadPage();
+        if (result.translation_error) showTranslationFailure(result.translation_error_info, result.message);
+        else showToast(_n(result.bubble_count, "Re-OCR done: {n} bubble, translation kept: {kept}",
+            "Re-OCR done: {n} bubbles, translation kept: {kept}", { kept: result.carried_over }), 5000);
     } catch (e) {
-        notify(`Re-OCR failed: ${e.message}\n(The previous result is untouched.)`);
+        stop();
+        hideRunBar();
+        notify(_("Re-OCR failed: {error}", { error: e.message }) + "\n" + _("(The previous result is untouched.)"));
     } finally {
         stop();
+        unlockTools();
+        ownRuns -= 1;
         btn.disabled = false;
         btn.textContent = originalText;
         btn.title = originalTitle;
@@ -604,8 +960,8 @@ async function runReinpaint() {
         refreshPageImage();
         showToast(result.message);
     } catch (e) {
-        if (/line data/i.test(e.message) && (await askOk(`${e.message}\n\nRun Re-OCR now?`, { ok: "Run Re-OCR" }))) await runReocr();
-        else if (!/line data/i.test(e.message)) notify(`Rebuild failed: ${e.message}`);
+        if (/line data/i.test(e.message) && (await askOk(`${e.message}\n\n${_("Run Re-OCR now?")}`, { ok: _("Run Re-OCR") }))) await runReocr();
+        else if (!/line data/i.test(e.message)) notify(_("Rebuild failed: {error}", { error: e.message }));
     }
 }
 
@@ -631,7 +987,7 @@ function toggleOriginal() {
     document.getElementById("originalBtn").classList.toggle("primary", state.showOriginal);
     el.imageCanvas.classList.toggle("showing-original", state.showOriginal);
     refreshPageImage();
-    showToast(state.showOriginal ? "Original page (as imported) - Original again goes back" : "Back to the cleaned page", 2200);
+    showToast(state.showOriginal ? _("Original page (as imported) - Original again goes back") : _("Back to the cleaned page"), 2200);
 }
 
 /** Preview text: the typeset page or the clean one. In Lettering too (before 11.2026 it always showed the text
@@ -643,9 +999,9 @@ function togglePreview() {
     document.getElementById("previewBtn").classList.toggle("primary", state.preview);
     refreshPageImage();
     showToast(isLettering()
-        ? (state.preview ? "Lettering: the text is drawn on the page again"
-                         : "Lettering: text hidden - the clean page under the boxes; Preview text shows it again")
-        : (state.preview ? "Preview: translation typeset into the bubbles" : "Showing the clean page"), 2500);
+        ? (state.preview ? _("Lettering: the text is drawn on the page again")
+                         : _("Lettering: text hidden - the clean page under the boxes; Preview text shows it again"))
+        : (state.preview ? _("Preview: translation typeset into the bubbles") : _("Showing the clean page")), 2500);
 }
 
 /* --------------------------- chapter / page nav ------------------------- */
@@ -656,7 +1012,7 @@ async function loadChapterNav() {
     try {
         pages = await api.pages.listByProject(state.projectId);
     } catch (e) {
-        el.chapterNavBody.innerHTML = `<p class="sidebar-error">Couldn't load pages.</p>`;
+        el.chapterNavBody.innerHTML = `<p class="sidebar-error">${_h("Couldn't load pages.")}</p>`;
         return;
     }
  
@@ -714,7 +1070,7 @@ function loadImage() {
     state.imageReady = false;
     el.imageCanvas.classList.add("hidden");
     el.imageState.classList.remove("hidden");
-    el.imageState.innerHTML = `<p>Loading page image...</p>`;
+    el.imageState.innerHTML = `<p>${_h("Loading page image...")}</p>`;
  
     const img = el.pageImage;
     img.onload = () => {
@@ -737,8 +1093,8 @@ function loadImage() {
     };
     img.onerror = () => {
         el.imageState.innerHTML = `
-            <p>Couldn't load the page image.</p>
-            <button id="retryImageBtn">Retry</button>
+            <p>${_h("Couldn't load the page image.")}</p>
+            <button id="retryImageBtn">${_h("Retry")}</button>
         `;
         document.getElementById("retryImageBtn").addEventListener("click", loadImage);
     };
@@ -820,18 +1176,18 @@ function offerFitWidthTip(widthMode) {
     tip.id = "tallPageTip";
     tip.className = "editor-tip";
     tip.setAttribute("role", "dialog");
-    tip.setAttribute("aria-label", "Tip: tall page");
+    tip.setAttribute("aria-label", _("Tip: tall page"));
+    const fitWidth = `<b>${_h("Fit width")}</b>`;
     tip.innerHTML = `
-        <button type="button" class="editor-tip-close" title="Close" aria-label="Close">&times;</button>
-        <b>Tall page (webtoon strip)</b>
-        <p>Fitted to the height, this page is a narrow strip. <b>Fit width</b> makes it as wide as the view, and the
-        editor keeps that for every page of this project. Then scroll with the mouse wheel to go down the page;
-        Ctrl + wheel zooms. The button is also in <b>More &#9662;</b> &rsaquo; <b>Fit width</b> (Fit height goes back).</p>
+        <button type="button" class="editor-tip-close" title="${_h("Close")}" aria-label="${_h("Close")}">&times;</button>
+        <b>${_h("Tall page (webtoon strip)")}</b>
+        <p>${_h("Fitted to the height, this page is a narrow strip. {fitWidth} makes it as wide as the view, and the editor keeps that for every page of this project. Then scroll with the mouse wheel to go down the page; Ctrl + wheel zooms. The button is also in {more} › {fitWidth} (Fit height goes back).",
+                { fitWidth, more: `<b>${_h("More")} &#9662;</b>` })}</p>
         <div class="editor-tip-actions">
-            <label class="checkbox-label"><input type="checkbox" id="tallTipNever"> Don't show this again</label>
+            <label class="checkbox-label"><input type="checkbox" id="tallTipNever"> ${_h("Don't show this again")}</label>
             <span class="editor-tip-buttons">
-                <button type="button" data-act="ok">OK</button>
-                <button type="button" class="primary" data-act="fit">Fit width</button>
+                <button type="button" data-act="ok">${_h("OK")}</button>
+                <button type="button" class="primary" data-act="fit">${_h("Fit width")}</button>
             </span>
         </div>`;
     tip.querySelector(".editor-tip-close").addEventListener("click", () => closeFitWidthTip());
@@ -875,7 +1231,9 @@ function applyZoom() {
     const h = state.naturalH * scale;
     el.imageCanvas.style.width = `${w}px`;
     el.imageCanvas.style.height = `${h}px`;
-    el.zoomLabel.textContent = `${Math.round(state.zoomFactor * 100)}%`;
+    // percent of the image's own pixels: the factor is relative to "fit height", which read "2915%" for a webtoon
+    // strip fitted to the width
+    el.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
     renderBubbleOutlines(scale);
     renderOcrDebug();                   // OCR debug view on top (labels follow the zoom)
 }
@@ -903,7 +1261,7 @@ function renderBubbleOutlines(scale) {
         box.style.top = `${rect.y}px`;
         box.style.width = `${rect.w}px`;
         box.style.height = `${rect.h}px`;
-        box.title = `Bubble ${index + 1} (Shift+click: merge with the selected bubble)`;
+        box.title = _("Bubble {n} (Shift+click: merge with the selected bubble)", { n: index + 1 });
         const badge = document.createElement("span");
         badge.className = "bubble-index";
         badge.textContent = String(index + 1);
@@ -1004,10 +1362,12 @@ function flushPendingScroll() {
  *   null     - not looked at yet, or retranslated since
  */
 const STATUS_MARKS = {
-    unsaved: "Unsaved changes - saved by Save, Ctrl+Enter or moving to another bubble",
-    edited: "Edited by you - your saved text differs from the AI draft",
-    accepted: "Accepted - you moved on without changing the AI text (not stored in memory)",
+    unsaved: _("Unsaved changes - saved by Save, Ctrl+Enter or moving to another bubble"),
+    edited: _("Edited - the saved text differs from the AI draft"),
+    accepted: _("Accepted - moved on without changing the AI text (not stored in memory)"),
 };
+/** skip_reason codes of the page JSON, as the bubble list shows them ("skipped (number): 12") */
+const SKIP_CODES = { number: _("number"), symbols: _("symbols"), manual: _("manual"), empty: _("empty") };
 
 /** What is stored for the bubble: "edited" | "accepted" | null (typing in progress does not count). */
 function savedStatus(bubble) {
@@ -1027,7 +1387,7 @@ function isConfirmed(bubble) {
 }
 
 function statusMarkHtml(status) {
-    return status ? `<span class="status-mark ${status}" title="${STATUS_MARKS[status]}"></span>` : "";
+    return status ? `<span class="status-mark ${status}" title="${escHtml(STATUS_MARKS[status])}"></span>` : "";
 }
 
 /** Swap only one row's marker (typing must not rebuild the whole list on every key). */
@@ -1048,13 +1408,13 @@ function renderBubbleListHeader() {
     });
     const open = state.bubbles.filter((b) => !b.skip).length - counts.edited - counts.accepted;
     el.bubbleListHeader.innerHTML = `
-        <span>Bubbles — ${state.bubbles.length}</span>
+        <span>${_h("Bubbles — {n}", { n: state.bubbles.length })}</span>
         <span class="bubble-list-counts">
-            <span title="${STATUS_MARKS.edited}"><span class="status-mark edited"></span>${counts.edited}</span>
-            <span title="${STATUS_MARKS.accepted}"><span class="status-mark accepted"></span>${counts.accepted}</span>
-            <span title="Not reviewed yet (no marker)">${open} left</span>
+            <span title="${escHtml(STATUS_MARKS.edited)}"><span class="status-mark edited"></span>${counts.edited}</span>
+            <span title="${escHtml(STATUS_MARKS.accepted)}"><span class="status-mark accepted"></span>${counts.accepted}</span>
+            <span title="${_h("Not reviewed yet (no marker)")}">${escHtml(_n(open, "{n} left", "{n} left"))}</span>
         </span>
-        <button type="button" class="help-chip" id="markersHelpBtn" title="What do the markers mean? (Help)">?</button>`;
+        <button type="button" class="help-chip" id="markersHelpBtn" title="${_h("What do the markers mean? (Help)")}">?</button>`;
     document.getElementById("markersHelpBtn").addEventListener("click", () => window.oktHelp?.open("markers"));
     renderReviewControls(document.getElementById("reviewSlot"));   // "Accept page (N)" follows the markers
 }
@@ -1070,17 +1430,20 @@ function renderBubbleList() {
         row.className = "bubble-row" + (index === state.selectedIndex ? " selected" : "") + (isSkipped ? " skipped" : "")
             + (isMergePick(bubble.bubble_id) ? " merge-pick" : "");
         const translating = state.translating.has(bubble.bubble_id);
-        const preview = translating ? '<span class="translating">Translating...</span>'
+        const preview = translating ? `<span class="translating">${_h("Translating...")}</span>`
             : isSkipped
-            ? `skipped (${escapeHtml(bubble.skip_reason || "")}): ${escapeHtml(bubble.text || "")}`
-            : isEmpty ? '<span style="color: var(--danger);">(no AI translation)</span>' : escapeHtml(bubble.translation || bubble.text || "(empty)");
+            ? _h("skipped ({why}): {text}", { why: escapeHtml(SKIP_CODES[bubble.skip_reason] || bubble.skip_reason || ""), text: escapeHtml(bubble.text || "") })
+            : isEmpty ? `<span style="color: var(--danger);">${_h("(no AI translation)")}</span>` : escapeHtml(bubble.translation || bubble.text || _("(empty)"));
         row.innerHTML = `
             <span class="bubble-num">${index + 1}</span>
             <span class="bubble-preview">${preview}</span>
-            ${bubble.missed_text ? '<span class="bubble-tag warn" title="Dark pixels inside this bubble are not covered by the OCR text - some text may be missing. Try Re-OCR bubble.">check text</span>' : ""}
-            ${bubble.refined ? '<span class="bubble-tag" title="This bubble was read again as a whole because the first pass missed lines">re-read</span>' : ""}
-            ${textFixed ? `<span class="bubble-tag" title="Source text was cleaned / edited. Raw OCR: ${escapeHtml(bubble.text_raw)}">text fixed</span>` : ""}
-            ${bubble.split_check && !isSkipped ? '<span class="bubble-tag warn" title="Part of a split bubble whose translation could not be divided cleanly - check it (saving or retranslating clears this)">check translation</span>' : ""}
+            ${bubble.missed_text ? `<span class="bubble-tag warn" title="${_h("Dark pixels inside this bubble are not covered by the OCR text - some text may be missing. Try Re-OCR bubble.")}">${_h("check text")}</span>` : ""}
+            ${bubble.refined ? `<span class="bubble-tag" title="${_h("This bubble was read again as a whole because the first pass missed lines")}">${_h("re-read")}</span>` : ""}
+            ${textFixed ? `<span class="bubble-tag" title="${_h("Source text was cleaned / edited. Raw OCR: {raw}", { raw: escHtml(bubble.text_raw) })}">${_h("text fixed")}</span>` : ""}
+            ${bubble.own_text ? (bubble.own_kind === "target"
+                ? `<span class="bubble-tag" title="${_h("Polish text you typed for lettering the OCR could not read - drawn as typed, never translated")}">${_h("Polish text")}</span>`
+                : `<span class="bubble-tag" title="${_h("Your own text (translator's note) - no original, never translated")}">${_h("translator's note")}</span>`) : ""}
+            ${bubble.split_check && !isSkipped ? `<span class="bubble-tag warn" title="${_h("Part of a split bubble whose translation could not be divided cleanly - check it (saving or retranslating clears this)")}">${_h("check translation")}</span>` : ""}
             ${statusMarkHtml(bubbleStatus(bubble))}
         `;
         row.addEventListener("click", (e) => (e.shiftKey ? toggleMergePick(index) : selectBubble(index)));
@@ -1117,11 +1480,11 @@ function renderBubbleDetail() {
         el.bubbleDetail.classList.remove("hidden");
         // same place for the arrows as with a bubble open (bottom of the panel): muscle memory finds them
         el.bubbleDetail.innerHTML = `
-            <p class="text-muted detail-empty">${state.bubbles.length ? "Pick a bubble in the list or on the page." : "No text on this page."}</p>
+            <p class="text-muted detail-empty">${state.bubbles.length ? _h("Pick a bubble in the list or on the page.") : _h("No text on this page.")}</p>
             <div class="detail-actions detail-bottom" style="justify-content:flex-end;">
                 <div class="detail-nav-actions">
-                    <button id="prevBtn" class="nav-crosses-page" title="Previous page">\u23EE</button>
-                    <button id="nextBtn" class="nav-crosses-page" title="Next page">\u23ED</button>
+                    <button id="prevBtn" class="nav-crosses-page" title="${_h("Previous page")}">\u23EE</button>
+                    <button id="nextBtn" class="nav-crosses-page" title="${_h("Next page")}">\u23ED</button>
                 </div>
             </div>
         `;
@@ -1145,80 +1508,85 @@ function renderBubbleDetail() {
     const canSplit = state.hasLines && (bubble.line_count || 0) >= 2;
     const translating = state.translating.has(bubble.bubble_id);   // a request runs: no stale text to edit meanwhile
     const keepsLetters = !isSkipped && !!bubble.no_auto_erase;      // "Erase: off" (the user cleans this spot by hand)
-    const skipWhy = { number: "only digits (page number?)", symbols: "only symbols / punctuation", manual: "skipped by you", empty: "empty text" }[bubble.skip_reason] || bubble.skip_reason || "";
+    const own = !!bubble.own_text;          // the user's own text (translator's note): no original, nothing to translate / read
+    const skipWhy = { number: _("only digits (page number?)"), symbols: _("only symbols / punctuation"), manual: _("skipped by hand"), empty: _("empty text") }[bubble.skip_reason] || bubble.skip_reason || "";
+    const spellLabel = isSpellcheckEnabled() ? _h("Spellcheck: On") : _h("Spellcheck: Off");
  
     el.bubbleDetail.classList.remove("hidden");
     el.bubbleDetail.innerHTML = `
         <div class="bubble-detail-title">
-            <span>Bubble ${state.selectedIndex + 1} of ${state.bubbles.length}</span>
-            <button id="deleteBubbleBtn" class="icon-btn danger" title="Delete this bubble from the page (use for OCR false positives)">Delete</button>
+            <span>${_h("Bubble {n} of {total}", { n: state.selectedIndex + 1, total: state.bubbles.length })}</span>
+            <button id="deleteBubbleBtn" class="icon-btn danger" title="${_h("Delete this bubble from the page (use for OCR false positives)")}">${_h("Delete")}</button>
         </div>
  
  
         <div>
             <div class="source-head">
-                <label>Original text</label>
+                <label>${_h("Original text")}</label>
                 <span style="display:flex; gap:6px;">
-                    ${textFixed ? '<button id="undoCleanupBtn" class="copy-btn" title="Put the raw OCR string back (the automatic cleanup was wrong)">Use raw OCR</button>' : ""}
-                    <button id="googleTranslateBtn" class="copy-btn" title="Open this text in Google Translate in your browser - a second opinion to compare. Needs internet; the text goes to Google. Nothing is saved here.">Google &#8599;</button>
-                    <button id="editSourceBtn" class="copy-btn" title="Fix an OCR mistake in the source text">Edit</button>
+                    ${textFixed ? `<button id="undoCleanupBtn" class="copy-btn" title="${_h("Put the raw OCR string back (the automatic cleanup was wrong)")}">${_h("Use raw OCR")}</button>` : ""}
+                    <button id="googleTranslateBtn" class="copy-btn" ${own ? "disabled" : ""} title="${_h("Open this text in Google Translate in the browser - a second opinion to compare. Needs internet; the text goes to Google. Nothing is saved here.")}">Google &#8599;</button>
+                    <button id="editSourceBtn" class="copy-btn" ${own ? "disabled" : ""} title="${_h("Fix an OCR mistake in the source text")}">${_h("Edit")}</button>
                 </span>
             </div>
-            <div class="source-text" id="sourceView">${escapeHtml(bubble.text || "")}</div>
-            ${textFixed ? `<div class="source-raw">Raw OCR: ${escapeHtml(bubble.text_raw)}</div>` : ""}
+            ${own ? `<div class="source-text text-muted" id="sourceView">${bubble.own_kind === "target"
+                    ? _h("No original text - you typed the Polish text yourself (the OCR could not read the lettering). It is not translated and not stored in the memory.")
+                    : _h("No original - this is your own text (translator's note). It is not translated and not stored in the memory.")}</div>`
+                  : `<div class="source-text" id="sourceView">${escapeHtml(bubble.text || "")}</div>`}
+            ${textFixed ? `<div class="source-raw">${_h("Raw OCR: {raw}", { raw: escapeHtml(bubble.text_raw) })}</div>` : ""}
             ${sourceChanged.has(bubble.bubble_id) && !isSkipped && !translating ? `<div class="source-changed-note" role="status">
-                <span>The original text changed after this translation was made - it may not match any more.</span>
-                <button id="staleRetranslateBtn" class="primary">Translate again</button>
-                <button id="staleDismissBtn" title="It still fits (or I will fix it by hand) - hide this note">It fits</button>
+                <span>${_h("The original text changed after this translation was made - it may not match any more.")}</span>
+                <button id="staleRetranslateBtn" class="primary">${_h("Translate again")}</button>
+                <button id="staleDismissBtn" title="${_h("It still fits (or it will be fixed by hand) - hide this note")}">${_h("It fits")}</button>
             </div>` : ""}
             <div class="source-edit hidden" id="sourceEdit">
                 <textarea id="sourceInput" rows="3" spellcheck="false">${escapeHtml(bubble.text || "")}</textarea>
                 <div class="detail-actions">
-                    <button id="saveSourceBtn" class="primary">Save source</button>
-                    <button id="cancelSourceBtn">Cancel</button>
+                    <button id="saveSourceBtn" class="primary">${_h("Save source")}</button>
+                    <button id="cancelSourceBtn">${_h("Cancel")}</button>
                 </div>
             </div>
         </div>
 
         <div>
-            <label>Translated text${isSkipped ? ` <span class="bubble-tag warn" title="Not translated; the original pixels stay on the page">skipped - ${escapeHtml(skipWhy)}</span>` : ""}${keepsLetters ? ' <span class="bubble-tag warn" title="Erase: off - the original letters of this bubble are not erased automatically">original letters kept</span>' : ""}</label>
+            <label>${_h("Translated text")}${isSkipped ? ` <span class="bubble-tag warn" title="${_h("Not translated; the original pixels stay on the page")}">${_h("skipped - {why}", { why: escapeHtml(skipWhy) })}</span>` : ""}${keepsLetters ? ` <span class="bubble-tag warn" title="${_h("Erase: off - the original letters of this bubble are not erased automatically")}">${_h("original letters kept")}</span>` : ""}</label>
             <textarea id="translationInput" rows="4" lang="pl" spellcheck="${isSpellcheckEnabled()}" ${isSkipped || translating ? "disabled" : ""}
                 class="${translating ? "translating" : ""}"
-                placeholder="${translating ? "Translating... (the text appears here)" : isSkipped ? "Skipped - press Unskip below to translate it" : isEmpty ? "The AI returned no translation for this bubble (see the backend log) - type your own (saved as written from scratch) or press Retranslate" : ""}">${translating ? "" : escapeHtml(bubble.translation || "")}</textarea>
-            ${keepsLetters ? `<div class="field-label text-muted">Erase: off - the original letters stay under this text. Remove them with the clean tools (Erase text, Redraw (AI), Fill with background), or press <b>Erase: off</b> to switch the automatic erase back on.</div>` : ""}
+                placeholder="${translating ? _h("Translating... (the text appears here)") : isSkipped ? _h("Skipped - press Unskip below to translate it") : isEmpty ? _h("The AI returned no translation for this bubble (see the backend log) - type one (saved as written from scratch) or press Retranslate") : ""}">${translating ? "" : escapeHtml(bubble.translation || "")}</textarea>
+            ${keepsLetters ? `<div class="field-label text-muted">${_h("Erase: off - the original letters stay under this text. Remove them with the clean tools (Erase text, Redraw (AI), Fill with background), or press {button} to switch the automatic erase back on.", { button: `<b>${_h("Erase: off")}</b>` })}</div>` : ""}
         </div>
         <div id="memoryUsedPanel" class="memory-used"></div>
 
         <!-- every button is always there, in the same place (disabled where it does not apply): muscle memory -->
         <div class="detail-tools">
-            <button id="resetBtn" ${isSkipped ? "disabled" : ""} title="Revert to the AI's original translation (does not save)">Reset to AI</button>
-            <button id="undoBtn" ${isSkipped ? "disabled" : ""} title="Revert to the value shown when this bubble was opened">Undo</button>
-            <button id="retranslateBubbleBtn" ${isSkipped || translating ? "disabled" : ""} title="Translate only this bubble again (neighbours are sent as context; memory + glossary apply)">${translating ? "Translating..." : "Retranslate"}</button>
-            <button id="reocrBubbleBtn" title="Read this bubble again as ONE crop of its whole interior - finds lines the page pass missed. The previous text stays available under 'Use raw OCR'.">Re-OCR bubble</button>
-            <button id="reocrAreaBtn" title="Draw the area yourself - for a bubble whose detected box misses a line (e.g. text below the box). That exact area is read.">Set area &amp; re-OCR</button>
-            <button id="moveUpBtn" ${isFirst ? "disabled" : ""} title="Move this bubble one place earlier in the reading order">Move up</button>
-            <button id="moveDownBtn" ${isLast ? "disabled" : ""} title="Move this bubble one place later in the reading order">Move down</button>
-            <button id="mergePrevBtn" ${isFirst ? "disabled" : ""} title="Join this bubble with the one above it (the OCR cut one speech bubble into pieces)">Merge with &uarr;</button>
-            <button id="mergeNextBtn" ${isLast ? "disabled" : ""} title="Join this bubble with the one below it">Merge with &darr;</button>
-            <button id="splitBtn" ${canSplit ? "" : "disabled"} title="${canSplit ? "The OCR glued two bubbles (or map labels) together: pick the lines of the new bubble on the page. The translation is divided too - no new translation unless you ask" : "Only for a bubble with at least two text lines"}">Split...</button>
+            <button id="resetBtn" ${isSkipped || own ? "disabled" : ""} title="${_h("Revert to the AI's original translation (does not save)")}">${_h("Reset to AI")}</button>
+            <button id="undoBtn" ${isSkipped ? "disabled" : ""} title="${_h("Revert to the value shown when this bubble was opened")}">${_h("Undo")}</button>
+            <button id="retranslateBubbleBtn" ${isSkipped || translating || own ? "disabled" : ""} title="${own ? _h("Your own text - there is nothing to translate") : _h("Translate only this bubble again (neighbours are sent as context; memory + glossary apply)")}">${translating ? _h("Translating...") : _h("Retranslate bubble")}</button>
+            <button id="reocrBubbleBtn" data-needs-ocr ${own ? "disabled" : ""} title="${_h("Read this bubble again as ONE crop of its whole interior - finds lines the page pass missed. The previous text stays available under 'Use raw OCR'.")}">${_h("Re-OCR bubble")}</button>
+            <button id="reocrAreaBtn" data-needs-ocr ${own ? "disabled" : ""} title="${_h("Draw the area by hand - for a bubble whose detected box misses a line (e.g. text below the box). That exact area is read.")}">${_h("Set area & re-OCR")}</button>
+            <button id="moveUpBtn" ${isFirst ? "disabled" : ""} title="${_h("Move this bubble one place earlier in the reading order")}">${_h("Move up")}</button>
+            <button id="moveDownBtn" ${isLast ? "disabled" : ""} title="${_h("Move this bubble one place later in the reading order")}">${_h("Move down")}</button>
+            <button id="mergePrevBtn" ${isFirst || own ? "disabled" : ""} title="${_h("Join this bubble with the one above it (the OCR cut one speech bubble into pieces)")}">${_h("Merge with ↑")}</button>
+            <button id="mergeNextBtn" ${isLast || own ? "disabled" : ""} title="${_h("Join this bubble with the one below it")}">${_h("Merge with ↓")}</button>
+            <button id="splitBtn" ${canSplit ? "" : "disabled"} title="${canSplit ? _h("The OCR glued two bubbles (or map labels) together: pick the lines of the new bubble on the page. The translation is divided too - no new translation unless asked") : _h("Only for a bubble with at least two text lines")}">${_h("Split...")}</button>
             ${isSkipped
-                ? '<button id="unskipBtn" class="primary" title="Undo Skip: translate this bubble (its text will be erased from the image)">Unskip</button>'
-                : '<button id="skipBtn" title="Do not translate this bubble and put the original pixels back (page numbers, junk)">Skip</button>'}
-            <button id="spellcheckToggleBtn" ${isSkipped ? "disabled" : ""} class="${isSpellcheckEnabled() ? "primary" : ""}" title="Toggle Polish spellcheck">Spellcheck: ${isSpellcheckEnabled() ? "On" : "Off"}</button>
-            <button id="autoEraseBtn" ${isSkipped ? "disabled" : ""} title="${isSkipped ? "A skipped bubble keeps its original pixels anyway" : keepsLetters
-                ? "Erase this bubble's original letters automatically again"
-                : "Keep this bubble's ORIGINAL pixels (the automatic erase smeared the drawing) while it stays translated and lettered - then remove the letters yourself with the clean tools, e.g. Erase text"}">Erase: ${keepsLetters ? "off" : "auto"}</button>
+                ? `<button id="unskipBtn" class="primary" title="${_h("Undo Skip: translate this bubble (its text will be erased from the image)")}">${_h("Unskip")}</button>`
+                : `<button id="skipBtn" title="${_h("Do not translate this bubble and put the original pixels back (page numbers, junk)")}">${_h("Skip")}</button>`}
+            <button id="spellcheckToggleBtn" ${isSkipped ? "disabled" : ""} class="${isSpellcheckEnabled() ? "primary" : ""}" title="${_h("Toggle Polish spellcheck")}">${spellLabel}</button>
+            <button id="autoEraseBtn" ${isSkipped || own ? "disabled" : ""} title="${isSkipped ? _h("A skipped bubble keeps its original pixels anyway") : keepsLetters
+                ? _h("Erase this bubble's original letters automatically again")
+                : _h("Keep this bubble's ORIGINAL pixels (the automatic erase smeared the drawing) while it stays translated and lettered - then remove the letters by hand with the clean tools, e.g. Erase text")}">${keepsLetters ? _h("Erase: off") : _h("Erase: auto")}</button>
         </div>
 
         <div class="detail-actions detail-bottom" style="align-items:center;">
-            <button id="saveBtn" class="primary" ${isSkipped ? "disabled" : ""} title="Save this translation (Ctrl/Cmd+Enter also works while typing)">Save</button>
-            ${state.storeApproved ? `<button id="approveBtn" ${isSkipped ? "disabled" : ""} title="Store this UNCHANGED translation in the correction memory as an approved example (Settings: memory_store_approved). Moving on never does that.">Approve to memory</button>` : ""}
+            <button id="saveBtn" class="primary" ${isSkipped ? "disabled" : ""} title="${_h("Save this translation (Ctrl/Cmd+Enter also works while typing)")}">${_h("Save")}</button>
+            ${state.storeApproved ? `<button id="approveBtn" ${isSkipped ? "disabled" : ""} title="${_h("Store this UNCHANGED translation in the correction memory as an approved example (Settings: memory_store_approved). Moving on never does that.")}">${_h("Approve to memory")}</button>` : ""}
             <span id="saveInlineStatus" style="font-size:12px;"></span>
             <div class="detail-nav-actions" style="margin-left:auto;">
                 <button id="prevBtn" class="${isFirst ? "nav-crosses-page" : ""}"
-                    title="${isFirst ? "Go to the previous page (saves this bubble first)" : "Previous bubble — saves this one first if changed (Left arrow)"}">${isFirst ? "\u23EE" : "\u2190"}</button>
+                    title="${isFirst ? _h("Go to the previous page (saves this bubble first)") : _h("Previous bubble — saves this one first if changed (Left arrow)")}">${isFirst ? "\u23EE" : "\u2190"}</button>
                 <button id="nextBtn" class="${isLast ? "nav-crosses-page" : ""}"
-                    title="${isLast ? "Go to the next page (saves this bubble first)" : "Next bubble — saves this one first if changed (Right arrow)"}">${isLast ? "\u23ED" : "\u2192"}</button>
+                    title="${isLast ? _h("Go to the next page (saves this bubble first)") : _h("Next bubble — saves this one first if changed (Right arrow)")}">${isLast ? "\u23ED" : "\u2192"}</button>
             </div>
         </div>
     `;
@@ -1253,7 +1621,7 @@ function renderBubbleDetail() {
     document.getElementById("splitBtn").addEventListener("click", startSplit);
     if (isSkipped) {
         document.getElementById("unskipBtn").addEventListener("click", () => setSkip(false));
-        document.getElementById("memoryUsedPanel").innerHTML = '<div class="field-label text-muted">Not translated - the original pixels stay on the page.</div>';
+        document.getElementById("memoryUsedPanel").innerHTML = `<div class="field-label text-muted">${_h("Not translated - the original pixels stay on the page.")}</div>`;
         return;
     }
 
@@ -1274,7 +1642,7 @@ function renderBubbleDetail() {
     const next = !isSpellcheckEnabled();
     setSpellcheckEnabled(next);
     textarea.spellcheck = next;
-    e.target.textContent = `Spellcheck: ${next ? "On" : "Off"}`;
+    e.target.textContent = next ? _("Spellcheck: On") : _("Spellcheck: Off");
     e.target.classList.toggle("primary", next);
     });
  
@@ -1316,36 +1684,37 @@ async function loadMemoryUsed(bubbleId) {
     const glossary = used.glossary || [];
     if (!entries.length && !glossary.length) {
         const why = used.stale
-            ? "the source text changed after the last translation (merge / split / edited text) - Retranslate shows what memory gives now"
-            : "nothing for this AI draft";
-        target.innerHTML = `<div class="field-label">Used from memory: <span class="text-muted">${why}</span></div>`;
+            ? _h("the source text changed after the last translation (merge / split / edited text) - Retranslate shows what memory gives now")
+            : _h("nothing for this AI draft");
+        target.innerHTML = `<div class="field-label">${_h("Used from memory:")} <span class="text-muted">${why}</span></div>`;
         return;
     }
-    const laneNote = used.lane === "exact" ? "exact line (reused verbatim unless grammar requires otherwise)" : "similar lines (examples)";
+    const laneNote = used.lane === "exact" ? _h("exact line (reused verbatim unless grammar requires otherwise)") : _h("similar lines (examples)");
+    const KINDS = { corrected: _("corrected"), approved: _("approved") };
     const rows = entries.map((e) => {
         const sim = e.similarity != null ? `${Math.round(e.similarity * 100)}%` : "";
         const changed = e.exists && e.pl_now && e.pl_now !== e.pl_shown;
         const link = e.exists
-            ? `<a href="${memoryEntryUrl(state.projectId, e.correction_id)}" target="_blank" rel="noopener" title="Open this entry on the Memory page (new tab) - edit or delete it there">open in memory &#8599;</a>`
-            : `<span class="text-muted" title="This memory entry was deleted after the translation">deleted</span>`;
+            ? `<a href="${memoryEntryUrl(state.projectId, e.correction_id)}" target="_blank" rel="noopener" title="${_h("Open this entry on the Memory page (new tab) - edit or delete it there")}">${_h("open in memory")} &#8599;</a>`
+            : `<span class="text-muted" title="${_h("This memory entry was deleted after the translation")}">${_h("deleted")}</span>`;
         return `
             <div class="memory-used-row">
-                ${sim ? `<span class="badge" title="Similarity to this bubble's source">${sim}</span>` : ""}
-                ${e.kind ? `<span class="badge">${escapeHtml(e.kind)}</span>` : ""}
+                ${sim ? `<span class="badge" title="${_h("Similarity to this bubble's source")}">${sim}</span>` : ""}
+                ${e.kind ? `<span class="badge">${escapeHtml(KINDS[e.kind] || e.kind)}</span>` : ""}
                 <span class="memory-used-text">
                     <span class="text-muted">${escapeHtml(e.en || "")}</span><br>
                     &rarr; ${escapeHtml(changed ? e.pl_now : (e.pl_shown || e.pl_now || ""))}
-                    ${changed ? `<span class="text-muted" title="The model was given the old text">(model saw: ${escapeHtml(e.pl_shown)})</span>` : ""}
+                    ${changed ? `<span class="text-muted" title="${_h("The model was given the old text")}">${_h("(model saw: {text})", { text: escapeHtml(e.pl_shown) })}</span>` : ""}
                 </span>
                 ${link}
             </div>`;
     }).join("");
     const terms = glossary.length
-        ? `<div class="memory-used-row text-muted">Glossary: ${glossary.map((g) => `${escapeHtml(g.source_term)} &rarr; ${escapeHtml(g.target_term)}`).join(", ")}</div>`
+        ? `<div class="memory-used-row text-muted">${_h("Glossary: {terms}", { terms: glossary.map((g) => `${escapeHtml(g.source_term)} &rarr; ${escapeHtml(g.target_term)}`).join(", ") })}</div>`
         : "";
     target.innerHTML = `
         <details class="memory-used-box">
-            <summary class="field-label">Used from memory: ${entries.length} ${entries.length ? `&middot; ${laneNote}` : ""}${glossary.length ? ` &middot; ${glossary.length} glossary term(s)` : ""}</summary>
+            <summary class="field-label">${_h("Used from memory:")} ${entries.length} ${entries.length ? `&middot; ${laneNote}` : ""}${glossary.length ? ` &middot; ${escapeHtml(_n(glossary.length, "{n} glossary term", "{n} glossary terms"))}` : ""}</summary>
             ${rows}${terms}
         </details>`;
 }
@@ -1389,30 +1758,30 @@ async function askAfterSourceChange(bubble, before, { reread = false } = {}) {
     if (!reread && pref !== "ask") return hasTranslation || pref === "translate" ? pref : "keep";
     const diff = wordDiff(before, bubble.text);
     const buttons = [];
-    if (reread) buttons.push({ id: "undo", label: "Put the old text back", left: true, title: "Undo the re-read: the previous text, box and text lines come back (the image is rebuilt)" });
+    if (reread) buttons.push({ id: "undo", label: _("Put the old text back"), left: true, title: _("Undo the re-read: the previous text, box and text lines come back (the image is rebuilt)") });
     if (!bubble.skip && hasTranslation) {
         // with a translation, keeping it is the default answer (right, focused) - as merging does not translate again
         // by default; most re-reads only add or fix a word the translation already got right
-        buttons.push({ id: "translate", label: "Translate again", title: "One request for this bubble; your edit of the old translation is replaced" });
-        buttons.push({ id: "keep", label: "Keep the translation", primary: true, title: "Nothing is sent; the panel reminds you that the text changed" });
+        buttons.push({ id: "translate", label: _("Translate again"), title: _("One request for this bubble; the edited old translation is replaced") });
+        buttons.push({ id: "keep", label: _("Keep the translation"), primary: true, title: _("Nothing is sent; the panel reminds that the text changed") });
     } else if (!bubble.skip) {
-        buttons.push({ id: "keep", label: "Leave untranslated", title: "Type the translation yourself" });
-        buttons.push({ id: "translate", label: "Translate", primary: true, title: "One request for this bubble" });
+        buttons.push({ id: "keep", label: _("Leave untranslated"), title: _("Type the translation by hand") });
+        buttons.push({ id: "translate", label: _("Translate now"), primary: true, title: _("One request for this bubble") });
     } else {
-        buttons.push({ id: "keep", label: "OK", primary: true });
+        buttons.push({ id: "keep", label: _("OK"), primary: true });
     }
     const { choice, remember } = await choose({
-        title: reread ? "The OCR read a different text" : "The original text changed",
+        title: reread ? _("The OCR read a different text") : _("The original text changed"),
         html: `<div class="text-change">
-                <span>Before</span><div>${diff.before || '<i class="text-muted">(empty)</i>'}</div>
-                <span>Now</span><div>${diff.after}</div>
-                ${hasTranslation ? `<span>Translation</span><div>${escapeHtml(bubble.translation)}</div>` : ""}
+                <span>${_h("Before")}</span><div>${diff.before || `<i class="text-muted">${_h("(empty)")}</i>`}</div>
+                <span>${_h("Now")}</span><div>${diff.after}</div>
+                ${hasTranslation ? `<span>${_h("Translation")}</span><div>${escapeHtml(bubble.translation)}</div>` : ""}
             </div>
-            <p class="text-muted">${bubble.skip ? "The bubble is skipped, so nothing is translated."
-                : hasTranslation ? "The translation was made for the text before. Keep it and fix it by hand, or translate again."
-                : "The bubble has no translation yet."}</p>`,
+            <p class="text-muted">${bubble.skip ? _h("The bubble is skipped, so nothing is translated.")
+                : hasTranslation ? _h("The translation was made for the text before. Keep it and fix it by hand, or translate again.")
+                : _h("The bubble has no translation yet.")}</p>`,
         buttons,
-        remember: !reread && !bubble.skip ? "Do this every time I edit the original text (change it in Settings > Editor)" : "",
+        remember: !reread && !bubble.skip ? _("Do this every time the original text is edited (change it in Settings > Editor)") : "",
     });
     if (remember && (choice === "translate" || choice === "keep")) {
         try { localStorage.setItem(SOURCE_CHANGE_KEY, choice); } catch { /* private mode: asks again next time */ }
@@ -1435,17 +1804,17 @@ async function afterSourceChange(id, choice) {
 async function saveSourceText(newText) {
     const bubble = state.bubbles[state.selectedIndex];
     const text = (newText || "").trim();
-    if (!text) { notify("Source text can't be empty (use Skip or Delete instead)."); return; }
+    if (!text) { notify(_("Source text can't be empty (use Skip or Delete instead).")); return; }
     if (text === bubble.text) { renderBubbleDetail(); return; }
     const before = bubble.text;
     try {
         const result = await api.pages.patchBubble(pageId, bubble.bubble_id, { text });
         replaceCurrentBubble(result.bubble);
         if (result.reinpainted) refreshPageImage();
-        showToast("Source text saved");
+        showToast(_("Source text saved"));
         if (!result.bubble.skip) await afterSourceChange(result.bubble.bubble_id, await askAfterSourceChange(result.bubble, before));
     } catch (e) {
-        notify(`Couldn't save source text: ${e.message}`);
+        notify(_("Couldn't save source text: {error}", { error: e.message }));
     }
 }
 
@@ -1455,20 +1824,23 @@ async function saveSourceText(newText) {
  * text would leave the lines of a wrongly drawn area, and the cleaning follows the lines).
  */
 async function afterReread(result, id, what) {
+    const area = what === "area";
     if (!result.text_changed) {
-        showToast(`${what} read again - the OCR read the same text, nothing changed (translation kept)`, 5000);
+        showToast(area ? _("Area read again - the OCR read the same text, nothing changed (translation kept)")
+                       : _("Bubble read again - the OCR read the same text, nothing changed (translation kept)"), 5000);
         return;
     }
-    showToast(`${what} read again - the text changed`, 2500);   // replaces "Reading the selected area..."
-    const choice =await askAfterSourceChange(result.bubble, result.previous_text ?? "", { reread: true });
+    // replaces "Reading the selected area..."
+    showToast(area ? _("Area read again - the text changed") : _("Bubble read again - the text changed"), 2500);
+    const choice = await askAfterSourceChange(result.bubble, result.previous_text ?? "", { reread: true });
     if (choice === "undo") {
         try {
             await api.pages.undoReocrBubble(pageId, id);
             await reloadBubbles(id);
             sourceChanged.delete(id);
-            showToast("The old text is back");
+            showToast(_("The old text is back"));
         } catch (e) {
-            showToast(`Couldn't undo: ${e.message}`, 6000);
+            showToast(_("Couldn't undo: {error}", { error: e.message }), 6000);
         }
         return;
     }
@@ -1477,16 +1849,16 @@ async function afterReread(result, id, what) {
 
 async function setSkip(skip) {
     const bubble = state.bubbles[state.selectedIndex];
-    if (skip && (bubble.translation || "").trim() && !(await askOk("Skip this bubble? Its translation stays in the file but it will not be translated, and the original pixels come back on the page.", { ok: "Skip" }))) return;
+    if (skip && (bubble.translation || "").trim() && !(await askOk(_("Skip this bubble? Its translation stays in the file but it will not be translated, and the original pixels come back on the page."), { ok: _("Skip") }))) return;
     try {
         const result = await api.pages.patchBubble(pageId, bubble.bubble_id, { skip });
         replaceCurrentBubble(result.bubble);
         if (result.reinpainted) refreshPageImage();
-        else if (result.needs_reocr) showToast("Saved, but this older page can't rebuild the image - run Re-OCR to update it.", 6000);
+        else if (result.needs_reocr) showToast(_("Saved, but this older page can't rebuild the image - run Re-OCR to update it."), 6000);
         if (!skip && !(result.bubble.translation || "").trim()) await retranslateCurrentBubble(true);
-        else showToast(skip ? "Bubble skipped" : "Bubble will be translated");
+        else showToast(skip ? _("Bubble skipped") : _("Bubble will be translated"));
     } catch (e) {
-        notify(`Couldn't change skip: ${e.message}`);
+        notify(_("Couldn't change skip: {error}", { error: e.message }));
     }
 }
 
@@ -1506,13 +1878,13 @@ async function setAutoErase(on) {
         replaceCurrentBubble(result.bubble);
         if (result.reinpainted) {
             refreshPageImage();
-            showToast(on ? "The letters of this bubble are erased automatically again"
-                         : "Original letters back - remove them with the clean tools (e.g. Erase text)", on ? 2500 : 5000);
+            showToast(on ? _("The letters of this bubble are erased automatically again")
+                         : _("Original letters back - remove them with the clean tools (e.g. Erase text)"), on ? 2500 : 5000);
         } else if (result.needs_reocr) {
-            showToast("Saved, but this older page can't rebuild the image - run Re-OCR to update it.", 6000);
+            showToast(_("Saved, but this older page can't rebuild the image - run Re-OCR to update it."), 6000);
         }
     } catch (e) {
-        notify(`Couldn't change the erase setting: ${e.message}`);
+        notify(_("Couldn't change the erase setting: {error}", { error: e.message }));
     }
 }
 
@@ -1550,13 +1922,13 @@ async function reloadBubbles(selectId) {
 async function reocrCurrentBubble() {
     const bubble = state.bubbles[state.selectedIndex];
     const btn = document.getElementById("reocrBubbleBtn");
-    if (btn) { btn.disabled = true; btn.textContent = "Reading..."; }
+    if (btn) { btn.disabled = true; btn.textContent = _("Reading..."); }
     try {
         const result = await api.pages.reocrBubble(pageId, bubble.bubble_id);
         await reloadBubbles(bubble.bubble_id);
-        await afterReread(result, bubble.bubble_id, "Bubble");
+        await afterReread(result, bubble.bubble_id, "bubble");
     } catch (e) {
-        notify(`Re-OCR bubble failed: ${e.message}`);
+        notify(_("Re-OCR bubble failed: {error}", { error: e.message }));
         renderBubbleDetail();
     }
 }
@@ -1577,11 +1949,11 @@ async function moveCurrentBubble(direction) {
         await api.pages.reorderBubbles(pageId, { order });
         await reloadBubbles(state.bubbles[index].bubble_id);
     } catch (e) {
-        notify(`Reorder failed: ${e.message}`);
+        notify(_("Reorder failed: {error}", { error: e.message }));
     }
 }
 
-const ORDER_NAMES = { ttb: "top to bottom", rtl: "right to left", ltr: "left to right" };
+const ORDER_NAMES = { ttb: _("top to bottom"), rtl: _("right to left"), ltr: _("left to right") };
 
 /**
  * The order select: a mode sorts this page at once (Undo in the message puts the previous order back); the last two
@@ -1593,14 +1965,17 @@ async function applyAutoOrder() {
     const keep = state.selectedIndex === null ? null : state.bubbles[state.selectedIndex].bubble_id;
     if (choice === "chapter" || choice === "project") {
         select.value = state.bubbleOrder;
-        const where = choice === "chapter" ? "every processed page of this chapter" : "every processed page of the WHOLE project";
-        if (!(await askOk(`Sort ${where} ${ORDER_NAMES[state.bubbleOrder]}?\n\nManual Move up / down changes on those pages are replaced. Translations are not changed.`, { ok: "Sort" }))) return;
+        const order = ORDER_NAMES[state.bubbleOrder];
+        const question = choice === "chapter"
+            ? _("Sort every processed page of this chapter: {order}?", { order })
+            : _("Sort every processed page of the WHOLE project: {order}?", { order });
+        if (!(await askOk(`${question}\n\n${_("Manual Move up / down changes on those pages are replaced. Translations are not changed.")}`, { ok: _("Sort") }))) return;
         try {
             const { pages } = await api.pages.reorderBubbles(pageId, { auto: state.bubbleOrder, scope: choice });
             await reloadBubbles(keep);
-            showToast(`Sorted ${pages} page(s) ${ORDER_NAMES[state.bubbleOrder]}`, 3000);
+            showToast(_n(pages, "Sorted {n} page: {order}", "Sorted {n} pages: {order}", { order }), 3000);
         } catch (e) {
-            notify(`Sort failed: ${e.message}`);
+            notify(_("Sort failed: {error}", { error: e.message }));
         }
         return;
     }
@@ -1611,8 +1986,9 @@ async function applyAutoOrder() {
         state.bubbleOrder = choice;
         await reloadBubbles(keep);
         const changed = state.bubbles.some((b, i) => b.bubble_id !== previous[i]);
-        showToast(changed ? `Sorted ${ORDER_NAMES[choice]} - check the numbers on the page` : `Already ${ORDER_NAMES[choice]}`, 2500,
-            changed ? { label: "Undo", run: async () => {
+        showToast(changed ? _("Sorted: {order} - check the numbers on the page", { order: ORDER_NAMES[choice] })
+                          : _("Already sorted: {order}", { order: ORDER_NAMES[choice] }), 2500,
+            changed ? { label: _("Undo"), run: async () => {
                 await api.pages.reorderBubbles(pageId, { order: previous });
                 state.bubbleOrder = previousMode;
                 select.value = previousMode;
@@ -1620,7 +1996,7 @@ async function applyAutoOrder() {
             } } : null);
     } catch (e) {
         select.value = previousMode;
-        notify(`Sort failed: ${e.message}`);
+        notify(_("Sort failed: {error}", { error: e.message }));
     }
 }
 
@@ -1637,10 +2013,11 @@ function setDrawMode(mode, targetId = null) {
     document.getElementById("addBubbleBtn").classList.toggle("primary", mode === "add");
     document.getElementById("cleanAreaBtn").classList.toggle("primary", mode === "clean");
     const hints = {
-        reocr: "Drag a rectangle around ALL the text of this bubble (Esc cancels)",
+        reocr: _("Drag a rectangle around ALL the text of this bubble (Esc cancels)"),
         clean: currentCleanTool().hint,
+        add: _("Drag a rectangle over the text - or over an empty spot for your own text (Esc cancels)"),
     };
-    if (mode) showToast(hints[mode] || "Drag a rectangle over the text (Esc cancels)", 3500);
+    if (mode) showToast(hints[mode] || _("Drag a rectangle over the text (Esc cancels)"), 3500);
 }
 
 /* ------------------------------ clean tools (one button + a list, like a GIMP tool group) ------------------------------ */
@@ -1651,24 +2028,24 @@ function setDrawMode(mode, targetId = null) {
  * is never used automatically, only on the rectangle drawn with it. Backend: utils.inpainting._add_cleanups.
  */
 const CLEAN_TOOLS = {
-    text: { label: "Erase text", short: "Erase text",
-            desc: "Finds the letters inside the area and erases only them - the drawing and screentone between them stay. Each hole is filled the best way found: plain colour, the screentone continued, a black area's edge carried on, a drawing redrawn by the AI model (when installed). The message says what was used.",
-            hint: "Drag over the text - only its letters are erased (Esc cancels)" },
-    text_ai: { label: "Erase text (AI)", short: "Erase text (AI)", ai: true,
-               desc: "The same letters, but the AI model redraws under all of them - when Erase text left a visible pattern (lines of a drawing broken, a gradient). A few seconds; a fine screentone becomes a smoother grey.",
-               hint: "Drag over the text - its letters are erased and the AI redraws under them (Esc cancels)" },
-    clean: { label: "Clean area", short: "Clean",
-             desc: "Removes the marks inside the area (letter remains, ghosts, specks). Lines and drawing that cross its edge stay.",
-             hint: "Drag over the leftover marks - box borders and drawing crossing its edge are kept (Esc cancels)" },
-    fill: { label: "Fill with background", short: "Fill",
-            desc: "Paints the whole area with the most common colour around it.",
-            hint: "Drag over what to paint over with the background colour (Esc cancels)" },
-    redraw: { label: "Redraw (AI)", short: "AI redraw", ai: true,
-              desc: "The AI model redraws everything under the area - for marks the OCR cannot read over artwork or gradients. A few seconds.",
-              hint: "Drag over the marks on the drawing - the AI redraws what is under the whole area (Esc cancels)" },
+    text: { label: _("Erase text"), short: _("Erase text"),
+            desc: _("Finds the letters inside the area and erases only them - the drawing and screentone between them stay. Each hole is filled the best way found: plain colour, the screentone continued, a black area's edge carried on, a drawing redrawn by the AI model (when installed). The message says what was used."),
+            hint: _("Drag over the text - only its letters are erased (Esc cancels)") },
+    text_ai: { label: _("Erase text (AI)"), short: _("Erase text (AI)"), ai: true,
+               desc: _("The same letters, but the AI model redraws under all of them - when Erase text left a visible pattern (lines of a drawing broken, a gradient). A few seconds; a fine screentone becomes a smoother grey."),
+               hint: _("Drag over the text - its letters are erased and the AI redraws under them (Esc cancels)") },
+    clean: { label: _("Clean area"), short: _("Clean"),
+             desc: _("Removes the marks inside the area (letter remains, ghosts, specks). Lines and drawing that cross its edge stay."),
+             hint: _("Drag over the leftover marks - box borders and drawing crossing its edge are kept (Esc cancels)") },
+    fill: { label: _("Fill with background"), short: _("Fill"),
+            desc: _("Paints the whole area with the most common colour around it."),
+            hint: _("Drag over what to paint over with the background colour (Esc cancels)") },
+    redraw: { label: _("Redraw (AI)"), short: _("AI redraw"), ai: true,
+              desc: _("The AI model redraws everything under the area - for marks the OCR cannot read over artwork or gradients. A few seconds."),
+              hint: _("Drag over the marks on the drawing - the AI redraws what is under the whole area (Esc cancels)") },
 };
 // how an "Erase text" area was filled (POST /pages/{id}/cleanups -> "filled"), for the message
-const FILLED_WITH = { colour: "background colour", tone: "screentone continued", ai: "AI model", telea: "filled from around" };
+const FILLED_WITH = { colour: _("background colour"), tone: _("screentone continued"), ai: _("AI model"), telea: _("filled from around") };
 const CLEAN_TOOL_KEY = "okt-clean-tool";
 const CLEAN_SHAPE_KEY = "okt-clean-shape";   // "rect" | "ellipse": the area of every clean tool (oval / spiky bubbles)
 let lamaInstalled = false;
@@ -1690,7 +2067,8 @@ function renderCleanTool() {
     const btn = document.getElementById("cleanAreaBtn");
     const ellipse = cleanShape() === "ellipse";
     btn.textContent = `${tool.label} ${ellipse ? "◯" : "▭"}`;      // the shape always shows (it used to only for the ellipse)
-    btn.title = `${tool.desc} Shape: ${ellipse ? "ellipse - only the oval inside the dragged box" : "rectangle"}. Kept by Rebuild image and Re-OCR. The arrow next to it: other clean tools and the shape. (Esc cancels)`;
+    btn.title = `${tool.desc} ${ellipse ? _("Shape: ellipse - only the oval inside the dragged box.") : _("Shape: rectangle.")} `
+        + _("Kept by Rebuild image and Re-OCR. The arrow next to it: other clean tools and the shape. (Esc cancels)");
 }
 
 async function loadLamaState() {
@@ -1711,15 +2089,15 @@ function openCleanToolMenu(anchor) {
     const current = currentCleanTool().id;
     const ids = Object.keys(CLEAN_TOOLS).filter((id) => !CLEAN_TOOLS[id].ai || lamaInstalled);
     // the shape first: it applies to every tool below (it was at the bottom, easy to miss)
-    menu.innerHTML = `<div class="clean-shape-row"><span>Shape</span>
-            <div class="segmented" role="radiogroup" aria-label="Shape of the area">
-                <button type="button" data-shape="rect" class="${cleanShape() === "rect" ? "selected" : ""}" title="The whole dragged rectangle">▭ Rectangle</button>
-                <button type="button" data-shape="ellipse" class="${cleanShape() === "ellipse" ? "selected" : ""}" title="Only the oval inside the dragged rectangle - for oval or spiky bubbles, where the corners of a rectangle would paint over the outline">◯ Ellipse</button>
+    menu.innerHTML = `<div class="clean-shape-row"><span>${_h("Shape")}</span>
+            <div class="segmented" role="radiogroup" aria-label="${_h("Shape of the area")}">
+                <button type="button" data-shape="rect" class="${cleanShape() === "rect" ? "selected" : ""}" title="${_h("The whole dragged rectangle")}">▭ ${_h("Rectangle")}</button>
+                <button type="button" data-shape="ellipse" class="${cleanShape() === "ellipse" ? "selected" : ""}" title="${_h("Only the oval inside the dragged rectangle - for oval or spiky bubbles, where the corners of a rectangle would paint over the outline")}">◯ ${_h("Ellipse")}</button>
             </div></div>`
-        + `<div class="cleanup-menu-head">Clean tools - the button keeps the one you pick</div>`
+        + `<div class="cleanup-menu-head">${_h("Clean tools - the button keeps the one picked here")}</div>`
         + ids.map((id) => `<button type="button" role="menuitem" data-tool="${id}"><span class="tool-check">${id === current ? "✓" : ""}</span>`
             + `<span>${escapeHtml(CLEAN_TOOLS[id].label)}</span><span class="tool-desc">${escapeHtml(CLEAN_TOOLS[id].desc)}</span></button>`).join("")
-        + (lamaInstalled ? "" : '<div class="cleanup-menu-head" style="padding-top:6px;">Erase text (AI) and Redraw (AI) for text over drawings: install the optional model in <a href="settings.html#addons" target="_blank" rel="noopener">Settings &gt; Add-ons</a>.</div>');
+        + (lamaInstalled ? "" : `<div class="cleanup-menu-head" style="padding-top:6px;">${_h("Erase text (AI) and Redraw (AI) for text over drawings: install the optional model in {link}.", { link: `<a href="settings.html#addons" target="_blank" rel="noopener">${_h("Settings > Add-ons")}</a>` })}</div>`);
     document.body.appendChild(menu);
     const r = anchor.getBoundingClientRect();
     Object.assign(menu.style, { left: `${Math.max(4, r.right - menu.offsetWidth)}px`, top: `${r.bottom + 4}px` });
@@ -1746,14 +2124,15 @@ function renderCleanupButton() {
     const btn = document.getElementById("undoCleanBtn");
     const n = (state.cleanups || []).length;
     btn.classList.toggle("hidden", !n);
-    btn.textContent = n > 1 ? `Undo clean (${n}) ▾` : "Undo clean";
+    btn.textContent = n > 1 ? _("Undo clean ({n}) ▾", { n }) : _("Undo clean");
 }
 
 async function cleanArea(box) {
     const tool = currentCleanTool();
-    showToast(tool.id === "redraw" ? "Redrawing the area (AI, a few seconds)..."
-        : tool.id === "text_ai" ? "Erasing the letters (AI, a few seconds)..."
-        : tool.id === "text" ? `Erasing the letters${lamaInstalled ? " (over a drawing the AI needs a few seconds)" : ""}...` : "Cleaning the area...", 60000);
+    showToast(tool.id === "redraw" ? _("Redrawing the area (AI, a few seconds)...")
+        : tool.id === "text_ai" ? _("Erasing the letters (AI, a few seconds)...")
+        : tool.id === "text" ? (lamaInstalled ? _("Erasing the letters (over a drawing the AI needs a few seconds)...") : _("Erasing the letters..."))
+        : _("Cleaning the area..."), 60000);
     try {
         const result = await api.pages.addCleanup(pageId, box, tool.id, cleanShape());
         state.cleanups = result.cleanups;
@@ -1761,24 +2140,25 @@ async function cleanArea(box) {
         refreshPageImage();
         // Erase text says what filled the holes ("I don't know what it erased with")
         const used = (result.filled || []).map((m) => FILLED_WITH[m] || m);
-        showToast(`${tool.label}: done${used.length ? ` (${used.join(" + ")})` : ""} - Undo clean takes it back`, used.length ? 5000 : undefined);
+        showToast(used.length ? _("{tool}: done ({how}) - Undo clean takes it back", { tool: tool.label, how: used.join(" + ") })
+                              : _("{tool}: done - Undo clean takes it back", { tool: tool.label }), used.length ? 5000 : undefined);
     } catch (err) {
-        showToast(`${tool.label} failed: ${err.message}`, 6000);
+        showToast(_("{tool} failed: {error}", { tool: tool.label, error: err.message }), 6000);
         if (tool.ai) loadLamaState();                   // the model may have been removed meanwhile
     }
 }
 
 /** index: that cleaned area (0 = oldest); null = the last one; all = every one. */
 async function undoCleanup(all, index = null) {
-    if (all && !(await askOk(`Remove all ${state.cleanups.length} cleaned areas of this page?`, { ok: "Remove all", danger: true }))) return;
+    if (all && !(await askOk(_n(state.cleanups.length, "Remove the {n} cleaned area of this page?", "Remove all {n} cleaned areas of this page?"), { ok: _("Remove all"), danger: true }))) return;
     try {
         const result = await api.pages.removeCleanups(pageId, all, all ? null : index);
         state.cleanups = result.cleanups;
         renderCleanupButton();
         refreshPageImage();
-        showToast(all ? "Cleaned areas removed" : index === null ? "Last cleaned area removed" : `Cleaned area ${index + 1} removed`);
+        showToast(all ? _("Cleaned areas removed") : index === null ? _("Last cleaned area removed") : _("Cleaned area {n} removed", { n: index + 1 }));
     } catch (err) {
-        showToast(`Undo clean failed: ${err.message}`, 6000);
+        showToast(_("Undo clean failed: {error}", { error: err.message }), 6000);
     }
 }
 
@@ -1794,10 +2174,10 @@ function openCleanupMenu(anchor) {
     menu.id = "cleanupMenu";
     menu.className = "cleanup-menu";
     const size = (b) => `${Math.round(Math.abs(b[2] - b[0]))} x ${Math.round(Math.abs(b[3] - b[1]))} px`;
-    menu.innerHTML = `<div class="cleanup-menu-head">Cleaned areas - point at one to see it, click to undo it</div>`
+    menu.innerHTML = `<div class="cleanup-menu-head">${_h("Cleaned areas - point at one to see it, click to undo it")}</div>`
         + state.cleanups.map((c, i) => ({ c, i })).reverse().map(({ c, i }) =>
-            `<button type="button" data-i="${i}">#${i + 1}${i === n - 1 ? " (last)" : ""} <span class="text-muted">${CLEAN_TOOLS[c.mode]?.short || "Clean"}${c.shape === "ellipse" ? " ◯" : ""} · ${size(c.box)}</span></button>`).join("")
-        + `<button type="button" data-all="1" class="danger">Undo all ${n}</button>`;
+            `<button type="button" data-i="${i}">#${i + 1}${i === n - 1 ? ` ${_h("(last)")}` : ""} <span class="text-muted">${escapeHtml(CLEAN_TOOLS[c.mode]?.short || _("Clean"))}${c.shape === "ellipse" ? " ◯" : ""} · ${size(c.box)}</span></button>`).join("")
+        + `<button type="button" data-all="1" class="danger">${escapeHtml(_n(n, "Undo all {n}", "Undo all {n}"))}</button>`;
     document.body.appendChild(menu);
     const r = anchor.getBoundingClientRect();
     Object.assign(menu.style, { left: `${r.left}px`, top: `${r.bottom + 4}px` });
@@ -1858,31 +2238,46 @@ function onDrawStart(event) {
             await cleanArea(box);
             return;
         }
-        showToast("Reading the selected area...", 20000);
+        showToast(_("Reading the selected area..."), 20000);
         try {
             const saved = await saveCurrentBubble();
             if (!saved) return;
             if (mode === "reocr") {
                 const result = await api.pages.reocrBubble(pageId, targetId, box);
                 await reloadBubbles(targetId);
-                await afterReread(result, targetId, "Area");
+                await afterReread(result, targetId, "area");
                 return;
             }
             let result;
             try {
                 result = await api.pages.addBubble(pageId, box);
             } catch (err) {
-                // the OCR sees nothing here (drawn sound effect, hand lettering): the user can type the text instead
+                // the OCR sees nothing here (drawn sound effect, hand lettering, an empty spot for a note):
+                // the user types the text and says what it is
                 if (!/No text was found/i.test(err.message || "")) throw err;
-                const typed = await askManualBubbleText();
-                if (typed === null) { showToast("No bubble added", 1800); return; }
-                result = await api.pages.addBubble(pageId, box, typed);
+                const typed = await askTypedBubble();
+                if (!typed) { showToast(_("No bubble added"), 1800); return; }
+                if (typed.kind === "note" || typed.kind === "target") {
+                    result = await api.pages.addBubble(pageId, box, { ownText: typed.text, ownKind: typed.kind });
+                    await reloadBubbles(result.bubble.bubble_id);
+                    showToast(typed.kind === "note"
+                        ? _("Translator's note added - it is not translated; place and style it in Lettering")
+                        : _("Polish text added as typed - erase the original lettering with the clean tools, then check it in Lettering"), 5500);
+                    return;
+                }
+                result = await api.pages.addBubble(pageId, box, { text: typed.text, translate: typed.kind === "translate" });
+                await reloadBubbles(result.bubble.bubble_id);
+                if (typed.kind === "none") {
+                    showToast(_("Bubble added without a translation - type it yourself (or press Translate bubble later). Erase the original lettering with the clean tools."), 6000);
+                    return;
+                }
             }
-            await reloadBubbles(result.bubble.bubble_id);
-            showToast(result.bubble.manual_text ? "Bubble added - erase the original lettering with the clean tools" : "Bubble added", result.bubble.manual_text ? 5000 : 2200);
+            if (!result.bubble.manual_text) await reloadBubbles(result.bubble.bubble_id);
+            showToast(result.bubble.manual_text ? _("Bubble added - erase the original lettering with the clean tools") : _("Bubble added"), result.bubble.manual_text ? 5000 : 2200);
             if (!result.bubble.skip && !state.bubbles[state.selectedIndex]?.translation) await retranslateCurrentBubble(true);
         } catch (err) {
-            showToast(`${mode === "reocr" ? "Re-OCR of the area" : "Add bubble"} failed: ${err.message}`, 6000);
+            showToast(mode === "reocr" ? _("Re-OCR of the area failed: {error}", { error: err.message })
+                                       : _("Add bubble failed: {error}", { error: err.message }), 6000);
         }
     };
     window.addEventListener("mousemove", onMove);
@@ -1890,30 +2285,48 @@ function onDrawStart(event) {
 }
 
 /**
- * "Add bubble" found no text in the drawn area: ask for the text instead of failing. -> the typed English text, or
- * null when the user gave up. The field lives in the dialog's own HTML, so its value is kept as it is typed.
+ * "Add bubble" found no text in the drawn area (hand lettering, a drawn sound effect, or an empty spot for a note):
+ * the user types the text and picks what it is - one button each (asked by the user 22.11.2026: one Add bubble, the
+ * choice comes after, instead of a menu of ways before drawing):
+ *   translate - the original (English) text, the AI translates it (manual_ops add_bubble_manual)
+ *   none      - the original text, no AI: the user types the translation (add_bubble_manual, translate=False)
+ *   target    - already the Polish text for that lettering, drawn as typed (own_text, own_kind "target")
+ *   note      - a translator's note, drawn as typed (own_text, own_kind "note")
+ * -> {text, kind}, or null when cancelled. Enter = Translate (the usual case); the text is one line anyway (own line
+ * breaks: Lettering > Lines). The field lives in the dialog's own HTML, so its value is kept as it is typed.
  */
-async function askManualBubbleText() {
+async function askTypedBubble() {
     const answer = choose({
-        title: "No text was found in that area",
-        html: `<p>The OCR could not read anything there (drawn sound effects and hand lettering often fail).
-               Type what it says and the bubble is added without OCR - translated like any other one.</p>
-               <input type="text" id="manualBubbleText" placeholder="English text, e.g. SCRUB" style="width:100%;" autocomplete="off">
-               <p class="text-muted" style="font-size:12px;">Nothing is erased for such a bubble: remove the original lettering with
-               Fill with background or Redraw (AI), then place the text in Lettering.</p>`,
-        buttons: [{ id: "cancel", label: "Cancel" }, { id: "add", label: "Add the bubble", primary: true }],
+        title: _("No text was found in that area"),
+        width: "min(720px, 94vw)",
+        html: `<p>${_h("The OCR could not read anything there (hand lettering and drawn sound effects often fail, an empty spot has nothing to read). Type the text and choose what it is.")}</p>
+               <textarea id="typedBubbleText" rows="2" style="width:100%;" autocomplete="off" placeholder="${_h("e.g. SCRUB, or your own text")}"></textarea>
+               <dl class="typed-kinds">
+                   <dt>${_h("Translate it")}</dt><dd>${_h("the English text from the page - the AI translates it like any bubble (Enter).")}</dd>
+                   <dt>${_h("No translation")}</dt><dd>${_h("the English text is kept, the AI is not asked - you type the translation yourself.")}</dd>
+                   <dt>${_h("Polish text")}</dt><dd>${_h("you typed the translation already - it goes onto the page as typed.")}</dd>
+                   <dt>${_h("Translator's note")}</dt><dd>${_h("your own addition that the original does not have - goes onto the page as typed, nothing to erase.")}</dd>
+               </dl>
+               <p class="text-muted" style="font-size:12px;">${_h("Nothing is erased automatically for a typed bubble: remove the original lettering with Fill with background or Redraw (AI), then place the text in Lettering.")}</p>`,
+        buttons: [
+            { id: "cancel", label: _("Cancel"), left: true },
+            { id: "note", label: _("Translator's note") },
+            { id: "target", label: _("Polish text") },
+            { id: "none", label: _("No translation") },
+            { id: "translate", label: _("Translate it"), primary: true },
+        ],
     });
-    const input = document.getElementById("manualBubbleText");
+    const input = document.getElementById("typedBubbleText");
     let typed = "";
     input.addEventListener("input", () => { typed = input.value; });
     input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") { e.preventDefault(); input.closest("dialog").querySelector('[data-choice="add"]').click(); }
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); input.closest("dialog").querySelector('[data-choice="translate"]').click(); }
     });
     input.focus();
     const { choice } = await answer;
-    if (choice !== "add") return null;
-    if (!typed.trim()) { showToast("No text typed - no bubble added", 2500); return null; }
-    return typed.trim();
+    if (!choice || choice === "cancel") return null;
+    if (!typed.trim()) { showToast(_("No text typed - no bubble added"), 2500); return null; }
+    return { text: typed.trim(), kind: choice };
 }
 
 /** Translate the given bubbles again, one request each (the parts of a split bubble, when the user asks for it). */
@@ -1940,31 +2353,51 @@ async function retranslateBubbleIds(ids) {
     }
     renderBubbleList();
     renderBubbleDetail();
-    showToast(failed ? `${failed} part(s) could not be translated - use Retranslate` : "Parts translated", failed ? 5000 : 1800);
+    showToast(failed ? _n(failed, "{n} part could not be translated - use Retranslate", "{n} parts could not be translated - use Retranslate")
+                     : _("Parts translated"), failed ? 5000 : 1800);
 }
 
 async function retranslateCurrentBubble(silent = false) {
     const bubble = state.bubbles[state.selectedIndex];
     const edited = (bubble.translation || "") !== (bubble.ai_translation || "");
-    if (!silent && edited && !(await askOk("You edited this translation. Retranslate and overwrite it?", { ok: "Retranslate" }))) return;
+    if (!silent && edited && !(await askOk(_("This translation was edited. Retranslate and overwrite it?"), { ok: _("Retranslate bubble") }))) return;
+    ownRuns += 1;
     state.translating.add(bubble.bubble_id);
     renderBubbleList();
     renderBubbleDetail();
+    lockTools("bubble");
+    // a slow server: the bar above the page with the wait and Stop (the backend tracks it like a page translation)
+    const stop = watchRun(pageId, (p) => { if (p && (p.elapsed >= 3 || p.cancel)) showRunBar(p, "bubble"); });
     try {
         const result = await api.pages.retranslateBubble(pageId, bubble.bubble_id);
+        stop();
+        if (runBarState() === "run") hideRunBar();
         bubble.translation = result.translation;
         bubble.ai_translation = result.ai_translation;
         state.translating.delete(bubble.bubble_id);
         sourceChanged.delete(bubble.bubble_id);
         renderBubbleList();
         renderBubbleDetail();
-        showToast("Bubble retranslated");
+        showToast(_("Bubble retranslated"));
     } catch (e) {
+        stop();
+        if (runBarState() === "run") hideRunBar();
         state.translating.delete(bubble.bubble_id);   // the old text comes back
         renderBubbleList();
         renderBubbleDetail();
-        notify(`Retranslate failed: ${e.message}`);
+        reportTranslationError(e, { bubbleId: bubble.bubble_id });
+    } finally {
+        stop();
+        unlockTools();
+        ownRuns -= 1;
     }
+}
+
+/** Retranslate a bubble named by id (the Retranslate of a failure message: the user may have moved on meanwhile). */
+function retranslateBubbleById(id) {
+    const idx = state.bubbles.findIndex((b) => b.bubble_id === id);
+    if (idx < 0) return;
+    selectBubble(idx).then(() => { if (state.selectedIndex === idx) retranslateCurrentBubble(true); });
 }
  
 let saveInFlight = false;
@@ -1992,7 +2425,7 @@ async function saveCurrentBubble() {
         if (newValue && !isConfirmed(bubble)) {
             await confirmUnchanged(bubble, newValue);
         } else {
-            flashInlineStatus("No changes to save");
+            flashInlineStatus(_("No changes to save"));
         }
         return true;
     }
@@ -2012,15 +2445,14 @@ async function saveCurrentBubble() {
         renderBubbleList();
         recordLastEdit();
         if (state.preview) refreshPageImage();      // the typeset text follows what was just saved
-        const memoryNote = result.correction_id ? "" : " (not added to memory: duplicate/too short)";
-        showToast("Saved" + memoryNote);
-        flashInlineStatus("Saved \u2713");
+        showToast(result.correction_id ? _("Saved") : _("Saved (not added to memory: duplicate/too short)"));
+        flashInlineStatus(_("Saved \u2713"));
         offerGlossarySuggestions(result.glossary_suggestions);
         return true;
     } catch (e) {
         console.error("[EDITOR] Save failed:", e);
-        showToast(`Save failed: ${e.message}`);
-        flashInlineStatus("Save failed", true);
+        showToast(_("Save failed: {error}", { error: e.message }));
+        flashInlineStatus(_("Save failed"), true);
         return false;
     } finally {
         saveInFlight = false;
@@ -2072,13 +2504,13 @@ async function approveCurrentBubble() {
         markConfirmed(bubble, value);
         renderBubbleList();
         if (result.correction_id) {
-            flashInlineStatus("Approved to memory ✓");
-            showToast("Approved - stored in memory");
+            flashInlineStatus(_("Approved to memory ✓"));
+            showToast(_("Approved - stored in memory"));
         } else {
-            showToast("Not added to memory (duplicate, too short, or approvals are off in Settings)");
+            showToast(_("Not added to memory (duplicate, too short, or approvals are off in Settings)"));
         }
     } catch (e) {
-        showToast(`Approve failed: ${e.message}`);
+        showToast(_("Approve failed: {error}", { error: e.message }));
     }
 }
 
@@ -2099,16 +2531,25 @@ async function loadEditorSettings() {
 
 /* ---------- glossary suggestions offered right after a correction (glossary_suggest_on_save) ---------- */
 
-function dismissedTermsKey() { return `okt-glossary-dismissed-${state.projectId}`; }
+/* "Not a term" is kept in the PROJECT (project_prefs glossary_not_terms; the backend leaves those words out of the
+   suggestions). Until 2026-11-19 it was kept in this browser only (localStorage), so the app window, the browser and
+   another PC each asked again; that old list still hides its words and moves to the project with the next click. */
+function legacyNotTermsKey() { return `okt-glossary-dismissed-${state.projectId}`; }
 
-function dismissedTerms() {
-    try { return new Set(JSON.parse(localStorage.getItem(dismissedTermsKey()) || "[]")); } catch { return new Set(); }
+function legacyNotTerms() {
+    try { return JSON.parse(localStorage.getItem(legacyNotTermsKey()) || "[]").map((t) => String(t).toUpperCase()); } catch { return []; }
 }
 
-function dismissTerm(sourceTerm) {
-    const set = dismissedTerms();
-    set.add(sourceTerm.toUpperCase());
-    try { localStorage.setItem(dismissedTermsKey(), JSON.stringify([...set])); } catch { /* ignore */ }
+async function markNotATerm(sourceTerm) {
+    const words = [...new Set([...legacyNotTerms(), sourceTerm.toUpperCase()])];
+    try {
+        await api.projects.setPrefs(state.projectId, { glossary_not_terms_add: words });
+        try { localStorage.removeItem(legacyNotTermsKey()); } catch { /* ignore */ }
+    } catch (e) {
+        // backend unreachable: at least this browser does not ask again
+        try { localStorage.setItem(legacyNotTermsKey(), JSON.stringify(words)); } catch { /* ignore */ }
+        console.warn("[GLOSSARY] 'Not a term' kept in this browser only:", e);
+    }
 }
 
 /** Terms closed with × ("not now"): not offered again until the browser tab is closed (sessionStorage, per project). */
@@ -2126,15 +2567,17 @@ function snoozeTerms(sourceTerms) {
 
 /*
  * One box at a time (each save replaces it), up to 3 rows, every row on its own:
- *   Add        -> glossary term + offer to update old forms in the memory
- *   Not a term -> never offered again in this project (localStorage)
+ *   [field]    -> the Polish term as the glossary will hold it; proposed = your newest fix, change it before Add when
+ *                 that was an inflected form (WYWERNY -> WYWERNA); the proposal is kept in proposed_term
+ *   Add        -> glossary term (origin "edit") + offer one find & replace of the OLD form in the translations of the
+ *                 project and in the memory (the glossary only steers translations made from now on)
+ *   Not a term -> never offered again in this project (project prefs)
  *   ×          -> "not now": the rows still open are not offered again until this tab is closed
  * A row left alone disappears with the next save and can come back when the same fix is saved again.
  */
 function offerGlossarySuggestions(suggestions) {
-    const dismissed = dismissedTerms();
-    const snoozed = snoozedTerms();
-    const fresh = (suggestions || []).filter((s) => !dismissed.has(s.source_term.toUpperCase()) && !snoozed.has(s.source_term.toUpperCase()));
+    const hidden = new Set([...legacyNotTerms(), ...snoozedTerms()]);
+    const fresh = (suggestions || []).filter((s) => !hidden.has(s.source_term.toUpperCase()));
     document.getElementById("glossarySuggestBox")?.remove();
     if (!fresh.length || !state.projectId) return;
 
@@ -2143,8 +2586,8 @@ function offerGlossarySuggestions(suggestions) {
     box.className = "glossary-suggest";
     box.innerHTML = `
         <div class="glossary-suggest-title">
-            <span>Add to glossary? <span class="text-muted">(you fixed this the same way more than once)</span></span>
-            <button type="button" class="glossary-suggest-close" aria-label="Close" title="Not now - these terms are not offered again until you close this tab ('Not a term' hides one for good)">&times;</button>
+            <span>${_h("Add to glossary?")} <span class="text-muted">${_h("(fixed the same way more than once)")}</span></span>
+            <button type="button" class="glossary-suggest-close" aria-label="${_h("Close")}" title="${_h("Not now - these terms are not offered again until this tab is closed ('Not a term' hides one for good)")}">&times;</button>
         </div>`;
     box.querySelector(".glossary-suggest-close").addEventListener("click", () => {
         snoozeTerms([...box.querySelectorAll(".glossary-suggest-row")].map((r) => r.dataset.term));
@@ -2155,34 +2598,96 @@ function offerGlossarySuggestions(suggestions) {
         row.className = "glossary-suggest-row";
         row.dataset.term = s.source_term;
         row.innerHTML = `
-            <span><b>${escapeHtml(s.source_term)}</b> → <b>${escapeHtml(s.new_translation)}</b>
-                <span class="text-muted">(was ${escapeHtml(s.old_translation || "-")}, ${s.occurrences}×)</span></span>
+            <span class="glossary-suggest-pair"><b>${escapeHtml(s.source_term)}</b> →
+                <input type="text" class="glossary-suggest-input" value="${escapeHtml(s.new_translation)}" spellcheck="false"
+                       aria-label="${_h("Polish term for {term}", { term: escHtml(s.source_term) })}"
+                       title="${_h("The Polish term as the glossary will hold it. Use the base (dictionary) form - the model inflects it - so change an inflected form before Add (WYWERNY -> WYWERNA).")}">
+                <span class="text-muted">${_h("(was {old}, {n}×)", { old: escapeHtml(s.old_translation || "-"), n: s.occurrences })}</span></span>
             <span class="glossary-suggest-actions">
-                <button class="primary" data-act="add">Add</button>
-                <button data-act="no">Not a term</button>
+                <button class="primary" data-act="add">${_h("Add")}</button>
+                <button data-act="no">${_h("Not a term")}</button>
             </span>`;
-        row.querySelector('[data-act="add"]').addEventListener("click", async () => {
+        const input = row.querySelector(".glossary-suggest-input");
+        const fit = () => { input.style.width = `${Math.min(26, Math.max(8, input.value.length + 2))}ch`; };
+        input.addEventListener("input", fit);
+        fit();
+        const closeRow = () => {
+            row.remove();
+            if (!box.querySelector(".glossary-suggest-row")) box.remove();
+        };
+        const add = async () => {
+            const target = input.value.trim() || s.new_translation;
             try {
                 await api.glossary.add(state.projectId, {
-                    source_term: s.source_term, target_term: s.new_translation,
-                    auto_detected: true, occurrences: s.occurrences, origin: "scan", proposed_term: s.new_translation,
+                    source_term: s.source_term, target_term: target,
+                    auto_detected: true, occurrences: s.occurrences, origin: "edit", proposed_term: s.new_translation,
                 });
-                showToast(`Glossary: ${s.source_term} → ${s.new_translation}`);
-                offerMemoryCleanup(state.projectId, s.old_translation, s.new_translation);
+                showToast(_("Glossary: {term}", { term: `${s.source_term} → ${target}` }));
+                closeRow();
+                offerOldFormCleanup(s.old_translation, target);
             } catch (e) {
-                showToast(`Glossary: ${e.message}`, 3500);
+                showToast(_("Glossary: {term}", { term: e.message }), 3500);
+                closeRow();
             }
-            row.remove();
-            if (!box.querySelector(".glossary-suggest-row")) box.remove();
+        };
+        row.querySelector('[data-act="add"]').addEventListener("click", add);
+        input.addEventListener("keydown", (e) => {
+            e.stopPropagation();                         // typing here is not an editor shortcut
+            if (e.key === "Enter") { e.preventDefault(); add(); }
         });
         row.querySelector('[data-act="no"]').addEventListener("click", () => {
-            dismissTerm(s.source_term);
-            row.remove();
-            if (!box.querySelector(".glossary-suggest-row")) box.remove();
+            markNotATerm(s.source_term);
+            closeRow();
         });
         box.appendChild(row);
     });
     document.body.appendChild(box);
+}
+
+/**
+ * After "Add": the glossary steers only translations made from now on - pages translated earlier and memory entries
+ * still hold the old form (WIWERNY). When there are any, offer ONE find & replace of the old stem with the new one
+ * ("Word + its inflected forms", so each keeps its ending); the dialog shows every change first, with a tick box per
+ * bubble and one for the memory.
+ */
+async function offerOldFormCleanup(oldTerm, newTerm) {
+    const find = termStem(oldTerm);
+    const replace = termStem(newTerm);
+    if (!state.projectId || find.length < 3 || !replace || find.toLowerCase() === replace.toLowerCase()) return;
+    const query = { find, replace, mode: "prefix", apply: false };
+    let bubbles = 0, entries = 0;
+    try {
+        const [found, memory] = await Promise.all([
+            api.projects.replaceTranslations(state.projectId, query),
+            api.corrections.replace(state.projectId, query).catch(() => ({ count: 0 })),
+        ]);
+        bubbles = (found.changes || []).length;
+        entries = memory.count || 0;
+    } catch (e) {
+        console.warn("[GLOSSARY] old-form preview failed:", e);
+        return;
+    }
+    if (!bubbles && !entries) return;
+    const where = [bubbles ? _n(bubbles, "{n} translated bubble", "{n} translated bubbles") : "",
+                   entries ? _n(entries, "{n} memory entry", "{n} memory entries") : ""].filter(Boolean).join(_(" and "));
+    if (!(await askOk(_("Still using \"{find}...\": {where} - the glossary now says \"{term}\".", { find, where, term: newTerm }) + "\n\n"
+        + _("Open find & replace \"{find}...\" → \"{replace}...\"? Every change is shown first and any can be unticked.", { find, replace }),
+        { ok: _("Open find & replace") }))) return;
+    if (!(await saveIfChanged())) return;            // the replace reads the files: the open bubble's typing first
+    openReplaceDialog(state.projectId, {
+        initialFind: find, initialReplace: replace, initialMode: "prefix", onDone: reloadAfterReplace(),
+    });
+}
+
+/** onDone of the find & replace dialog: when this page changed, show its new text (the selected bubble stays). */
+function reloadAfterReplace() {
+    const selected = state.selectedIndex === null ? null : state.bubbles[state.selectedIndex].bubble_id;
+    return async (keys) => {
+        if (keys.some((k) => k.startsWith(`${pageId}:`))) {
+            await reloadBubbles(selected);
+            if (state.preview) refreshPageImage();
+        }
+    };
 }
 
 function flashInlineStatus(text, isError = false) {
@@ -2197,7 +2702,7 @@ function flashInlineStatus(text, isError = false) {
 async function deleteBubble() {
     if (state.selectedIndex === null) return;
     const bubble = state.bubbles[state.selectedIndex];
-    if (!(await askOk(`Delete bubble ${state.selectedIndex + 1}? This removes it from the page entirely.`, { ok: "Delete", danger: true }))) return;
+    if (!(await askOk(_("Delete bubble {n}? This removes it from the page entirely.", { n: state.selectedIndex + 1 }), { ok: _("Delete"), danger: true }))) return;
  
     try {
         await api.pages.deleteBubble(pageId, bubble.bubble_id);
@@ -2209,10 +2714,10 @@ async function deleteBubble() {
         if (state.selectedIndex !== null) scrollToBubble(state.selectedIndex); // the list jumped to the next bubble - move the image too
         refreshPageImage();    // backend rebuilt the clean image without this bubble's text lines
         recordLastEdit();
-        showToast("Bubble deleted");
+        showToast(_("Bubble deleted"));
     } catch (e) {
         console.error("[EDITOR] Delete failed:", e);
-        showToast(`Delete failed: ${e.message}`);
+        showToast(_("Delete failed: {error}", { error: e.message }));
     }
 }
  
@@ -2279,7 +2784,7 @@ async function goToNextToReview() {
     const order = [...list.slice(idx + 1), ...list.slice(0, Math.max(idx, 0))];
     const target = order.find((p) => p.status !== "excluded" && !done(p));
     if (!target) {
-        showToast(withLayout ? "Every other page is fully reviewed" : "The translation of every other page is reviewed", 4000);
+        showToast(withLayout ? _("Every other page is fully reviewed") : _("The translation of every other page is reviewed"), 4000);
         return;
     }
     if (state.selectedIndex !== null && !(await saveCurrentBubble())) return;

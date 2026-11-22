@@ -40,7 +40,8 @@ def _drawable(ocr_data: dict, style: dict | None = None) -> list[dict]:
     return [
         {"bubble_id": b["bubble_id"], "text": b["text"], "translation": b["translation"], "box_coords": b["box"],
          "line_count": b.get("line_count", 1), "layout": with_style(b.get("layout"), style or {}),
-         "text_rect": bubble_text_rect(ocr_data, b)}
+         "text_rect": bubble_text_rect(ocr_data, b),
+         "own_text": bool(b.get("own_text"))}        # the user's own text: drawn as typed (no upper case)
         for b in ocr_data.get("bubbles", [])
         if not b.get("skip") and (b.get("translation") or "").strip()
     ]
@@ -83,6 +84,7 @@ def page_layout(paths: dict, ocr_data: dict | None = None) -> list[dict]:
              "font_size": p["size"], "angle": p["angle"], "manual_angle": p["manual_angle"], "align": p["align"], "stroke": p["stroke"],
              "valign": p["valign"], "font": p["font_name"], "bold": p["bold"], "italic": p["italic"], "color": p["color"],
              "auto_color": p.get("auto_color", False),        # white letters chosen because the area is dark
+             "opacity": p.get("opacity", 100),               # percent, Lettering "Opacity"
              "overflow": p["overflow"], "lines": len(p["lines"]),
              # the lines as drawn + whether the breaks are the user's own (Lettering "Lines" field)
              "line_texts": list(p["lines"]), "manual_lines": p.get("manual_lines", False),

@@ -8,6 +8,9 @@ Per-project choices that belong to the whole series, not to one page:
                    whole project". Pages already processed keep their own order (page JSON "bubble_order").
   lettering_style  font, bold / italic, letter colour and outline used for every bubble that has no style of its own
                    (Lettering "Use in whole project") - in the editor, in the preview and in every export.
+  glossary_not_terms  source words the user marked "Not a term" in the editor's "Add to glossary?" box (upper case) -
+                   never offered there again. Kept in the browser (localStorage) until 2026-11-19, so the app window,
+                   the browser and another PC each asked again.
 
 Why a file in the project folder (<project>/project_prefs.json, next to export_log.json) and not settings.json: the
 global setting is ONE value for every project (a right-to-left manga next to a left-to-right webtoon), and it travels
@@ -88,6 +91,22 @@ def clean_style(raw) -> dict:
     if raw.get("color") == "white":
         out["color"] = "white"
     return out
+
+
+MAX_NOT_TERMS = 1000
+
+
+def clean_not_terms(raw) -> list[str]:
+    """Upper-cased, de-duplicated, sorted source words (non-strings and over-long values dropped)."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    words = {w.strip().upper() for w in raw if isinstance(w, str) and w.strip() and len(w.strip()) <= 100}
+    return sorted(words)[:MAX_NOT_TERMS]
+
+
+def not_terms(project_dir: str | None) -> set[str]:
+    """Source words never to offer in the editor's "Add to glossary?" box."""
+    return set(clean_not_terms(load(project_dir).get("glossary_not_terms")))
 
 
 def lettering_style(project_dir: str | None) -> dict:

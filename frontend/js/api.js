@@ -4,7 +4,9 @@
  * Every fetch() call in the app goes through here - if the host/port or an
  * endpoint path ever changes, this is the one file to edit.
  */
- 
+
+import { _, _h } from "./lang.js";
+
 // Pages served by the backend itself (/app/... - the packaged app, or http://127.0.0.1:8000/app/ from the source) call
 // the API on their own origin, whatever port the launcher picked. Opened from another local server (VS Code Live
 // Server :5500): the backend's usual address.
@@ -20,27 +22,97 @@ export const API_BASE = SERVED_BY_APP ? location.origin : "http://127.0.0.1:8000
  */
 export function backendDownHint() {
     return SERVED_BY_APP
-        ? `OpenKeyTranslate is not running any more - was it closed (its window, or the console in browser mode)? Start `
-          + `it again (OpenKeyTranslate.exe, or <code>python launcher.py</code> from the source), then reload this page (F5).`
-        : `Is the backend running? Start it with <code>python main.py</code> in the backend folder, then reload this page.`;
+        ? _h("OpenKeyTranslate is not running any more - was it closed (its window, or the console in browser mode)? Start it again (OpenKeyTranslate.exe, or {cmd} from the source), then reload this page (F5).",
+            { cmd: "<code>python launcher.py</code>" })
+        : _h("Is the backend running? Start it with {cmd} in the backend folder, then reload this page.",
+            { cmd: "<code>python main.py</code>" });
 }
  
+/**
+ * Backend refusals the user meets in normal work, in the user's language (HTTPException texts stay English in the
+ * backend). Since 22.11.2026 a page that is being translated / read again refuses other runs of it (routers/pages.py
+ * BUSY_MESSAGES) - the editor's bar above the page has Stop.
+ */
+const KNOWN_DETAILS = {
+    "This page is being processed - wait for it to finish.":
+        _("This page is being read again (Re-OCR) right now - wait until it ends, or press Stop in the bar above the page while it translates."),
+    "This page is already being processed - wait for it to finish.":
+        _("This page is being read again (Re-OCR) right now - wait until it ends, or press Stop in the bar above the page while it translates."),
+    "This page is being translated right now - wait for it to finish (or stop it).":
+        _("This page is being translated right now - wait until it ends, or press Stop in the bar above the page."),
+    "A bubble of this page is being translated right now - wait for it to finish (or stop it).":
+        _("A bubble of this page is being translated right now - wait until it ends, or press Stop in the bar above the page."),
+    "The bubble changed while it was being translated (merged, split or re-read) - the translation was not written. Retranslate it again.":
+        _("The bubble changed while it was being translated (merged, split or read again) - the translation was not written. Retranslate it again."),
+    // project rename (routers/projects.py, js/project-menu.js)
+    "A project or folder with this name already exists.": _("A project or folder with this name already exists - pick another name."),
+    "A page of this project is being processed or translated - wait for it to finish, then rename.":
+        _("A page of this project is being processed or translated - wait until it ends, then rename."),
+};
+
+/**
+ * No answer at all (fetch threw - the program is closed or crashed): the error says so in plain words (the browser's
+ * own text was "Failed to fetch", shown as "Couldn't load this page: Failed to fetch") and a bar at the top of the page
+ * tells what to do. It stays a TypeError with `offline: true` (settings.js retries a save on a TypeError); the bar
+ * goes away by itself with the next request that gets an answer.
+ */
+function offlineError(cause) {
+    const error = new TypeError(_("No answer from OpenKeyTranslate - the program is not running (closed or crashed)."));
+    error.offline = true;
+    error.cause = cause;
+    showOfflineBanner();
+    return error;
+}
+
+function showOfflineBanner() {
+    if (typeof document === "undefined" || !document.body || document.getElementById("offlineBanner")) return;
+    const bar = document.createElement("div");
+    bar.id = "offlineBanner";
+    bar.className = "offline-banner";
+    bar.setAttribute("role", "alert");
+    bar.innerHTML = `<span><b>${_h("OpenKeyTranslate is not answering.")}</b> ${backendDownHint()}</span>
+        <button type="button" class="primary">${_h("Reload the page")}</button>`;
+    bar.querySelector("button").addEventListener("click", () => location.reload());
+    document.body.appendChild(bar);
+}
+
+function hideOfflineBanner() {
+    document.getElementById("offlineBanner")?.remove();
+}
+
 async function request(path, options = {}) {
     const hasBody = options.body !== undefined;
-    const response = await fetch(`${API_BASE}${path}`, {
-        ...options,
-        headers: hasBody ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers,
-    });
+    let response;
+    try {
+        response = await fetch(`${API_BASE}${path}`, {
+            ...options,
+            headers: hasBody ? { "Content-Type": "application/json", ...(options.headers || {}) } : options.headers,
+        });
+    } catch (e) {
+        if (e?.name === "AbortError") throw e;
+        throw offlineError(e);
+    }
+    hideOfflineBanner();
  
     if (!response.ok) {
         let detail = `HTTP ${response.status}`;
+        let info = null;
         try {
             const err = await response.json();
             if (Array.isArray(err.detail)) detail = err.detail.map(d => d.msg || JSON.stringify(d)).join("; ");
+            else if (err.detail && typeof err.detail === "object" && typeof err.detail.message === "string") {
+                // a structured error (a translation failure: {message, kind, keys, models, retry_in}) - the text
+                // stays the message, the rest goes on the error for the page's own wording (translationErrorText)
+                detail = err.detail.message;
+                info = err.detail;
+            }
             else if (err.detail && typeof err.detail === "object") detail = JSON.stringify(err.detail);
             else if (err.detail) detail = err.detail;
         } catch {}
-        throw new Error(detail);
+        const error = new Error(KNOWN_DETAILS[detail] || detail);
+        error.status = response.status;
+        if (info) { error.kind = info.kind; error.info = info; }
+        throw error;
     }
  
     if (response.status === 204) return null;
@@ -56,6 +128,10 @@ export const api = {
     },
     projects: {
         list: () => request("/projects/"),
+        // {name} = rename (the project folder too), {status: "archived" | "active"} = archive / restore
+        update: (projectId, payload) => request(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+        // pages of the project with a run going on now: [{page_id, chapter, file_name, kind, elapsed, bubble?}]
+        runs: (projectId) => request(`/projects/${projectId}/runs`),
         progress: (projectId) => request(`/projects/${projectId}/progress`),   // {total, processed, reviewed}
         // project-wide choices: {bubble_order, lettering_style} (services/project_prefs.py)
         prefs: (projectId) => request(`/projects/${projectId}/prefs`),
@@ -135,7 +211,11 @@ export const api = {
         reorderBubbles: (pageId, payload) =>
             request(`/pages/${pageId}/bubbles/reorder`, { method: "POST", body: JSON.stringify(payload) }),
         // text given = no OCR, the bubble gets the typed text (drawn sound effects)
-        addBubble: (pageId, box, text) => request(`/pages/${pageId}/bubbles`, { method: "POST", body: JSON.stringify(text === undefined ? { box } : { box, text }) }),
+        // nothing = read the area (OCR); {text} = the English text typed (no OCR), translate: false = no AI asked;
+        // {ownText, ownKind: "note" | "target"} = the user's own text in the target language, drawn as typed
+        addBubble: (pageId, box, { text, translate, ownText, ownKind } = {}) => request(`/pages/${pageId}/bubbles`, { method: "POST",
+            body: JSON.stringify(ownText !== undefined ? { box, own_text: ownText, own_kind: ownKind || "note" }
+                : text === undefined ? { box } : { box, text, ...(translate === false ? { translate: false } : {}) }) }),
         // otherIds: one id or a list; order: every merged id in joining order (null = reading-order setting)
         mergeBubble: (pageId, bubbleId, otherIds, order = null) =>
             request(`/pages/${pageId}/bubbles/${bubbleId}/merge`, { method: "POST", body: JSON.stringify({ with: otherIds, order }) }),
@@ -156,6 +236,8 @@ export const api = {
         retranslateBubble: (pageId, bubbleId) =>
             request(`/pages/${pageId}/bubbles/${bubbleId}/retranslate`, { method: "POST" }),
         status: (pageId) => request(`/pages/${pageId}/status`),
+        // stop waiting for the translation of the run going on (page run / page retranslation): {cancelled: bool}
+        cancelRun: (pageId) => request(`/pages/${pageId}/run/cancel`, { method: "POST" }),
         retranslate: (pageId, overwriteEdited = false) =>
             request(`/pages/${pageId}/retranslate?overwrite_edited=${overwriteEdited}`, { method: "POST" }),
         deleteBubble: (pageId, bubbleId) =>
@@ -171,12 +253,24 @@ export const api = {
     system: {
         health: () => request("/system/health"),
         ocrRuntime: () => request("/system/ocr-runtime"),
+        // the background load of the OCR model (js/ocr-status.js): state / retry after a failed load
+        ocrStatus: () => request("/system/ocr"),
+        desktopShortcut: () => request("/system/desktop-shortcut", { method: "POST" }),
+        ocrRetry: () => request("/system/ocr/retry", { method: "POST" }),
         // correction-memory model: state (no loading) / real test (loads it if needed, checks similarities)
         embedder: () => request("/system/embedder"),
         embedderTest: () => request("/system/embedder/test", { method: "POST" }),
         // Settings > Storage & uninstall: places + sizes; delete only caches / logs / spare copies (by item id)
         storage: () => request("/system/storage"),
         storageDelete: (id) => request("/system/storage/delete", { method: "POST", body: JSON.stringify({ id }) }),
+        // Study results page (research.html): run folders of <app root>/research; files at /system/research/{run}/{file}
+        researchRuns: () => request("/system/research"),
+        // interface languages (Settings > Appearance > Language; the pages load one through js/i18n.js)
+        languages: () => request("/system/lang"),
+        languageCreate: (code, language, locale) =>
+            request("/system/lang", { method: "POST", body: JSON.stringify({ code, language, locale }) }),
+        languageFill: (code) => request(`/system/lang/${encodeURIComponent(code)}/fill`, { method: "POST" }),
+        languageFolder: () => request("/system/lang/open-folder", { method: "POST" }),
         // optional AI redraw model (Settings > Add-ons): state / start the one-time download / stop it
         lama: () => request("/system/lama"),
         lamaInstall: () => request("/system/lama/install", { method: "POST" }),

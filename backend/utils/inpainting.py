@@ -59,6 +59,18 @@ RIM_RING_SHARE = 0.8            # ... a ring around the letters belongs to the r
 RIM_RING_SHARE_STRICT = 0.95    # ... (this share when the ground is not checked, "Erase text")
 RIM_GROUND_MAX = 0.35           # ... and the ground just beyond the rim is at most this share light
 RIM_MAX_SHARE = 0.25            # widest rim accepted, as a share of the line height
+LIGHT_TEXT = True               # light letters on a dark ground are measured on the inverted line (see _light_on_dark)
+LIGHT_GROUND_MAX = 100          # ... the ground around the line box is darker than this (median gray) ...
+LIGHT_DARK_SHARE = 0.5          # ... at least this share of the box is dark (gray < 100) ...
+LIGHT_LETTER_SHARE = 0.06       # ... and at least this share of it light (gray >= 170): the letters
+LIGHT_GROUND_TOL = 25           # ... the ground is plain: at least LIGHT_GROUND_PLAIN of it within this of its median ...
+LIGHT_GROUND_PLAIN = 0.6
+LIGHT_GROUND_TEXTURE = 8         # ... and has no screentone texture (mean difference from its 5 x 5 median)
+LIGHT_ENCLOSED_MAX = 0.5        # ... and dark pieces enclosed in the light ones (counters) are below this share of it
+LIGHT_OUTLINE_DELTA = 35        # ... and no more than LIGHT_OUTLINE_SHARE of the pixels around the letters are this much
+LIGHT_OUTLINE_SHARE = 0.2       #     darker than the ground (that is a black outline, not the ground)
+GLOW_REACH = 0.4                # light text: its glow is erased this far from the letters (share of line height) ...
+GLOW_DELTA = 40                 # ... where pixels are this much lighter than the ground
 
 
 def min_glyph_area(bw: float, bh: float) -> int:
@@ -155,14 +167,16 @@ def _level_glyph_mask(image: np.ndarray, box, with_ink: bool = False, centre_ins
     if x1 - x0 < 3 or y1 - y0 < 3:
         return None
     gray = _gray(image[y0:y1, x0:x1])
+    box_roi = np.zeros(gray.shape, np.uint8)
+    cv2.fillPoly(box_roi, [_poly(np.array(box, np.float32) - np.array([x0, y0], np.float32))], 255)
+    box_roi = cv2.dilate(box_roi, np.ones((3, 3), np.uint8), iterations=1)
+    ground = _light_on_dark(gray, box_roi) if LIGHT_TEXT else None
+    if ground is not None:           # light letters: measured as dark ones (their counters, a dark outline as the rim)
+        gray = 255 - gray
     dark = (gray < GLYPH_DARK).astype(np.uint8)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
     if n <= 1:
         return None
-
-    box_roi = np.zeros(gray.shape, np.uint8)
-    cv2.fillPoly(box_roi, [_poly(np.array(box, np.float32) - np.array([x0, y0], np.float32))], 255)
-    box_roi = cv2.dilate(box_roi, np.ones((3, 3), np.uint8), iterations=1)
     touching = np.unique(labels[box_roi > 0])
 
     rh, rw = gray.shape
@@ -200,8 +214,75 @@ def _level_glyph_mask(image: np.ndarray, box, with_ink: bool = False, centre_ins
     rim = _light_rim(gray, ink, bh)
     if rim is not None:
         erase = erase | rim
+    if ground is not None:
+        erase = erase | _glow(255 - gray, ink, bh, ground)
     mask = cv2.dilate(erase.astype(np.uint8) * 255, np.ones((3, 3), np.uint8), iterations=2)   # anti-aliasing halo
     return ((x0, y0), mask, ink) if with_ink else ((x0, y0), mask)
+
+
+def _light_on_dark(gray: np.ndarray, box_roi: np.ndarray) -> int | None:
+    """
+    Light letters on a plain dark ground (white text in a black caption box or on a black panel). Everything here selects
+    DARK ink, so on such a line the "letters" were the counters of A / R / O (the only dark pieces that are letter-sized -
+    the ground reaches the edge of the area) and their halo took bites out of those letters while the rest stayed (Black
+    Jack, test project, Chapter_8/page_002 "MR. MIYAMURA'S CHANCES FOR A"); a line without counters fell back to the
+    rectangle. Three tests, all needed:
+      * the box is mostly dark with some light in it (dark text in a white bubble fails here);
+      * the ground around the box is dark and PLAIN - most of it close to its median: a screentone is half black dots
+        and a glow / gradient varies (white letters with a black outline on a tone, Black Jack vol1_ofcl
+        Chapter_1/page_009, and glowing captions came out worse inverted: their outline / halo stayed as dark letters);
+      * the light pixels are the letters, not the white rim of DARK letters: stroked dark lettering on a dark ground
+        ("PHASE 02" on The Galactic Navy Officer Chapter_2/page_001) has letter-sized dark pieces enclosed by the rims -
+        _light_rim handles it the normal way. Here the enclosed dark pieces (counters) are small next to the light area,
+        and what touches the letters is the ground itself, not an outline darker than it.
+    :return: the ground's gray level (median) for such a line, None for any other. Measured on all 279 processed pages
+    (22.11.2026): only plain black / near-black grounds change.
+    """
+    inside = box_roi > 0
+    if inside.sum() < 20 or (~inside).sum() < 20:
+        return None
+    g_in = gray[inside]
+    if (g_in < 100).mean() < LIGHT_DARK_SHARE or (g_in >= 170).mean() < LIGHT_LETTER_SHARE:
+        return None
+    ground = gray[~inside].astype(np.int16)
+    level = int(np.median(ground))
+    if level >= LIGHT_GROUND_MAX or (np.abs(ground - level) <= LIGHT_GROUND_TOL).mean() < LIGHT_GROUND_PLAIN:
+        return None
+    # a dark SCREENTONE is no plain ground even when its grey is even: its dots differ from their 5 x 5 median (23 on
+    # Black Jack vol1_ofcl Chapter_1/page_009; a black box, a gradient or a glow away from the letters: 0-3)
+    far = ~inside & ~(cv2.dilate((gray >= 120).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0)
+    if far.sum() < 50:
+        return None
+    if np.abs(gray.astype(np.int16) - cv2.medianBlur(gray, 5).astype(np.int16))[far].mean() > LIGHT_GROUND_TEXTURE:
+        return None
+    dark = (gray < GLYPH_DARK).astype(np.uint8)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    rh, rw = gray.shape
+    enclosed = sum(int(stats[i][4]) for i in range(1, n)
+                   if stats[i][0] > 0 and stats[i][1] > 0 and stats[i][0] + stats[i][2] < rw and stats[i][1] + stats[i][3] < rh)
+    light = gray >= 170
+    if enclosed >= LIGHT_ENCLOSED_MAX * int(light.sum()):
+        return None
+    # what touches the light letters is the ground itself - not a black outline darker than it (white letters with a
+    # black outline on a tone: the outline is the darkest thing there, the tone between the letters is lighter)
+    dist = cv2.distanceTransform((~light).astype(np.uint8), cv2.DIST_L2, 3)
+    ring = (dist > 1) & (dist <= 4)
+    if ring.sum() < 10 or int(np.median(gray[ring])) < level - LIGHT_GROUND_TOL:
+        return None
+    if (gray[ring].astype(np.int16) < level - LIGHT_OUTLINE_DELTA).mean() > LIGHT_OUTLINE_SHARE:
+        return None                                  # a darker outline around the letters on a dark-grey tone
+    return level
+
+
+def _glow(gray: np.ndarray, ink: np.ndarray, bh: float, ground: int) -> np.ndarray:
+    """
+    Light lettering on a dark ground often glows: a soft halo lighter than the ground around the letters (Eternally
+    Regressing Knight, Chapter_0/page_007). Erased without it, the halo stayed as the outline of dark letters - the text
+    was still readable. Halo = pixels within GLOW_REACH of a line height from the letters that are GLOW_DELTA lighter
+    than the ground's level. `gray` = the ORIGINAL (not inverted) gray. :return: bool ROI (all False = none).
+    """
+    dist = cv2.distanceTransform((~ink).astype(np.uint8), cv2.DIST_L2, 3)
+    return (dist <= max(3, GLOW_REACH * bh)) & ~ink & (gray.astype(np.int16) > ground + GLOW_DELTA)
 
 
 def _light_rim(gray: np.ndarray, ink: np.ndarray, bh: float, need_ground: bool = True):
@@ -308,7 +389,7 @@ def _plain_ground_flat(image: np.ndarray, mask: np.ndarray, b: dict):
     nearby artwork into the hole - the grey smudge under "WITH THAT KIND OF..." on Chapter_1/page_034. Only masked pixels
     farther than ART_GAP_PX from any non-text ink are painted (TELEA still blends the edge next to the artwork), plus the
     light JPEG halo of the letters; a region whose surroundings are not mostly paper (text over screentone / art) is left
-    to TELEA as before.
+    to TELEA as before. A plain BLACK ground (light text, see _light_on_dark) is treated the same way, inverted.
     """
     ih, iw = image.shape[:2]
     boxes = b.get("boxes", [])
@@ -330,6 +411,12 @@ def _plain_ground_flat(image: np.ndarray, mask: np.ndarray, b: dict):
             cv2.fillPoly(zone, [_poly(np.array(p, np.float32) - np.array([x1, y1], np.float32))], 255)
         free &= cv2.dilate(zone, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * m + 1,) * 2)) > 0
     paper = free & (gray >= PAPER_MIN_GRAY)
+    if LIGHT_TEXT and paper.sum() < PAPER_MIN_SHARE * max(1, free.sum()) \
+            and (free & (gray <= 255 - PAPER_MIN_GRAY)).sum() >= PAPER_MIN_SHARE * max(1, free.sum()):
+        # a plain DARK ground (white text in a black caption box): the same rules on the inverted gray - the hole gets
+        # the ground's own black instead of TELEA pulling in the light JPEG halo of the letters
+        gray = 255 - gray
+        paper = free & (gray >= PAPER_MIN_GRAY)
     if paper.sum() < PAPER_MIN_SHARE * max(1, free.sum()):
         return None
     if _speck_share(gray, free) > PAPER_MAX_SPECKS:
@@ -565,13 +652,15 @@ def _stroke_letters(image: np.ndarray, box):
     if x1 - x0 < 3 or y1 - y0 < 3:
         return None
     gray = _gray(image[y0:y1, x0:x1])
+    box_roi = np.zeros(gray.shape, np.uint8)
+    cv2.fillPoly(box_roi, [_poly(np.array(box, np.float32) - np.array([x0, y0], np.float32))], 255)
+    if LIGHT_TEXT and _light_on_dark(gray, cv2.dilate(box_roi, np.ones((3, 3), np.uint8))) is not None:
+        gray = 255 - gray                               # light letters on a dark ground, see glyph_mask
     dark = (gray < GLYPH_DARK).astype(np.uint8)
     opened = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
     if n <= 1:
         return None
-    box_roi = np.zeros(gray.shape, np.uint8)
-    cv2.fillPoly(box_roi, [_poly(np.array(box, np.float32) - np.array([x0, y0], np.float32))], 255)
     touching = np.unique(labels[cv2.dilate(box_roi, np.ones((3, 3), np.uint8)) > 0])
     rh, rw = gray.shape
     min_area = min_glyph_area(bw, bh)

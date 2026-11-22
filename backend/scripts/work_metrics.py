@@ -60,7 +60,7 @@ sys.path.insert(0, BACKEND_DIR)
 # listed here - it is still counted.
 OP_GROUPS = {
     "merge": "bubbles", "split": "bubbles", "move_lines": "bubbles", "add_bubble": "bubbles",
-    "add_bubble_manual": "bubbles", "delete_bubble": "bubbles", "skip": "bubbles", "unskip": "bubbles",
+    "add_bubble_manual": "bubbles", "add_note": "bubbles", "add_own_text": "bubbles", "delete_bubble": "bubbles", "skip": "bubbles", "unskip": "bubbles",
     "reorder": "bubbles",
     "reocr_bubble": "ocr_text", "reocr_undo": "ocr_text", "edit_source": "ocr_text", "reocr_page": "ocr_text",
     "retranslate_bubble": "translation",

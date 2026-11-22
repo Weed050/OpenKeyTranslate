@@ -45,3 +45,22 @@
 
 .dash-empty p { margin: 0 0 6px; }
 .create-card .create-fields { display: flex; flex-direction: column; gap: 12px; max-width: 520px; }
+.create-card { scroll-margin: 24px; }
+.create-card.flash { animation: create-flash 1.4s ease-out; }   /* "+ New project" at the top jumped here */
+@keyframes create-flash { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
+@media (prefers-reduced-motion: reduce) { .create-card.flash { animation: none; } }
+.folder-info { margin: 6px 0 0; font-size: 12px; }
+/* "+ New project" next to the page title, centred on its line (the base h1 margin-bottom pushed the title up); the
+   sort stays at the right edge. The title itself is a link that reloads the list. */
+.dash-column .page-header h1 { margin: 0; line-height: 1.2; }
+.dash-column .page-header .new-project-link { min-width: 0; margin-left: 24px; margin-right: auto; }
+.page-title-link { color: inherit; text-decoration: none; }
+.page-title-link:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--border-strong); }
+
+/* archived projects (js/project-menu.js): below the others, folded; the cards a little faded */
+.dash-archived { margin-top: var(--space-md); }
+.dash-archived > summary { cursor: pointer; padding: 6px 2px; font-size: 13px; color: var(--text-secondary); user-select: none; }
+.dash-archived > summary:hover { color: var(--text-primary); }
+.dash-archived[open] > summary { margin-bottom: var(--space-sm); }
+.project-card.archived { opacity: 0.75; }
+.project-card.archived:hover, .project-card.archived:focus-within { opacity: 1; }

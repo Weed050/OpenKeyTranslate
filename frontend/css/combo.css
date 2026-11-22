@@ -1,0 +1,18 @@
+/* frontend/css/combo.css
+   The suggestion list of js/combo.js (model of an API key, name of a new project): fixed under (or over) its field,
+   every suggestion shown - the matching ones first, a thin line, the rest dimmed. Added by combo.js itself. */
+
+.combo-input { padding-right: 26px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position: calc(100% - 13px) 50%, calc(100% - 8px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.combo-list { position: fixed; z-index: 1000; max-height: 300px; max-width: min(520px, 94vw); overflow-y: auto; padding: 4px;
+  background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .28); font-size: 13px; }
+.combo-item { display: flex; align-items: baseline; gap: 10px; padding: 5px 9px; border-radius: 4px; cursor: pointer;
+  color: var(--text-primary); white-space: nowrap; }
+.combo-item.dim { color: var(--text-secondary); }
+.combo-item.current .combo-value { font-weight: 600; }
+.combo-item:hover, .combo-item.active { background: var(--accent-soft, var(--bg-panel-2)); color: var(--text-primary); }
+.combo-note { margin-left: auto; padding-left: 12px; font-size: 11px; color: var(--text-muted); }
+.combo-sep { height: 1px; margin: 4px 6px; background: var(--border); }
+.combo-empty { padding: 6px 9px; color: var(--text-muted); font-style: italic; }

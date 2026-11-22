@@ -1,5 +1,5 @@
 <!-- frontend/settings.html -->
- 
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,9 +7,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="img/okt-logo.svg" type="image/svg+xml">
     <link rel="alternate icon" href="img/okt.ico">
-    <title>OpenKeyTranslate - Settings</title>
+    <title data-i18n>OpenKeyTranslate - Settings</title>
     <link rel="stylesheet" href="css/tokens.css">
     <script src="js/theme.js"></script>
+    <script src="js/i18n.js"></script>
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/layout.css">
     <link rel="stylesheet" href="css/appearance.css">
@@ -19,525 +20,575 @@
     <script src="js/help.js" defer></script>
 </head>
 <body>
- 
+
     <div class="app-shell">
         <nav class="sidebar">
-            <a class="sidebar-brand" href="index.html" title="All projects (start page)"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
- 
+            <a class="sidebar-brand" href="index.html" title="All projects (start page)" data-i18n-attr="title"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
+
             <div class="sidebar-section">
-                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)">Projects</a>
+                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)" data-i18n data-i18n-attr="title">Projects</a>
                 <div id="sidebarActive"></div>
             </div>
- 
+
             <div class="sidebar-section hidden" id="sidebarArchivedSection">
-                <div class="sidebar-label">Archived</div>
+                <div class="sidebar-label" data-i18n>Archived</div>
                 <div id="sidebarArchived"></div>
             </div>
- 
+
             <div class="sidebar-footer">
                 <div class="hidden" id="sidebarProjectLinks"></div>
-                <a class="sidebar-link" href="index.html">Projects</a>
-                <a class="sidebar-link" href="settings.html">Settings</a>
+                <a class="sidebar-link" href="index.html" data-i18n>Projects</a>
+                <a class="sidebar-link" href="settings.html" data-i18n>Settings</a>
             </div>
         </nav>
- 
+
         <main class="main-content">
           <div class="settings-layout">
            <div class="settings-cards">
             <div class="page-header">
-                <h1>Settings</h1>
+                <h1 data-i18n>Settings</h1>
             </div>
- 
-            <div class="card">
-                <h2>Workspace</h2>
+
+            <!-- the cards have fixed ids: the section list (js/settings.js) would otherwise make them from the heading,
+                 which changes with the language of the interface -->
+            <div class="card" id="workspace">
+                <h2 data-i18n>Workspace</h2>
                 <div class="row">
                     <div>
-                        <div class="text-muted">Main workspace folder (database + projects)</div>
-                        <div class="text-mono" id="currentWorkspacePath">Loading...</div>
+                        <div class="text-muted" data-i18n>Main workspace folder (database + projects)</div>
+                        <div class="text-mono" id="currentWorkspacePath" data-i18n>Loading...</div>
                     </div>
-                    <button class="copy-btn" id="copyWorkspaceBtn" title="Copy the folder path to the clipboard">Copy path</button>
+                    <button class="copy-btn" id="copyWorkspaceBtn" title="Copy the folder path to the clipboard" data-i18n data-i18n-attr="title">Copy path</button>
                 </div>
                 <div style="display:flex; gap:8px; margin-top:12px;">
-                    <button id="changeWorkspaceBtn">Change workspace folder...</button>
-                    <button id="resetWorkspaceBtn" class="danger">Reset to default (AppData)</button>
+                    <button id="changeWorkspaceBtn" data-i18n>Change workspace folder...</button>
+                    <button id="resetWorkspaceBtn" class="danger" data-i18n>Reset to default (AppData)</button>
                 </div>
                 <p class="text-muted" id="settingsStatus" style="margin-top:10px;"></p>
             </div>
 
-            <div class="card">
-                <h2>Appearance</h2>
-                <p class="text-muted">Stored in this browser only and applied at once. Printing always uses the neutral light look.</p>
+            <div class="card" id="appearance">
+                <h2 data-i18n>Appearance</h2>
+                <p class="text-muted" data-i18n>Stored in this browser only and applied at once. Printing always uses the neutral light look.</p>
                 <div class="appearance-row">
-                    <div class="appearance-row-label">Color scheme</div>
-                    <div class="scheme-grid" id="schemeGrid" role="radiogroup" aria-label="Color scheme"></div>
+                    <div class="appearance-row-label" data-i18n>Color scheme</div>
+                    <div class="scheme-grid" id="schemeGrid" role="radiogroup" aria-label="Color scheme" data-i18n-attr="aria-label"></div>
                 </div>
                 <div class="appearance-row">
-                    <div class="appearance-row-label">Light theme colors<small>used while the app is light</small></div>
-                    <div class="palette-grid" id="paletteGridLight" role="radiogroup" aria-label="Colors of the light theme"></div>
+                    <div class="appearance-row-label" data-i18n>Light theme colors<small>used while the app is light</small></div>
+                    <div class="palette-grid" id="paletteGridLight" role="radiogroup" aria-label="Colors of the light theme" data-i18n-attr="aria-label"></div>
                 </div>
                 <div class="appearance-row">
-                    <div class="appearance-row-label">Dark theme colors<small>used while the app is dark</small></div>
-                    <div class="palette-grid" id="paletteGridDark" role="radiogroup" aria-label="Colors of the dark theme"></div>
+                    <div class="appearance-row-label" data-i18n>Dark theme colors<small>used while the app is dark</small></div>
+                    <div class="palette-grid" id="paletteGridDark" role="radiogroup" aria-label="Colors of the dark theme" data-i18n-attr="aria-label"></div>
                 </div>
                 <div class="appearance-row">
-                    <div class="appearance-row-label">Surface tint</div>
+                    <div class="appearance-row-label" data-i18n>Surface tint</div>
                     <div>
-                        <div class="segmented" id="tintSwitch" role="radiogroup" aria-label="Surface tint"></div>
-                        <p class="appearance-note">How much of the theme color goes into backgrounds and panels. The accent (buttons, selection) is the same at every level; Slate and Ink stay neutral.</p>
+                        <div class="segmented" id="tintSwitch" role="radiogroup" aria-label="Surface tint" data-i18n-attr="aria-label"></div>
+                        <p class="appearance-note" data-i18n>How much of the theme color goes into backgrounds and panels. The accent (buttons, selection) is the same at every level; Slate and Ink stay neutral.</p>
+                    </div>
+                </div>
+                <div class="appearance-row">
+                    <div class="appearance-row-label" data-i18n>Language<small>of the app's texts</small></div>
+                    <div>
+                        <select id="langSelect" aria-label="Language of the app's texts" data-i18n-attr="aria-label"><option value="en">English</option></select>
+                        <span class="text-muted lang-status" id="langStatus" role="status" aria-live="polite"></span>
+                        <p class="appearance-note" data-i18n>Translated so far: the project list, the page list, the editor, Memory, Settings, the sidebar and dialogs, and the <a href="research.html">Study results</a> page. History and the texts of Help stay in English until their texts are added to the language files; messages that come from the backend (errors) stay English. Applies to pages opened after the change.</p>
+                        <ul class="lang-list" id="langList"></ul>
+                        <details class="lang-add" id="langAdd">
+                            <summary data-i18n>Add a language…</summary>
+                            <!-- the example request is an element of its own: it contains "<0>…</0>" as text, which inside the
+                                 paragraph's key would read as the paragraph's own tags -->
+                            <p class="appearance-note" data-i18n>The file lists every text of the translated pages in English, each with an empty value. Fill the values in - by hand or with a chat, e.g. <i><span data-i18n>"Fill every empty value with the Czech translation of its key. Keep {placeholders} and the tags &lt;0&gt;…&lt;/0&gt; / &lt;0/&gt; as they are."</span></i> - save it, then pick the language above. An empty value stays English. For a built-in language (Polski) the file starts with its translations, so you can fix single texts. The files are in the <code>lang</code> folder of the app data and go into the Backup.</p>
+                            <div class="lang-new">
+                                <input type="text" id="langNameInput" placeholder="Name, e.g. Čeština" maxlength="60" aria-label="Name of the language, as its speakers write it" data-i18n-attr="placeholder aria-label">
+                                <input type="text" id="langCodeInput" placeholder="Code, e.g. cs" maxlength="16" aria-label="Language code (pl, cs, pt-BR...)" data-i18n-attr="placeholder aria-label">
+                                <button id="langCreateBtn" title="Make <app data>/lang/<code>.json from the list of texts and show it in the file explorer" data-i18n data-i18n-attr="title">Create file</button>
+                                <button id="langFolderBtn" title="The folder of your language files (made if it is not there yet)" data-i18n data-i18n-attr="title">Open folder</button>
+                            </div>
+                        </details>
                     </div>
                 </div>
             </div>
- 
-            <div class="card">
-                <h2>Editor</h2>
+
+            <div class="card" id="editor">
+                <h2 data-i18n>Editor</h2>
                 <div class="row">
-                    <div class="text-muted">Polish spellcheck in translation text field (browser's built-in dictionary - needs a Polish language pack in your OS/browser to actually underline anything)</div>
+                    <div class="text-muted" data-i18n>Polish spellcheck in translation text field (browser's built-in dictionary - needs a Polish language pack in your OS/browser to actually underline anything)</div>
                     <label style="display:flex; align-items:center; gap:6px;">
-                        <input type="checkbox" id="spellcheckSettingCheckbox"> Enable
+                        <input type="checkbox" id="spellcheckSettingCheckbox"> <span data-i18n>Enable</span>
                     </label>
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Stored in this browser only. Pages read before this version show only the kept readings - Re-OCR a page to collect the rest.">OCR debug view: an <b>OCR debug</b> button over the page in the editor shows every raw OCR reading with its confidence, second-chance (rescued) readings, readings under the threshold, what the filters dropped and where a tall page was cut into slices</div>
+                    <div class="text-muted" title="Stored in this browser only. Pages read before this version show only the kept readings - Re-OCR a page to collect the rest." data-i18n data-i18n-attr="title">OCR debug view: an <b>OCR debug</b> button over the page in the editor shows every raw OCR reading with its confidence, second-chance (rescued) readings, readings under the threshold, what the filters dropped and where a tall page was cut into slices</div>
                     <label style="display:flex; align-items:center; gap:6px;">
-                        <input type="checkbox" id="ocrDebugSettingCheckbox"> Show
+                        <input type="checkbox" id="ocrDebugSettingCheckbox"> <span data-i18n>Show</span>
                     </label>
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Stored in this browser only. The box can still be ticked or cleared in the merge dialog for one merge.">Merging bubbles (<b>Merge with &uarr; / &darr;</b>, Shift+click + <b>Merge...</b>): <b>Translate the merged bubble again</b> ticked by default. Off = the joined translation of the pieces stays and you fix it by hand (no request).</div>
+                    <div class="text-muted" title="Stored in this browser only. The box can still be ticked or cleared in the merge dialog for one merge." data-i18n data-i18n-attr="title">Merging bubbles (<b>Merge with &uarr; / &darr;</b>, Shift+click + <b>Merge...</b>): <b>Translate the merged bubble again</b> ticked by default. Off = the joined translation of the pieces stays and you fix it by hand (no request).</div>
                     <label style="display:flex; align-items:center; gap:6px;">
-                        <input type="checkbox" id="mergeRetranslateSettingCheckbox"> Ticked
+                        <input type="checkbox" id="mergeRetranslateSettingCheckbox"> <span data-i18n>Ticked</span>
                     </label>
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Stored in this browser only. A re-read by the OCR (Re-OCR bubble, Set area &amp; re-OCR) always asks, so you see what it read and can undo it.">After you <b>edit the original (English) text</b> of a bubble: translate it again, keep the translation (the panel then reminds you that the text changed), or ask every time</div>
+                    <div class="text-muted" title="Stored in this browser only. A re-read by the OCR (Re-OCR bubble, Set area &amp; re-OCR) always asks, so you see what it read and can undo it." data-i18n data-i18n-attr="title">After you <b>edit the original (English) text</b> of a bubble: translate it again, keep the translation (the panel then reminds you that the text changed), or ask every time</div>
                     <select id="sourceChangeSelect" style="max-width:220px;">
-                        <option value="ask">Ask every time</option>
-                        <option value="translate">Translate again</option>
-                        <option value="keep">Keep the translation</option>
+                        <option value="ask" data-i18n>Ask every time</option>
+                        <option value="translate" data-i18n>Translate again</option>
+                        <option value="keep" data-i18n>Keep the translation</option>
                     </select>
                 </div>
-                <p class="text-muted" style="margin:8px 0 0;"><b>Redraw (AI)</b> (optional clean tool for text over drawings) is installed in <a href="#addons">Add-ons</a>.</p>
+                <div class="row">
+                    <div class="text-muted" title="Stored in this browser only. Shift+click on the button always asks." data-i18n data-i18n-attr="title"><b>Translate page</b> in the editor: ask what to translate every time, or always translate the bubbles that still have the AI text, or always all of them (your edits are overwritten)</div>
+                    <select id="retranslateScopeSelect" style="max-width:220px;">
+                        <option value="ask" data-i18n>Ask every time</option>
+                        <option value="ai" data-i18n>Bubbles with the AI text</option>
+                        <option value="all" data-i18n>All bubbles (edits overwritten)</option>
+                    </select>
+                </div>
+                <p class="text-muted" style="margin:8px 0 0;" data-i18n><b>Redraw (AI)</b> (optional clean tool for text over drawings) is installed in <a href="#addons">Add-ons</a>.</p>
             </div>
 
             <div class="card" id="addons">
-                <h2 data-toc="Add-ons">Add-ons (optional downloads)</h2>
-                <p class="text-muted">Extra tools that are not needed for translating and are not downloaded until you install them. They run on this computer; Remove deletes them again (also listed in <a href="#storage" data-scan>Storage &amp; uninstall</a>).</p>
+                <h2 data-toc="Add-ons" data-i18n data-i18n-attr="data-toc">Add-ons (optional downloads)</h2>
+                <p class="text-muted" data-i18n>Extra tools that are not needed for translating and are not downloaded until you install them. They run on this computer; Remove deletes them again (also listed in <a href="#storage" data-scan>Storage &amp; uninstall</a>).</p>
                 <div class="addon" id="lamaRow">
                     <div class="addon-main">
-                        <div class="addon-title">Redraw (AI) - big-LaMa model <span class="text-muted">196 MB</span></div>
-                        <div class="text-muted">A clean tool for text over drawings and gradients: in the editor you mark a rectangle (the arrow next to <b>Clean area</b> &gt; <b>Redraw (AI)</b>) and the model redraws what is under it - a few seconds on the CPU. Never used by itself: in white bubbles and on plain paper it invents texture, so the normal cleaning stays the default there. Model: big-LaMa (Suvorov et al., WACV 2022, Apache-2.0), file checked after the download.</div>
+                        <div class="addon-title" data-i18n>Redraw (AI) - big-LaMa model <span class="text-muted">196 MB</span></div>
+                        <div class="text-muted" data-i18n>A clean tool for text over drawings and gradients: in the editor you mark a rectangle (the arrow next to <b>Clean area</b> &gt; <b>Redraw (AI)</b>) and the model redraws what is under it - a few seconds on the CPU. Never used by itself: in white bubbles and on plain paper it invents texture, so the normal cleaning stays the default there. Model: big-LaMa (Suvorov et al., WACV 2022, Apache-2.0), file checked after the download.</div>
                         <progress id="lamaProgress" class="hidden" max="100" value="0"></progress>
                         <div id="lamaState" class="key-hint"></div>
                     </div>
                     <div class="addon-actions">
-                        <button id="lamaInstallBtn" type="button">Install</button>
-                        <button id="lamaCancelBtn" type="button" class="hidden">Cancel</button>
-                        <button id="lamaRemoveBtn" type="button" class="danger hidden">Remove</button>
+                        <button id="lamaInstallBtn" type="button" data-i18n>Install</button>
+                        <button id="lamaCancelBtn" type="button" class="hidden" data-i18n>Cancel</button>
+                        <button id="lamaRemoveBtn" type="button" class="danger hidden" data-i18n>Remove</button>
                     </div>
                 </div>
             </div>
 
-            <div class="card">
-                <h2 data-toc="Shortcuts">Keyboard shortcuts</h2>
-                <p class="text-muted">Stored in this browser only. A key cannot be given twice where both actions could fire, nor taken from the browser; an action that also works while typing needs Ctrl or Alt. Fixed: Esc cancels, Shift+click picks bubbles to merge, Ctrl+scroll zooms.</p>
+            <div class="card" id="shortcuts">
+                <h2 data-toc="Shortcuts" data-i18n data-i18n-attr="data-toc">Keyboard shortcuts</h2>
+                <p class="text-muted" data-i18n>Stored in this browser only. A key cannot be given twice where both actions could fire, nor taken from the browser; an action that also works while typing needs Ctrl or Alt. Fixed: Esc cancels, Shift+click picks bubbles to merge, Ctrl+scroll zooms.</p>
                 <div id="shortcutList" class="shortcut-list"></div>
                 <div style="display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap;">
-                    <button id="resetShortcutsBtn">Reset all to default</button>
-                    <button id="exportShortcutsBtn" title="Save only your shortcuts to a small .json file (to share them or copy them to another browser). The full Backup takes them too when its box for browser preferences is ticked.">Export…</button>
-                    <button id="importShortcutsBtn" title="Load shortcuts from a file made with Export (another browser or computer)">Import…</button>
+                    <button id="resetShortcutsBtn" data-i18n>Reset all to default</button>
+                    <button id="exportShortcutsBtn" title="Save only your shortcuts to a small .json file (to share them or copy them to another browser). The full Backup takes them too when its box for browser preferences is ticked." data-i18n data-i18n-attr="title">Export…</button>
+                    <button id="importShortcutsBtn" title="Load shortcuts from a file made with Export (another browser or computer)" data-i18n data-i18n-attr="title">Import…</button>
                     <input type="file" id="importShortcutsFile" accept=".json,application/json" class="hidden">
                     <span class="text-muted" id="shortcutStatus"></span>
                 </div>
             </div>
 
             <div class="card" id="translation">
-                <h2 data-toc="Translation &amp; API keys">Translation &amp; API keys (BYOK)</h2>
+                <h2 data-toc="Translation &amp; API keys" data-i18n data-i18n-attr="data-toc">Translation &amp; API keys (BYOK)</h2>
                 <div class="quick-start">
-                    <b>Quick start</b>
+                    <b data-i18n>Quick start</b>
                     <ol>
-                        <li>Get a free key: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a> or <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio (Gemini)</a> - or use any OpenAI-compatible service, or a local Ollama / LM Studio.</li>
-                        <li><i>+ Add key</i> (or the empty row), pick the provider and paste the key.</li>
-                        <li>Press <i>Test</i> next to the key - the result appears right under it. Everything is saved when you leave a field, no restart.</li>
+                        <li data-i18n>Get a free key: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a> or <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio (Gemini)</a> - or use any OpenAI-compatible service, or a local Ollama / LM Studio.</li>
+                        <li data-i18n><i>+ Add key</i> (or the empty row), pick the provider and paste the key.</li>
+                        <li data-i18n>Press <i>Test</i> next to the key - the result appears right under it. Everything is saved when you leave a field, no restart.</li>
                     </ol>
-                    <span class="text-muted">Only the text of the bubbles is sent to the provider - the page images never leave this computer.</span>
+                    <span class="text-muted" data-i18n>Only the text of the bubbles is sent to the provider - the page images never leave this computer.</span>
                 </div>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;">
-                        <input type="checkbox" id="translationOnCheckbox"> Translate pages (off = OCR only)
+                        <input type="checkbox" id="translationOnCheckbox"> <span data-i18n>Translate pages (off = OCR only)</span>
                     </label>
                 </div>
-                <h3 class="key-heading">Keys <span class="text-muted">used from the top - when a key hits its limit (or fails), the next one switched on takes over; providers can be mixed</span></h3>
+                <h3 class="key-heading" data-i18n>Keys <span class="text-muted">used from the top - when a key hits its limit (or fails), the next one switched on takes over; providers can be mixed</span></h3>
                 <div id="keyList" class="key-list"></div>
                 <datalist id="compatPresets"></datalist>
                 <div class="key-actions">
-                    <button id="addKeyBtn">+ Add key</button>
-                    <button id="testTranslationBtn" title="One tiny translation exactly as a page would be translated: through the first key that is switched on and not resting after a limit">Test the pool</button>
+                    <button id="addKeyBtn" data-i18n>+ Add key</button>
+                    <button id="testTranslationBtn" title="One tiny translation exactly as a page would be translated: through the first key that is switched on and not resting after a limit" data-i18n data-i18n-attr="title">Test the pool</button>
                 </div>
                 <div id="poolTestResult" class="key-result hidden" role="status"></div>
-                <p class="text-muted key-ab-note" id="keyAbNote">A/B experiment (memory vs. no memory, on in <a href="#memory">Correction memory</a>): both versions of a bubble always go through the <b>same key and model</b>. If that key is busy at that moment, the pair is skipped instead of comparing two models.</p>
-                <h3 class="key-heading">Default model per provider <span class="text-muted">used by every key whose Model field is empty</span></h3>
+                <p class="text-muted key-ab-note" id="keyAbNote" data-i18n>A/B experiment (memory vs. no memory, on in <a href="#memory">Correction memory</a>): both versions of a bubble always go through the <b>same key and model</b>. If that key is busy at that moment, the pair is skipped instead of comparing two models.</p>
+                <h3 class="key-heading" data-i18n>Default model per provider <span class="text-muted">used by every key whose Model field is empty</span></h3>
                 <div class="row">
                     <div class="text-muted">Groq</div>
-                    <input type="text" id="providerModelGroq" list="modelsGroq" style="max-width:320px;" spellcheck="false">
+                    <input type="text" id="providerModelGroq" style="max-width:320px;" spellcheck="false">
                 </div>
                 <div class="row">
                     <div class="text-muted">Gemini</div>
-                    <input type="text" id="providerModelGemini" list="modelsGemini" style="max-width:320px;" spellcheck="false">
+                    <input type="text" id="providerModelGemini" style="max-width:320px;" spellcheck="false">
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Model names depend on the server: e.g. meta-llama/llama-3.3-70b-instruct (OpenRouter), mistral-small-latest, deepseek-chat, llama3.1 (Ollama). The Models button of a key lists them.">OpenAI-compatible</div>
-                    <input type="text" id="providerModelCompat" style="max-width:320px;" spellcheck="false" placeholder="e.g. llama3.1">
+                    <div class="text-muted" title="Model names depend on the server: e.g. meta-llama/llama-3.3-70b-instruct (OpenRouter), mistral-small-latest, deepseek-chat, llama3.1 (Ollama). The Models button of a key lists them." data-i18n data-i18n-attr="title">OpenAI-compatible</div>
+                    <input type="text" id="providerModelCompat" style="max-width:320px;" spellcheck="false" placeholder="e.g. llama3.1" data-i18n-attr="placeholder">
                 </div>
-                <datalist id="modelsGroq"></datalist>
-                <datalist id="modelsGemini"></datalist>
                 <div class="row">
-                    <div class="text-muted">Temperature (0 = most repeatable; use 0 for the zero-shot vs memory experiment)</div>
+                    <div class="text-muted" title="Gemini 3.6 Flash, 3.5 Flash-Lite and newer Gemini models ignore the temperature - it is not sent to them, and History marks those translations." data-i18n data-i18n-attr="title">Temperature (0 = most repeatable; use 0 for the zero-shot vs memory experiment; newer Gemini models ignore it)</div>
                     <input type="text" id="temperatureInput" style="max-width:80px;" inputmode="decimal">
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Upper limit for the model's answer to ONE page (the JSON with every bubble's translation). 4096 is plenty for a manga page; raise it only if very dense pages come back cut off.">Max output tokens per page (advanced; default 4096)</div>
+                    <div class="text-muted" title="Upper limit for the model's answer to ONE page (the JSON with every bubble's translation). 4096 is plenty for a manga page; raise it only if very dense pages come back cut off." data-i18n data-i18n-attr="title">Max output tokens per page (advanced; default 4096)</div>
                     <input type="text" id="translationMaxTokensInput" style="max-width:80px;" inputmode="numeric">
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Gemini 2.5 thinking tokens count against the output limit and can cut off the JSON of a dense page. 0 = off (Flash), -1 = model default. Pro models use at least 128.">Gemini thinking budget (tokens; 0 = off, -1 = model default)</div>
+                    <div class="text-muted" title="Gemini 2.5 only. Thinking tokens count against the output limit and can cut off the JSON of a dense page. 0 = off (Flash), -1 = model default. Pro models use at least 128." data-i18n data-i18n-attr="title">Gemini 2.5 thinking budget (tokens; 0 = off, -1 = model default)</div>
                     <input type="text" id="geminiThinkingInput" style="max-width:80px;" inputmode="numeric">
                 </div>
-                <button id="saveTranslationBtn" class="primary">Save</button>
+                <div class="row">
+                    <div class="text-muted" title="Gemini 3 and later take a level instead of a budget and cannot switch thinking off. Thinking tokens count against the output limit, and every page waits longer. Minimal is the closest to the 2.5 budget 0; models without it (Pro, 3.8 Flash, Gemini 4) get Low. These models also ignore the temperature (from 3.6 Flash and 3.5 Flash-Lite on) - it is not sent to them. The level is saved with every translation (History)." data-i18n data-i18n-attr="title">Gemini 3+ thinking level</div>
+                    <select id="geminiThinkingLevelSelect" style="max-width:220px;">
+                        <option value="minimal" data-i18n>Minimal (closest to off)</option>
+                        <option value="low" data-i18n>Low</option>
+                        <option value="medium" data-i18n>Medium</option>
+                        <option value="high" data-i18n>High</option>
+                        <option value="" data-i18n>Model default (3.6 Flash: Medium)</option>
+                    </select>
+                </div>
+                <button id="saveTranslationBtn" class="primary" data-i18n>Save</button>
                 <p class="text-muted" id="translationStatus" style="margin-top:10px; white-space:pre-wrap;"></p>
             </div>
 
             <div class="card" id="memory">
-                <h2>Correction memory <button type="button" class="help-q" data-help="settings-memory" title="What these settings do - with examples">?</button></h2>
+                <h2><span data-i18n>Correction memory</span> <button type="button" class="help-q" data-help="settings-memory" title="What these settings do - with examples" data-i18n-attr="title">?</button></h2>
                 <div class="key-actions" style="align-items:center; margin:0 0 4px; flex-wrap:wrap;">
-                    <span class="text-muted" id="embedderState">Memory model: …</span>
-                    <button id="embedderTestBtn" title="Loads the local embedding model if it is not loaded yet (so a failed load at start is retried) and checks that it tells similar lines from unrelated ones. Nothing is sent to the internet if the model is already on disk.">Test memory model</button>
+                    <span class="text-muted" id="embedderState" data-i18n>Memory model: …</span>
+                    <button id="embedderTestBtn" title="Loads the local embedding model if it is not loaded yet (so a failed load at start is retried) and checks that it tells similar lines from unrelated ones. Nothing is sent to the internet if the model is already on disk." data-i18n data-i18n-attr="title">Test memory model</button>
                 </div>
                 <div id="embedderTestResult" class="key-result hidden" role="status"></div>
                 <div class="row">
-                    <div class="text-muted">Similarity threshold for memory hints (0.0-1.0, lower = more matches)</div>
+                    <div class="text-muted" data-i18n>Similarity threshold for memory hints (0.0-1.0, lower = more matches)</div>
                     <input type="text" id="memorySimilarityInput" style="max-width:80px;" inputmode="decimal">
                 </div>
                 <div class="row">
-                    <div class="text-muted">Max memory hints sent per bubble (1-3 recommended)</div>
+                    <div class="text-muted" data-i18n>Max memory hints sent per bubble (1-3 recommended)</div>
                     <input type="text" id="memoryTopKInput" style="max-width:80px;" inputmode="numeric">
                 </div>
                 <div class="row">
-                    <div class="text-muted">Minimum words in the translation to store a correction - only for sources longer than the short-phrase limit below (0 = no minimum)</div>
+                    <div class="text-muted" data-i18n>Minimum words in the translation to store a correction - only for sources longer than the short-phrase limit below (0 = no minimum)</div>
                     <input type="text" id="memoryMinWordsInput" style="max-width:80px;" inputmode="numeric">
                 </div>
                 <div class="row">
-                    <div class="text-muted">Short phrase limit: sources with this many words or fewer are matched by exact text, not embeddings (0 = off)</div>
+                    <div class="text-muted" data-i18n>Short phrase limit: sources with this many words or fewer are matched by exact text, not embeddings (0 = off)</div>
                     <input type="text" id="memoryShortPhraseInput" style="max-width:80px;" inputmode="numeric">
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Share of content words (stopwords ignored) a fuzzy match must ALSO have in common with the line, unless its similarity is 0.90 or more. Filters 'same topic, different line' matches. 25 recommended.">Minimum content-word overlap for fuzzy matches (%, 0 = off)</div>
+                    <div class="text-muted" title="Share of content words (stopwords ignored) a fuzzy match must ALSO have in common with the line, unless its similarity is 0.90 or more. Filters 'same topic, different line' matches. 25 recommended." data-i18n data-i18n-attr="title">Minimum content-word overlap for fuzzy matches (%, 0 = off)</div>
                     <input type="text" id="memoryLexicalInput" style="max-width:80px;" inputmode="numeric">
                 </div>
                 <label style="display:flex; align-items:center; gap:6px; margin:6px 0 0;">
-                    <input type="checkbox" id="memoryStoreApprovedCheckbox"> Allow approving unchanged translations into memory ("Approve to memory" button in the editor)
+                    <input type="checkbox" id="memoryStoreApprovedCheckbox"> <span data-i18n>Allow approving unchanged translations into memory ("Approve to memory" button in the editor)</span>
                 </label>
-                <p class="setting-note">Normally only translations you <b>changed</b> become memory examples. On: the editor gets an extra
+                <p class="setting-note" data-i18n>Normally only translations you <b>changed</b> become memory examples. On: the editor gets an extra
                     <b>Approve to memory</b> button that stores an AI translation you found perfect as an example too (moving on never does).
                     Off by default - the AI would then learn from its own text.</p>
                 <!-- A/B switch + the option that only matters while it is on (indented under it, greyed out when off) -->
                 <div class="ab-block">
                     <label style="display:flex; align-items:center; gap:6px; margin:6px 0 0;">
-                        <input type="checkbox" id="memoryAbCheckbox"><span>A/B experiment (research): also translate matched bubbles <b>without</b> the memory</span>
-                        <button type="button" class="help-q" data-help="ab" title="What an A/B experiment is and what it costs">?</button>
+                        <input type="checkbox" id="memoryAbCheckbox"><span data-i18n>A/B experiment (research): also translate matched bubbles <b>without</b> the memory</span>
+                        <button type="button" class="help-q" data-help="ab" title="What an A/B experiment is and what it costs" data-i18n-attr="title">?</button>
                     </label>
-                    <p class="setting-note">Measures whether the memory helps: a bubble that got memory examples is translated a second
+                    <p class="setting-note" data-i18n>Measures whether the memory helps: a bubble that got memory examples is translated a second
                         time without them (the control); History &gt; Research view compares the two. Costs one more request for such bubbles,
                         so it is off by default. Switching it off keeps the value below for the next time.</p>
                     <div class="row ab-dependent">
-                        <div class="text-muted">A/B sample rate: share of pages that get the extra call (0.0-1.0; lower saves API quota)</div>
+                        <div class="text-muted" data-i18n>A/B sample rate: share of pages that get the extra call (0.0-1.0; lower saves API quota)</div>
                         <input type="text" id="memoryAbRateInput" style="max-width:80px;" inputmode="decimal">
                     </div>
                 </div>
-                <h3 style="margin:14px 0 6px; font-size:14px;">Terminology and casing</h3>
-                <label style="display:flex; align-items:center; gap:6px; margin:6px 0;" title="After translation every glossary term is checked (any Polish inflection counts). Bubbles that miss one get ONE extra call that inserts the term and changes nothing else.">
-                    <input type="checkbox" id="glossaryPosteditCheckbox"> Check glossary terms and fix missing ones (post-edit)
+                <h3 style="margin:14px 0 6px; font-size:14px;" data-i18n>Terminology and casing</h3>
+                <label style="display:flex; align-items:center; gap:6px; margin:6px 0;" title="After translation every glossary term is checked (any Polish inflection counts). Bubbles that miss one get ONE extra call that inserts the term and changes nothing else." data-i18n-attr="title">
+                    <input type="checkbox" id="glossaryPosteditCheckbox"> <span data-i18n>Check glossary terms and fix missing ones (post-edit)</span>
                 </label>
-                <label style="display:flex; align-items:center; gap:6px; margin:6px 0;" title="After you save a correction, terms you have fixed the same way at least twice are offered for the glossary right in the editor.">
-                    <input type="checkbox" id="glossarySuggestCheckbox"> Suggest glossary terms right after saving a correction
+                <label style="display:flex; align-items:center; gap:6px; margin:6px 0;" title="After you save a correction, terms you have fixed the same way at least twice are offered for the glossary right in the editor." data-i18n-attr="title">
+                    <input type="checkbox" id="glossarySuggestCheckbox"> <span data-i18n>Suggest glossary terms right after saving a correction</span>
                 </label>
-                <label style="display:flex; align-items:center; gap:6px; margin:6px 0;" title="An ALL-CAPS English line always gets an ALL-CAPS Polish translation.">
-                    <input type="checkbox" id="matchCaseCheckbox"> Keep the source's ALL-CAPS in the translation
+                <label style="display:flex; align-items:center; gap:6px; margin:6px 0;" title="An ALL-CAPS English line always gets an ALL-CAPS Polish translation." data-i18n-attr="title">
+                    <input type="checkbox" id="matchCaseCheckbox"> <span data-i18n>Keep the source's ALL-CAPS in the translation</span>
                 </label>
-                <button id="saveMemorySettingsBtn" class="primary">Save</button>
+                <button id="saveMemorySettingsBtn" class="primary" data-i18n>Save</button>
                 <p class="text-muted" id="memorySettingsStatus" style="margin-top:10px;"></p>
             </div>
 
             <div class="card" id="ocr-engine">
-                <h2 data-toc="OCR engine">OCR engine (CPU / GPU) <button type="button" class="help-q" data-help="settings-ocr" title="What the OCR engine is and what these options change">?</button></h2>
-                <p class="text-muted" style="margin-top:0;">The OCR engine (PaddleOCR, runs on this computer) turns the page image into text: one network <b>finds</b> where the lines of text are (detection), another <b>reads</b> the letters in them (recognition). These options choose where it runs and which detection network it uses.</p>
-                <p class="text-muted" id="ocrRuntimeNow">Loading what the OCR uses now…</p>
+                <h2 data-toc="OCR engine" data-i18n-attr="data-toc"><span data-i18n>OCR engine (CPU / GPU)</span> <button type="button" class="help-q" data-help="settings-ocr" title="What the OCR engine is and what these options change" data-i18n-attr="title">?</button></h2>
+                <p class="text-muted" style="margin-top:0;" data-i18n>The OCR engine (PaddleOCR, runs on this computer) turns the page image into text: one network <b>finds</b> where the lines of text are (detection), another <b>reads</b> the letters in them (recognition). These options choose where it runs and which detection network it uses.</p>
+                <p class="text-muted" id="ocrRuntimeNow" data-i18n>Loading what the OCR uses now…</p>
                 <div class="row">
-                    <div class="text-muted" title="auto = the GPU when this Paddle build and the computer have CUDA, else the CPU">Device</div>
+                    <div class="text-muted" title="auto = the GPU when this Paddle build and the computer have CUDA, else the CPU" data-i18n data-i18n-attr="title">Device</div>
                     <select id="ocrDeviceSelect" style="max-width:260px;">
-                        <option value="auto">Automatic</option>
+                        <option value="auto" data-i18n>Automatic</option>
                         <option value="cpu">CPU</option>
-                        <option value="gpu">GPU (NVIDIA, CUDA build of Paddle)</option>
+                        <option value="gpu" data-i18n>GPU (NVIDIA, CUDA build of Paddle)</option>
                     </select>
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="The network that finds where text is. Recognition (reading the letters) is the same either way.">Text detection model</div>
+                    <div class="text-muted" title="The network that finds where text is. Recognition (reading the letters) is the same either way." data-i18n data-i18n-attr="title">Text detection model</div>
                     <select id="ocrDetModelSelect" style="max-width:320px;">
-                        <option value="auto">Automatic (server on GPU, mobile on CPU)</option>
-                        <option value="server">Server - most accurate, slow on a CPU</option>
-                        <option value="mobile">Mobile - about 3x faster on a CPU, less memory</option>
+                        <option value="auto" data-i18n>Automatic (server on GPU, mobile on CPU)</option>
+                        <option value="server" data-i18n>Server - most accurate, slow on a CPU</option>
+                        <option value="mobile" data-i18n>Mobile - about 3x faster on a CPU, less memory</option>
                     </select>
                 </div>
-                <p class="setting-note">Server on a laptop works too: it finds small and faint lines more reliably, but a page takes about
+                <p class="setting-note" data-i18n>Server on a laptop works too: it finds small and faint lines more reliably, but a page takes about
                     3x longer and needs more memory (in the self-test: mobile 0.4 s vs server 0.6 s for a small image on a GPU; on a CPU the gap is larger).
                     Reading the letters is the same either way.</p>
                 <div class="row">
-                    <div class="text-muted" title="0 = the library decides. On a laptop 2-4 keeps the computer usable and cooler.">CPU threads (0 = automatic)</div>
+                    <div class="text-muted" title="0 = the library decides. On a laptop 2-4 keeps the computer usable and cooler." data-i18n data-i18n-attr="title">CPU threads (0 = automatic)</div>
                     <input type="text" id="ocrThreadsInput" style="max-width:80px;" inputmode="numeric">
                 </div>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Intel oneDNN acceleration on the CPU. Faster with Paddle 3.0; with Paddle 3.3 the OCR fails with 'ConvertPirAttribute2RuntimeAttribute not support' - leave it off there.">
-                        <input type="checkbox" id="ocrMkldnnCheckbox"> oneDNN acceleration on the CPU (only with Paddle 3.0)
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Intel oneDNN acceleration on the CPU. Faster with Paddle 3.0; with Paddle 3.3 the OCR fails with 'ConvertPirAttribute2RuntimeAttribute not support' - leave it off there." data-i18n-attr="title">
+                        <input type="checkbox" id="ocrMkldnnCheckbox"> <span data-i18n>oneDNN acceleration on the CPU (only with Paddle 3.0)</span>
                     </label>
                 </div>
-                <p class="text-muted"><b>Applies after a restart of the backend</b> (the OCR model is loaded once at start).</p>
+                <p class="text-muted" data-i18n><b>Applies after a restart of the backend</b> (the OCR model is loaded once at start).</p>
                 <div class="quick-start">
-                    <b>OCR crashes or the backend disappears?</b> Stop the backend and run in <code>backend</code>:
+                    <span data-i18n><b>The OCR crashes or the program closes by itself?</b> Close the program, then in the <code>backend</code> folder run
                     <code>python scripts/ocr_selftest.py</code> - it tests OpenCV, Paddle and the OCR step by step in
-                    separate processes and says what to change. Its last report:
-                    <div id="ocrSelftestReport" class="text-muted" style="margin-top:6px;">none yet</div>
+                    separate processes and says what to change. Its last report:</span>
+                    <div id="ocrSelftestReport" class="text-muted" style="margin-top:6px;" data-i18n>none yet</div>
                 </div>
-                <button id="saveOcrEngineBtn" class="primary">Save</button>
+                <button id="saveOcrEngineBtn" class="primary" data-i18n>Save</button>
                 <p class="text-muted" id="ocrEngineStatus" style="margin-top:10px;"></p>
             </div>
 
-            <div class="card">
-                <h2>OCR: bubble handling <button type="button" class="help-q" data-help="settings-ocr" title="Every option explained with an example">?</button></h2>
+            <div class="card" id="ocr-bubbles">
+                <h2><span data-i18n>OCR: bubble handling</span> <button type="button" class="help-q" data-help="settings-ocr" title="Every option explained with an example" data-i18n-attr="title">?</button></h2>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Joins line-wrap hyphenation (SQUAD- RON) and fixes L/U confusions (LNIT). Stutters like TH-THEN are never touched. The raw OCR text is kept per bubble.">
-                        <input type="checkbox" id="ocrTextfixCheckbox"> Clean OCR text (join wrapped words, fix LNIT-style mistakes)
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Joins line-wrap hyphenation (SQUAD- RON) and fixes L/U confusions (LNIT). Stutters like TH-THEN are never touched. The raw OCR text is kept per bubble." data-i18n-attr="title">
+                        <input type="checkbox" id="ocrTextfixCheckbox"> <span data-i18n>Clean OCR text (join wrapped words, fix LNIT-style mistakes)</span>
                     </label>
                 </div>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;">
-                        <input type="checkbox" id="ocrSkipNumericCheckbox"> Don't translate bubbles with only numbers (page numbers, "9:55")
+                        <input type="checkbox" id="ocrSkipNumericCheckbox"> <span data-i18n>Don't translate bubbles with only numbers (page numbers, "9:55")</span>
                     </label>
                 </div>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;">
-                        <input type="checkbox" id="ocrSkipSymbolsCheckbox"> Don't translate bubbles with only symbols ("?!", "...")
+                        <input type="checkbox" id="ocrSkipSymbolsCheckbox"> <span data-i18n>Don't translate bubbles with only symbols ("?!", "...")</span>
                     </label>
                 </div>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="One shared detector finds the white inside of each bubble. Dark pixels the OCR did not read are erased there too (never on the outline, never outside a white bubble).">
-                        <input type="checkbox" id="inpaintInteriorCheckbox"> Also erase text the OCR missed inside white bubbles
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="One shared detector finds the white inside of each bubble. Dark pixels the OCR did not read are erased there too (never on the outline, never outside a white bubble)." data-i18n-attr="title">
+                        <input type="checkbox" id="inpaintInteriorCheckbox"> <span data-i18n>Also erase text the OCR missed inside white bubbles</span>
                     </label>
                 </div>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Merges one bubble the OCR cut into pieces; re-reads a bubble as a whole when it is only half detected.">
-                        <input type="checkbox" id="ocrRefineCheckbox"> Fix bubbles the OCR cut up or only half read (merge / re-read)
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Merges one bubble the OCR cut into pieces; re-reads a bubble as a whole when it is only half detected." data-i18n-attr="title">
+                        <input type="checkbox" id="ocrRefineCheckbox"> <span data-i18n>Fix bubbles the OCR cut up or only half read (merge / re-read)</span>
                     </label>
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="glyph: erases whole letters and paints white bubbles with their own colour (no smearing). box: the old rectangle + blur fill.">Cleaning method</div>
+                    <div class="text-muted" title="glyph: erases whole letters and paints white bubbles with their own colour (no smearing). box: the old rectangle + blur fill." data-i18n data-i18n-attr="title">Cleaning method</div>
                     <select id="inpaintModeSelect" style="max-width:260px;">
-                        <option value="glyph">Letters (recommended)</option>
-                        <option value="box">Rectangle (old behaviour)</option>
+                        <option value="glyph" data-i18n>Letters (recommended)</option>
+                        <option value="box" data-i18n>Rectangle (old behaviour)</option>
                     </select>
                 </div>
                 <div class="row">
-                    <div class="text-muted">Bubble order for new pages (what the translator and the LLM read first)</div>
+                    <div class="text-muted" data-i18n>Bubble order for new pages (what the translator and the LLM read first)</div>
                     <select id="bubbleOrderSelect" style="max-width:260px;">
-                        <option value="ttb">Top to bottom</option>
-                        <option value="rtl">Right to left (Japanese manga)</option>
-                        <option value="ltr">Left to right</option>
+                        <option value="ttb" data-i18n>Top to bottom</option>
+                        <option value="rtl" data-i18n>Right to left (Japanese manga)</option>
+                        <option value="ltr" data-i18n>Left to right</option>
                     </select>
                 </div>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;">
-                        <input type="checkbox" id="ocrScanCheckbox"> Look for bubbles the OCR did not find at all (experimental)
+                        <input type="checkbox" id="ocrScanCheckbox"> <span data-i18n>Look for bubbles the OCR did not find at all (experimental)</span>
                     </label>
                 </div>
-                <p class="setting-note">After the normal pass it looks for white, closed areas (bubbles, caption boxes) with letter-sized
+                <p class="setting-note" data-i18n>After the normal pass it looks for white, closed areas (bubbles, caption boxes) with letter-sized
                     marks that no read text covers, and reads just that spot - e.g. a small "Huh?" bubble the OCR skipped. It can also add
                     junk (a sound effect drawn in a white area); delete such a bubble in the editor. Off by default.</p>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="PaddleOCR's whole-image orientation step. Off: on upright manga it wrongly turned 12 of 67 page strips in a test and garbled their text. Sideways text inside a page is read without it. For one sideways page use Re-OCR in the editor -> 'The whole page is rotated'.">
-                        <input type="checkbox" id="ocrDetectRotationCheckbox"> Detect whole-page rotation on every page (only for scans that lie sideways)
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="PaddleOCR's whole-image orientation step. Off: on upright manga it wrongly turned 12 of 67 page strips in a test and garbled their text. Sideways text inside a page is read without it. For one sideways page use Re-OCR in the editor -> 'The whole page is rotated'." data-i18n-attr="title">
+                        <input type="checkbox" id="ocrDetectRotationCheckbox"> <span data-i18n>Detect whole-page rotation on every page (only for scans that lie sideways)</span>
                     </label>
                 </div>
-                <p class="text-muted" style="margin-top:18px; padding-top:10px; border-top:1px solid var(--border);">Skipped bubbles stay in the editor list (you can still force-translate one) but are not sent to the LLM and their original pixels are NOT erased. Applies to pages processed from now on; use <b>Re-OCR</b> in the editor for existing pages.</p>
-                <button id="saveOcrOptionsBtn" class="primary">Save</button>
+                <p class="text-muted" style="margin-top:18px; padding-top:10px; border-top:1px solid var(--border);" data-i18n>Skipped bubbles stay in the editor list (you can still force-translate one) but are not sent to the LLM and their original pixels are NOT erased. Applies to pages processed from now on; use <b>Re-OCR</b> in the editor for existing pages.</p>
+                <button id="saveOcrOptionsBtn" class="primary" data-i18n>Save</button>
                 <p class="text-muted" id="ocrOptionsStatus" style="margin-top:10px;"></p>
             </div>
 
             <div class="card" id="fonts">
-                <h2 data-toc="Text &amp; fonts">Text on the page &amp; fonts</h2>
+                <h2 data-toc="Text &amp; fonts" data-i18n data-i18n-attr="data-toc">Text on the page &amp; fonts</h2>
                 <div class="row">
-                    <div class="text-muted" title="Used for every bubble that has no font of its own (Lettering mode can pick one per bubble)">Default font of the translated text</div>
-                    <select id="typesettingFontInput" style="max-width:340px;"><option value="">Automatic (Arial / DejaVu / Liberation)</option></select>
+                    <div class="text-muted" title="Used for every bubble that has no font of its own (Lettering mode can pick one per bubble)" data-i18n data-i18n-attr="title">Default font of the translated text</div>
+                    <select id="typesettingFontInput" style="max-width:340px;"><option value="" data-i18n>Automatic (Arial / DejaVu / Liberation)</option></select>
                 </div>
                 <div class="fonts-box">
                     <div class="fonts-head">
-                        <b>Your fonts</b>
-                        <span class="text-muted">Comic fonts you add here can be picked in Settings and in the editor's Lettering mode. Fonts installed in the system are listed too.</span>
+                        <b data-i18n>Your fonts</b>
+                        <span class="text-muted" data-i18n>Comic fonts you add here can be picked in Settings and in the editor's Lettering mode. Fonts installed in the system are listed too.</span>
                     </div>
-                    <div id="userFontList" class="user-font-list"><span class="text-muted">Loading…</span></div>
+                    <div id="userFontList" class="user-font-list"><span class="text-muted" data-i18n>Loading…</span></div>
                     <div class="fonts-actions">
                         <input type="file" id="fontFileInput" accept=".ttf,.otf,.ttc" multiple class="hidden">
-                        <button id="addFontBtn" title="Copy .ttf / .otf / .ttc files into the app's font folder">Add font files…</button>
-                        <button id="openFontFolderBtn" title="The app's font folder - files dropped in here work too (then press Refresh)">Open font folder</button>
-                        <button id="refreshFontsBtn" title="Scan the font folders again">Refresh</button>
+                        <button id="addFontBtn" title="Copy .ttf / .otf / .ttc files into the app's font folder" data-i18n data-i18n-attr="title">Add font files…</button>
+                        <button id="openFontFolderBtn" title="The app's font folder - files dropped in here work too (then press Refresh)" data-i18n data-i18n-attr="title">Open font folder</button>
+                        <button id="refreshFontsBtn" title="Scan the font folders again" data-i18n data-i18n-attr="title">Refresh</button>
                         <span class="text-muted" id="fontStatus"></span>
                     </div>
-                    <p class="text-muted fonts-note">Need a free comic font with Polish letters? E.g. <a href="https://fonts.google.com/specimen/Comic+Neue" target="_blank" rel="noopener">Comic Neue</a>,
+                    <p class="text-muted fonts-note" data-i18n>Need a free comic font with Polish letters? E.g. <a href="https://fonts.google.com/specimen/Comic+Neue" target="_blank" rel="noopener">Comic Neue</a>,
                         <a href="https://fonts.google.com/specimen/Bangers" target="_blank" rel="noopener">Bangers</a>, <a href="https://fonts.google.com/specimen/Patrick+Hand" target="_blank" rel="noopener">Patrick Hand</a>
                         (Google Fonts, SIL Open Font License) - download, then <i>Add font files…</i>. Fonts marked <span class="font-warn">no Polish</span> show empty boxes for ą ę ł ń ó ś ź ż. Check the license of commercial comic fonts before exporting pages.</p>
                 </div>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;">
-                        <input type="checkbox" id="typesettingUpperCheckbox"> UPPER CASE lettering (manga style)
+                        <input type="checkbox" id="typesettingUpperCheckbox"> <span data-i18n>UPPER CASE lettering (manga style)</span>
                     </label>
                 </div>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Each line is as wide as the bubble at its height: short lines at the top and bottom of an oval, long ones in the middle - usually a larger text. Used only when it gives a larger size than the rectangle, and not for areas you drew in Lettering.">
-                        <input type="checkbox" id="typesettingShapeCheckbox"> Follow the bubble's shape (oval bubbles get larger text)
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Each line is as wide as the bubble at its height: short lines at the top and bottom of an oval, long ones in the middle - usually a larger text. Used only when it gives a larger size than the rectangle, and not for areas you drew in Lettering." data-i18n-attr="title">
+                        <input type="checkbox" id="typesettingShapeCheckbox"> <span data-i18n>Follow the bubble's shape (oval bubbles get larger text)</span>
                     </label>
                 </div>
-                <button id="saveTypesettingBtn" class="primary">Save</button>
+                <button id="saveTypesettingBtn" class="primary" data-i18n>Save</button>
                 <p class="text-muted" id="typesettingStatus" style="margin-top:10px;"></p>
             </div>
 
-            <div class="card">
-                <h2>OCR: ignored text <button type="button" class="help-q" data-help="settings-ocr" title="How to write your own pattern">?</button></h2>
-                <p class="text-muted">Bubbles whose text contains a match of any line below are dropped before translation - for text
+            <div class="card" id="ignored-text">
+                <h2><span data-i18n>OCR: ignored text</span> <button type="button" class="help-q" data-help="settings-ocr" title="How to write your own pattern" data-i18n-attr="title">?</button></h2>
+                <p class="text-muted" data-i18n>Bubbles whose text contains a match of any line below are dropped before translation - for text
                     that is on many pages but is not part of the story: watermarks, site addresses, scanlation credits. One pattern per line,
                     upper / lower case does not matter. Applies to pages processed from now on (no restart); <b>Re-OCR</b> in the editor
                     for pages already processed.</p>
-                <p class="text-muted" style="margin:6px 0;">The lines are <i>regular expressions</i> - a short code for "text like this".
+                <p class="text-muted" style="margin:6px 0;" data-i18n>The lines are <i>regular expressions</i> - a short code for "text like this".
                     You do not have to write them yourself: add a ready one, or type the exact words (e.g. <code>read on example</code>) - plain
                     words work as they are. The default line <code>\b[\w-]+\.(?:com|net|org|gg|io)\b</code> means "a word followed by .com, .net,
                     .org, .gg or .io" = any site address.</p>
-                <div class="ignore-presets" id="ignorePresets" aria-label="Ready patterns"></div>
+                <div class="ignore-presets" id="ignorePresets" aria-label="Ready patterns" data-i18n-attr="aria-label"></div>
                 <textarea id="ignorePatternsInput" class="text-mono" rows="5" spellcheck="false"></textarea>
                 <div class="ignore-test">
-                    <input type="text" id="ignoreTestInput" placeholder="Try it: type or paste a bubble text, e.g. READ MORE AT MANGASITE.COM - you see at once if it would be dropped" spellcheck="false">
+                    <input type="text" id="ignoreTestInput" placeholder="Try it: type or paste a bubble text, e.g. READ MORE AT MANGASITE.COM - you see at once if it would be dropped" spellcheck="false" data-i18n-attr="placeholder">
                     <span id="ignoreTestResult" class="text-muted"></span>
                 </div>
-                <button id="saveIgnorePatternsBtn" class="primary">Save</button>
+                <button id="saveIgnorePatternsBtn" class="primary" data-i18n>Save</button>
                 <p class="text-muted" id="ignorePatternsStatus" style="margin-top:10px;"></p>
             </div>
- 
+
             <div class="card" id="backup">
-                <h2 data-toc="Backup &amp; moving">Backup &amp; move to another computer</h2>
-                <p class="text-muted">One zip with everything: database (projects, corrections, glossary, logs), settings (without this PC's folder path), your fonts, all page images + OCR results (and, if ticked below, the API keys, the models and this browser's preferences). On the new computer install the app, open this page and import the zip - everything is put in the right place automatically.</p>
+                <h2 data-toc="Backup &amp; moving" data-i18n data-i18n-attr="data-toc">Backup &amp; move to another computer</h2>
+                <p class="text-muted" data-i18n>One zip with everything: database (projects, corrections, glossary, logs), settings (without this PC's folder path), your fonts, all page images + OCR results (and, if ticked below, the API keys, the models, the study results and this browser's preferences). On the new computer install the app, open this page and import the zip - everything is put in the right place automatically.</p>
                 <details class="move-notes">
-                    <summary>Moving between a PC and a laptop - what to check</summary>
+                    <summary data-i18n>Moving between a PC and a laptop - what to check</summary>
                     <ul>
-                        <li><b>Work on one computer at a time.</b> Import <i>replaces</i> the projects on the other computer (the old ones are moved
+                        <li data-i18n><b>Work on one computer at a time.</b> Import <i>replaces</i> the projects on the other computer (the old ones are moved
                             aside into a <code>pre_import_backup_…</code> folder, not deleted) - nothing is merged. Export, import, go on there; to come back, export there and import here.</li>
-                        <li><b>Same app version</b> on both, or a newer one on the computer you import into. An older app cannot open a backup from a newer one.</li>
-                        <li><b>GPU → laptop without an NVIDIA card:</b> if Settings &gt; OCR engine says <i>GPU</i>, set it to <i>Automatic</i> there (Automatic picks the CPU by itself).
+                        <li data-i18n><b>Same app version</b> on both, or a newer one on the computer you import into. An older app cannot open a backup from a newer one.</li>
+                        <li data-i18n><b>GPU → laptop without an NVIDIA card:</b> if Settings &gt; OCR engine says <i>GPU</i>, set it to <i>Automatic</i> there (Automatic picks the CPU by itself).
                             CPU threads set for a desktop can make a laptop hot - 2-4 is enough there.</li>
-                        <li><b>Fonts:</b> your fonts are in the zip; fonts installed in Windows are not. A bubble lettered with a Windows font the other computer lacks uses the default font there.</li>
-                        <li><b>API keys</b> only if ticked - otherwise enter them again there. A zip with keys: keep it to yourself.</li>
-                        <li><b>Without the models</b> the other computer downloads the OCR and memory models on first use (internet needed, a few hundred MB).</li>
+                        <li data-i18n><b>Fonts:</b> your fonts are in the zip; fonts installed in Windows are not. A bubble lettered with a Windows font the other computer lacks uses the default font there.</li>
+                        <li data-i18n><b>API keys</b> only if ticked - otherwise enter them again there. A zip with keys: keep it to yourself.</li>
+                        <li data-i18n><b>Without the models</b> the other computer downloads the OCR and memory models on first use (internet needed, a few hundred MB).</li>
                     </ul>
                 </details>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Off by default: the zip then contains no API keys and no .env - safe to copy or share, you enter the keys again on the new computer. Tick it only for a zip that stays with you.">
-                        <input type="checkbox" id="backupSecretsCheckbox"> Include API keys and .env (keep such a zip private)
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Off by default: the zip then contains no API keys and no .env - safe to copy or share, you enter the keys again on the new computer. Tick it only for a zip that stays with you." data-i18n-attr="title">
+                        <input type="checkbox" id="backupSecretsCheckbox"> <span data-i18n>Include API keys and .env (keep such a zip private)</span>
                     </label>
                 </div>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="The new computer then needs no download.">
-                        <input type="checkbox" id="backupModelsCheckbox"> Include downloaded models (large): OCR models, the memory model and installed add-ons (big-LaMa) - about 0.5 GB
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="The new computer then needs no download." data-i18n-attr="title">
+                        <input type="checkbox" id="backupModelsCheckbox"> <span data-i18n>Include downloaded models (large): OCR models, the memory model and installed add-ons (big-LaMa) - about 0.5 GB</span>
                     </label>
                 </div>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;">
-                        <input type="checkbox" id="backupLogsCheckbox"> Include application logs
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Logs = the program's own record of what it did and which errors it hit. Only needed to find the cause of a problem; they may contain bits of page text." data-i18n-attr="title">
+                        <input type="checkbox" id="backupLogsCheckbox"> <span data-i18n>Include application logs (the program's record of what it did and its errors)</span>
                     </label>
                 </div>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="They live in this browser, not in the app's folders: keyboard shortcuts, appearance (theme, palette), editor switches, History columns, the chosen clean tool. Importing the zip puts them into the browser you import with.">
-                        <input type="checkbox" id="backupBrowserCheckbox" checked> Include keyboard shortcuts and this browser's preferences (appearance, editor switches)
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="The research folder (replay of examples, work metrics) - the thesis data, with the full texts of the pages. Importing adds it next to what is already there; a run of the same name already here is kept and the imported copy goes beside it." data-i18n-attr="title">
+                        <input type="checkbox" id="backupResearchCheckbox" checked> <span data-i18n>Include study results (research folder: replay, work metrics)</span>
+                    </label>
+                </div>
+                <div class="row">
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="They live in this browser, not in the app's folders: keyboard shortcuts, appearance (theme, palette, language), editor switches, History columns, the chosen clean tool. Importing the zip puts them into the browser you import with." data-i18n-attr="title">
+                        <input type="checkbox" id="backupBrowserCheckbox" checked> <span data-i18n>Include keyboard shortcuts and this browser's preferences (appearance, editor switches)</span>
                     </label>
                 </div>
                 <div style="display:flex; gap:8px; margin-top:8px;">
-                    <button id="exportAllBtn" class="primary">Export all data...</button>
-                    <button id="importAllBtn">Import from backup...</button>
+                    <button id="exportAllBtn" class="primary" data-i18n>Export all data...</button>
+                    <button id="importAllBtn" data-i18n>Import from backup...</button>
                 </div>
                 <progress id="backupProgress" class="hidden" max="100" value="0" style="width:100%; margin-top:10px;"></progress>
                 <p class="text-muted" id="backupStatus" style="margin-top:10px; white-space:pre-wrap;"></p>
             </div>
 
             <div class="card" id="storage">
-                <h2 data-toc="Storage &amp; uninstall">Storage &amp; uninstall</h2>
-                <p class="text-muted">Everything OpenKeyTranslate keeps on this computer, with sizes. Caches and logs can be deleted here - they come back by themselves. Your work (projects, database, settings) is only shown here, never deleted from the app.</p>
+                <h2 data-toc="Storage &amp; uninstall" data-i18n data-i18n-attr="data-toc">Storage &amp; uninstall</h2>
+                <p class="text-muted" data-i18n>Everything OpenKeyTranslate keeps on this computer, with sizes. Caches and logs can be deleted here - they come back by themselves. Your work (projects, database, settings) is only shown here, never deleted from the app.</p>
                 <div class="storage-head">
-                    <button id="storageScanBtn" title="Counts the folders (the program folder can take a few seconds)">Check sizes</button>
+                    <button id="storageScanBtn" title="Counts the folders (the program folder can take a few seconds)" data-i18n data-i18n-attr="title">Check sizes</button>
                     <span class="text-muted" id="storageStatus"></span>
                 </div>
                 <!-- the whole result folds with one click; the groups inside fold on their own (js/settings.js renderStorage) -->
                 <details class="storage-all hidden" id="storageAll" open>
-                    <summary class="storage-all-summary">Folders and sizes <span class="text-muted" id="storageAllTotal"></span></summary>
+                    <summary class="storage-all-summary"><span data-i18n>Folders and sizes</span> <span class="text-muted" id="storageAllTotal"></span></summary>
                     <div id="storageList" class="storage-list"></div>
                 </details>
                 <details class="uninstall-box" id="uninstallBox">
-                    <summary>Uninstalling OpenKeyTranslate</summary>
+                    <summary data-i18n>Uninstalling OpenKeyTranslate</summary>
                     <ol>
-                        <li>If you may come back: <a href="#backup">Export all data</a> - one zip with projects, memory, glossary and settings.</li>
-                        <li>Delete the model caches above (they lie outside the app folders), unless another program uses PaddleOCR.</li>
-                        <li>Close the app: stop the backend (its console window, Ctrl+C).</li>
-                        <li>Delete these folders by hand:
-                            <div id="uninstallFolders" class="uninstall-folders"><span class="text-muted">Press Check sizes.</span></div>
+                        <li data-i18n>If you may come back: <a href="#backup">Export all data</a> - one zip with projects, memory, glossary and settings.</li>
+                        <li data-i18n>Delete the model caches above (they lie outside the app folders), unless another program uses PaddleOCR.</li>
+                        <li data-i18n>Close the app: stop the backend (its console window, Ctrl+C).</li>
+                        <li><span data-i18n>Delete these folders by hand:</span>
+                            <div id="uninstallFolders" class="uninstall-folders"><span class="text-muted" data-i18n>Press Check sizes.</span></div>
                         </li>
                     </ol>
-                    <p class="text-muted">A packaged version's uninstaller removes the program; the data folders stay unless you delete them - so a reinstall finds your projects again.</p>
+                    <p class="text-muted" data-i18n>A packaged version's uninstaller removes the program; the data folders stay unless you delete them - so a reinstall finds your projects again.</p>
                 </details>
             </div>
 
-            <div class="card">
-                <h2>About</h2>
+            <div class="card" id="about">
+                <h2 data-i18n>About</h2>
                 <div class="row">
-                    <div class="text-muted">App version</div>
+                    <div class="text-muted" data-i18n>App version</div>
                     <div style="display:flex; gap:8px; align-items:center;">
                         <span class="text-mono" id="appVersionLabel">...</span>
-                        <button class="copy-btn" id="changelogBtn" title="What changed in each version (CHANGELOG.md)">What's new</button>
+                        <button class="copy-btn" id="changelogBtn" title="What changed in each version (CHANGELOG.md)" data-i18n data-i18n-attr="title">What's new</button>
                     </div>
                 </div>
                 <div class="row">
-                    <div class="text-muted">Application log file</div>
+                    <div class="text-muted"><span data-i18n>Desktop shortcut</span>
+                        <div style="font-size:11.5px;" data-i18n>Starts OpenKeyTranslate from the desktop. Moved the program folder? Create it again.</div></div>
+                    <button class="copy-btn" id="desktopShortcutBtn" data-i18n>Create desktop shortcut</button>
+                </div>
+                <div class="row">
+                    <div class="text-muted"><span data-i18n>Application log file</span>
+                        <div style="font-size:11.5px;" data-i18n>What the program did and which errors it hit, line by line - look here (or send it) when something goes wrong.</div></div>
                     <div style="display:flex; gap:6px;">
-                        <button class="copy-btn" id="viewLogBtn">View recent</button>
-                        <button class="copy-btn" id="openLogFolderBtn">Open in Explorer</button>
+                        <button class="copy-btn" id="viewLogBtn" data-i18n>View recent</button>
+                        <button class="copy-btn" id="openLogFolderBtn" data-i18n>Open in Explorer</button>
                     </div>
                 </div>
                 <div class="row">
-                    <div class="text-muted">Database file (open with "DB Browser for SQLite" to inspect corrections/logs)</div>
-                    <button class="copy-btn" id="openDbFolderBtn">Open</button>
+                    <div class="text-muted" data-i18n>Database file (open with "DB Browser for SQLite" to inspect corrections / the translation history)</div>
+                    <button class="copy-btn" id="openDbFolderBtn" data-i18n>Open</button>
                 </div>
                 <div class="row">
-                    <div class="text-muted" title="Kept in your user app data folder, outside the project/repository folder, so API keys can never be committed">Settings file (contains your API keys)
+                    <div class="text-muted" title="Kept in your user app data folder, outside the project/repository folder, so API keys can never be committed" data-i18n-attr="title"><span data-i18n>Settings file (contains your API keys)</span>
                         <div class="text-mono hidden" id="settingsPathLabel" style="font-size:11px; overflow-wrap:anywhere; margin-top:4px;">...</div></div>
                     <div style="display:flex; gap:6px;">
-                        <button class="copy-btn" id="showSettingsPathBtn" title="Show where the file is (the path, not its content)">Show path</button>
-                        <button class="copy-btn" id="openSettingsFolderBtn" title="Select the file in Explorer - do not send it to anyone, it holds your keys">Show in Explorer</button>
+                        <button class="copy-btn" id="showSettingsPathBtn" title="Show where the file is (the path, not its content)" data-i18n data-i18n-attr="title">Show path</button>
+                        <button class="copy-btn" id="openSettingsFolderBtn" title="Select the file in Explorer - do not send it to anyone, it holds your keys" data-i18n data-i18n-attr="title">Show in Explorer</button>
                     </div>
                 </div>
                 <div id="logViewerBlock" class="hidden">
                     <label style="display:flex; align-items:center; gap:6px; margin:10px 0;">
-                        <input type="checkbox" id="logErrorsOnlyCheckbox"> Errors only
+                        <input type="checkbox" id="logErrorsOnlyCheckbox"> <span data-i18n>Errors only</span>
                     </label>
                     <pre id="logViewerContent" class="text-mono" style="max-height:300px; overflow-y:auto; background:var(--bg-panel-2); padding:10px; border-radius:var(--radius-sm); font-size:11px; white-space:pre-wrap;"></pre>
                 </div>
             </div>
            </div>
-           <nav class="settings-toc" id="settingsToc" aria-label="Settings sections"></nav>
+           <nav class="settings-toc" id="settingsToc" aria-label="Settings sections" data-i18n-attr="aria-label"></nav>
           </div>
         </main>
     </div>
- 
+
     <script type="module" src="js/settings.js"></script>
 </body>
 </html>

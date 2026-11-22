@@ -16,6 +16,11 @@ front except Groq, so this keeps:
 Requests made with the same key elsewhere (another app, AI Studio) are not seen - "left" is an estimate, the
 server's word (Groq) wins. Display data only: nothing here decides which key is used (that is pool.py's cool-down).
 Stored in <app root>/key_usage.json - key ids ("provider/label") and numbers, never the key itself.
+
+Two processes write the file: the app and the replay script (scripts/replay_examples.py) running beside it. Until
+2026-11-22 each kept its own copy in memory and saved it whole, so the app's next request wrote back its stale copy
+and the script's counts of the day vanished from Settings. Now the file is read again whenever it changed on disk
+since this process last read or wrote it (_load), right before every change.
 """
 
 import json
@@ -32,6 +37,15 @@ KEEP_DAYS = 8                   # daily counts kept per key (a week back for the
 _LOCK = threading.Lock()
 _minute: dict[str, list[float]] = {}        # request times of the last minute, per key - memory only
 _data: dict | None = None
+_stamp: tuple | None = None                 # (mtime_ns, size) of the file when this process last read / wrote it
+
+
+def _file_stamp() -> tuple | None:
+    try:
+        st = os.stat(USAGE_FILE)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
 
 
 def _pacific_today() -> str:
@@ -52,24 +66,30 @@ def _slot_id(entry: dict) -> str:
 
 
 def _load() -> dict:
-    global _data
-    if _data is None:
+    """The usage data - read again when another process (the replay script, a second backend) changed the file."""
+    global _data, _stamp
+    stamp = _file_stamp()
+    if _data is None or (stamp is not None and stamp != _stamp):
         try:
             with open(USAGE_FILE, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
             _data = loaded if isinstance(loaded, dict) and isinstance(loaded.get("slots"), dict) else {"slots": {}}
         except (OSError, ValueError):
-            _data = {"slots": {}}
+            if _data is None:
+                _data = {"slots": {}}            # a half-written file of the other process: keep what we have
+        _stamp = stamp
     return _data
 
 
 def _save() -> None:
+    global _stamp
     try:
         os.makedirs(os.path.dirname(USAGE_FILE), exist_ok=True)
-        tmp = USAGE_FILE + ".tmp"
+        tmp = f"{USAGE_FILE}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(_data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, USAGE_FILE)
+        _stamp = _file_stamp()
     except OSError as e:
         print(f"[KEYS] couldn't save {os.path.basename(USAGE_FILE)}: {e}")
 
@@ -140,8 +160,11 @@ def record_limit(entry: dict, daily: bool, limit: int | None, metric: str | None
 def summary() -> dict:
     """
     {key id: {"model", "today", "day", "limit_day", "limit_source", "left", "exhausted_today", "last_minute",
-    "limit_minute", "last_limit", "week"}} for the keys' CURRENT models - GET /settings/key-usage.
+    "limit_minute", "last_limit", "week", "other_models"}} for the keys' CURRENT models - GET /settings/key-usage.
     "left" = the server's own number when it sent one today (Groq), else limit - today; None without a limit.
+    "other_models" = [{"model", "day", "count"}]: the last day the same key was used with a model it is no longer set
+    to (Gemini limits are per model, so after a model change the line starts from 0 - the tooltip says where the
+    earlier requests went). A key with only such history gets an entry with today = 0.
     """
     from . import pool_entries
     out = {}
@@ -149,8 +172,22 @@ def summary() -> dict:
         data = _load()
         now = time.time()
         for entry in pool_entries(include_disabled=True):
+            others = []
+            for sid, other in data["slots"].items():
+                if other.get("key") != entry["id"] or sid == _slot_id(entry) or not other.get("days"):
+                    continue
+                last = max(other["days"])
+                others.append({"model": other.get("model", ""), "day": last, "count": other["days"][last],
+                               "at": other.get("last_used") or 0})
+            others = [{k: v for k, v in o.items() if k != "at"}
+                      for o in sorted(others, key=lambda o: -o["at"])[:3]]
             slot = data["slots"].get(_slot_id(entry))
             if not slot:
+                if others:
+                    out[entry["id"]] = {"model": entry.get("model") or "", "today": 0, "day": day_of(entry["provider"]),
+                                        "limit_day": None, "limit_source": None, "left": None, "exhausted_today": False,
+                                        "last_minute": 0, "limit_minute": None, "last_limit": None, "last_used": None,
+                                        "week": {}, "other_models": others}
                 continue
             day = day_of(entry["provider"])
             today = slot.get("days", {}).get(day, 0)
@@ -171,5 +208,6 @@ def summary() -> dict:
                 "last_minute": len([t for t in _minute.get(_slot_id(entry), []) if now - t < 60]),
                 "limit_minute": slot.get("limit_minute"), "last_limit": slot.get("last_limit"),
                 "last_used": slot.get("last_used"), "week": dict(sorted(slot.get("days", {}).items())),
+                "other_models": others,
             }
     return out

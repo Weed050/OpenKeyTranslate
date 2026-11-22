@@ -81,7 +81,9 @@ async def lifespan(app: FastAPI):
         db.close()
 
     warm_up_embedder_async()   # background thread: correction memory is not needed until the first translation / save
-    print("[LIFECYCLE] Embedding model loading in the background; the app is ready.")
+    from services.ocr_pipeline import ocr
+    ocr.start()                # background thread too: the app answers at once, OCR calls wait for it (PageOCR)
+    print("[LIFECYCLE] OCR and embedding models loading in the background; the app is ready.")
     _quiet_connection_resets()
 
     yield
@@ -129,16 +131,26 @@ from fastapi.staticfiles import StaticFiles
 if os.path.isdir(FRONTEND_DIR):
     app.mount("/app", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
 
+    @app.middleware("http")
+    async def revalidate_frontend(request, call_next):
+        """
+        Pages, scripts and styles under /app/ carry `Cache-Control: no-cache`: the browser (and the app window's
+        WebView2) asks every time and gets a 304 from the ETag when nothing changed. Without it Chromium guessed how
+        long a file stays fresh from its Last-Modified - days for a file untouched for weeks - and after an update kept
+        an OLD stylesheet next to the new scripts (seen 22.11.2026: the new back-to-top button had no style).
+        """
+        response = await call_next(request)
+        if request.url.path.startswith("/app/") or request.url.path == "/app":
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
+
     @app.get("/", include_in_schema=False)
     async def home():
         return RedirectResponse("/app/")
 
-# NOTE: PaddleOCR is no longer instantiated here directly. Importing
-# routers.pages (above) already pulls in services/ocr_pipeline.py, whose
-# module-level `ocr = PaddleOCR(...)` instance loads and pre-warms the GPU
-# model as a side effect of that import - the same effect this file used to
-# achieve by instantiating a second, separate PaddleOCR instance here.
-# Keeping both meant loading the model twice for no benefit.
+# NOTE: the PaddleOCR model is loaded by services/ocr_pipeline.py's `ocr` (PageOCR) in a background thread started in
+# lifespan() above - until 2026-11-22 it was built while routers.pages was imported, so the server answered only after
+# the model had loaded (and not at all when a first start could not download it).
 
 if __name__ == '__main__':
     # Local development server entry point (launcher.py = the same plus the browser, port choice and the exe's extras)

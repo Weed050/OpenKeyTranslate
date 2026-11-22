@@ -222,3 +222,147 @@ a.sidebar-label-link:hover { color: var(--accent); text-decoration: none; }
   text-align: left;
   cursor: pointer;
 }
+
+/* ---------- back-to-top button (page list in editor.html, project list in index.html) ----------
+   Shown once the list scrolled down a bit (js/pagepicker.js, js/dashboard.js toggle .visible). */
+#scrollToTopBtn {
+  position: fixed;
+  right: 30px;
+  bottom: 30px;
+  z-index: 1000;
+  width: 45px;
+  height: 45px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fab-text);
+  background-color: var(--fab-bg);
+  border: none;
+  border-radius: 50%;
+  box-shadow: 0 4px 10px var(--shadow);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(10px);
+  transition: opacity 0.3s ease, transform 0.3s ease, background-color 0.2s ease;
+}
+#scrollToTopBtn svg { width: 24px; height: 24px; }
+#scrollToTopBtn.visible { opacity: 1; pointer-events: auto; transform: translateY(0); }
+#scrollToTopBtn.visible:hover { background-color: var(--fab-hover); transform: translateY(-3px) scale(1.05); }
+
+/* ---------- the program does not answer (js/api.js showOfflineBanner) ----------
+   At the top centre over everything, until a request gets an answer again (the page cannot work without it). */
+.offline-banner {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  width: min(640px, calc(100vw - 20px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--bg-panel-2);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--danger);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 18px var(--shadow);
+}
+.offline-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.offline-banner > button { flex-shrink: 0; }
+
+/* ---------- a project in the sidebar: its "..." shows when the mouse is over it (js/nav.js, js/project-menu.js) ---------- */
+.sidebar-project-row { position: relative; }
+.sidebar-project-row > .sidebar-project { padding-right: 28px; }
+.sidebar-project-more {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  opacity: 0;
+  cursor: pointer;
+}
+.sidebar-project-row:hover .sidebar-project-more,
+.sidebar-project-more:focus-visible,
+.sidebar-project-more[aria-expanded="true"] { opacity: 1; }
+.sidebar-project-more:hover { color: var(--text-primary); background: var(--bg-panel-2); border-color: var(--border-strong); }
+@media (hover: none) { .sidebar-project-more { opacity: 1; } }   /* touch: no hover to reveal it */
+
+.project-menu {
+  position: fixed;
+  z-index: 1500;
+  min-width: 200px;
+  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 22px var(--shadow);
+}
+.project-menu-head { padding: 2px 6px 6px; font-size: 11.5px; color: var(--text-muted); overflow-wrap: anywhere; }
+.project-menu button { width: 100%; text-align: left; }
+.project-menu hr { border: 0; border-top: 1px solid var(--border); margin: 2px 0; width: 100%; }
+
+/* ---------- the OCR model loading in the background (js/ocr-status.js): a notice in the bottom-left corner ---------- */
+.ocr-notice {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 1450;
+  width: min(330px, calc(100vw - 24px));
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 24px var(--shadow);
+  animation: ocr-in .25s ease-out;
+}
+.ocr-notice > div { flex: 1; min-width: 0; }
+.ocr-notice-sub { margin-top: 2px; font-size: 12px; color: var(--text-secondary); }
+.ocr-notice-err { margin-top: 4px; font: 11px/1.35 Consolas, monospace; color: var(--text-muted); overflow-wrap: anywhere; max-height: 4.2em; overflow: auto; }
+.ocr-notice-err:empty { display: none; }
+.ocr-notice-actions { display: flex; gap: 8px; margin-top: 8px; }
+.ocr-notice.done { border-left-color: var(--success); }
+.ocr-notice.error { border-left-color: var(--danger); }
+.ocr-notice-icon { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 700; color: #fff; background: var(--success); }
+.ocr-notice.error .ocr-notice-icon { background: var(--danger); }
+.ocr-spinner { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%;
+  border: 2.5px solid var(--border-strong); border-top-color: var(--accent); animation: ocr-spin .9s linear infinite; }
+.ocr-progress { margin-top: 8px; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.ocr-progress > span { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width 1s linear; }
+.ocr-progress.indeterminate > span { animation: ocr-slide 1.4s ease-in-out infinite; }
+.ocr-notice.nudge { animation: ocr-nudge .45s ease-in-out; }
+@keyframes ocr-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes ocr-spin { to { transform: rotate(360deg); } }
+@keyframes ocr-slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+@keyframes ocr-nudge { 0%, 100% { transform: none; } 25% { transform: translateX(6px); } 75% { transform: translateX(-6px); } }
+@media (prefers-reduced-motion: reduce) {
+  .ocr-notice, .ocr-notice.nudge, .ocr-spinner, .ocr-progress.indeterminate > span { animation: none; }
+}
+/* buttons that need the OCR stay visible but read as "not yet" while it loads (the click is caught, the notice says why) */
+html[data-ocr="loading"] [data-needs-ocr],
+html[data-ocr="error"] [data-needs-ocr],
+html[data-ocr="idle"] [data-needs-ocr] { opacity: .5; cursor: progress; }

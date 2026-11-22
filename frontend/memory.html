@@ -7,9 +7,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="img/okt-logo.svg" type="image/svg+xml">
     <link rel="alternate icon" href="img/okt.ico">
-    <title>OpenKeyTranslate - Memory</title>
+    <title data-i18n>OpenKeyTranslate - Memory</title>
     <link rel="stylesheet" href="css/tokens.css">
     <script src="js/theme.js"></script>
+    <script src="js/i18n.js"></script>
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/layout.css">
     <link rel="stylesheet" href="css/help.css">
@@ -113,82 +114,82 @@
  
     <div class="app-shell">
         <nav class="sidebar">
-            <a class="sidebar-brand" href="index.html" title="All projects (start page)"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
+            <a class="sidebar-brand" href="index.html" title="All projects (start page)" data-i18n-attr="title"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
             <div class="sidebar-section">
-                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)">Projects</a>
+                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)" data-i18n data-i18n-attr="title">Projects</a>
                 <div id="sidebarActive"></div>
             </div>
             <div class="sidebar-section hidden" id="sidebarArchivedSection">
-                <div class="sidebar-label">Archived</div>
+                <div class="sidebar-label" data-i18n>Archived</div>
                 <div id="sidebarArchived"></div>
             </div>
             <div class="sidebar-footer">
                 <div class="hidden" id="sidebarProjectLinks"></div>
-                <a class="sidebar-link" href="index.html">Projects</a>
-                <a class="sidebar-link" href="settings.html">Settings</a>
+                <a class="sidebar-link" href="index.html" data-i18n>Projects</a>
+                <a class="sidebar-link" href="settings.html" data-i18n>Settings</a>
             </div>
         </nav>
  
         <main class="main-content">
           <div class="content-column">
             <div class="page-header">
-                <h1>Memory</h1>
+                <h1 data-i18n>Memory</h1>
             </div>
- 
+
             <div class="tab-bar">
-                <button class="tab-btn active" id="tabBtnCorrections" data-tab="corrections">Corrections</button>
-                <button class="tab-btn" id="tabBtnGlossary" data-tab="glossary">Glossary</button>
+                <button class="tab-btn active" id="tabBtnCorrections" data-tab="corrections" data-i18n>Corrections</button>
+                <button class="tab-btn" id="tabBtnGlossary" data-tab="glossary" data-i18n>Glossary</button>
             </div>
- 
-            <div id="noProject" class="hidden text-muted">Open a project from the sidebar first.</div>
- 
+
+            <div id="noProject" class="hidden text-muted" data-i18n>Open a project from the sidebar first.</div>
+
             <div id="correctionsTab">
-                <p class="text-muted">Every stored correction is a candidate hint for future translations in this project. Delete an entry to stop it from being suggested.</p>
- 
+                <p class="text-muted" data-i18n>Every stored correction is a candidate hint for future translations in this project. Delete an entry to stop it from being suggested.</p>
+
                 <div class="list-toolbar">
-                    <input type="text" id="memorySearchInput" placeholder="Search source or translation..." style="max-width:280px;">
-                    <select id="memoryKindSelect" title="corrected = you changed the AI text; approved = you accepted it unchanged">
-                        <option value="all">All entries</option>
-                        <option value="corrected">Corrected only</option>
-                        <option value="approved">Approved only</option>
+                    <input type="text" id="memorySearchInput" placeholder="Search source or translation..." data-i18n-attr="placeholder" style="max-width:280px;">
+                    <select id="memoryKindSelect" title="corrected = the AI text was changed; approved = accepted unchanged" data-i18n-attr="title">
+                        <option value="all" data-i18n>All entries</option>
+                        <option value="corrected" data-i18n>Corrected only</option>
+                        <option value="approved" data-i18n>Approved only</option>
                     </select>
                     <span class="badge" id="correctionsCountBadge"></span>
-                    <button id="exportMemoryBtn">Export JSON</button>
+                    <button id="exportMemoryBtn" data-i18n>Export JSON</button>
                     <input type="file" id="importMemoryFile" accept="application/json" class="hidden">
-                    <button id="importMemoryBtn">Import JSON</button>
-                    <button id="replaceToggleBtn" aria-expanded="false" aria-controls="memoryReplaceBox" title="Change a word in many stored translations at once (e.g. WIWERN -> WYWERN), with a preview">Find &amp; replace...</button>
-                    <button id="reembedMemoryBtn" title="Recompute the search vectors of all entries from the cleaned-up source text (OCR fixes like SQUAD- RON -> SQUADRON). Run once after updating.">Re-embed memory</button>
+                    <button id="importMemoryBtn" data-i18n>Import JSON</button>
+                    <button id="replaceToggleBtn" aria-expanded="false" aria-controls="memoryReplaceBox" title="Change a word in many stored translations at once (e.g. WIWERN -> WYWERN), with a preview" data-i18n data-i18n-attr="title">Find &amp; replace...</button>
+                    <button id="reembedMemoryBtn" title="Recompute the search vectors of all entries from the cleaned-up source text (OCR fixes like SQUAD- RON -> SQUADRON). Run once after updating." data-i18n data-i18n-attr="title">Re-embed memory</button>
                 </div>
- 
-                <section id="memoryReplaceBox" class="tool-panel hidden" aria-label="Find and replace in memory">
+
+                <section id="memoryReplaceBox" class="tool-panel hidden" aria-label="Find and replace in memory" data-i18n-attr="aria-label">
                     <div class="tool-panel-head">
-                        <span class="tool-panel-label">Tool</span>
-                        <h3>Find &amp; replace in memory</h3>
-                        <button type="button" class="help-chip" id="replaceHelpBtn" title="Help: Memory &amp; glossary">?</button>
-                        <button type="button" class="icon-btn" id="replaceCloseBtn" title="Close" aria-label="Close find and replace">&times;</button>
+                        <span class="tool-panel-label" data-i18n>Tool</span>
+                        <h3 data-i18n>Find &amp; replace in memory</h3>
+                        <button type="button" class="help-chip" id="replaceHelpBtn" title="Help: Memory &amp; glossary" data-i18n-attr="title">?</button>
+                        <button type="button" class="icon-btn" id="replaceCloseBtn" title="Close" aria-label="Close find and replace" data-i18n-attr="title aria-label">&times;</button>
                     </div>
                     <div class="tool-panel-body">
-                        <p class="text-muted" style="margin:0;">Changes the stored final translations, e.g. a term you changed your mind about (WIWERN &rarr; WYWERN). Preview first, untick what should stay. The first-saved text of every changed entry is kept for the logs.</p>
+                        <p class="text-muted" style="margin:0;" data-i18n>Changes the stored final translations, e.g. a term you changed your mind about (WIWERN &rarr; WYWERN). Preview first, untick what should stay. The first-saved text of every changed entry is kept for the logs.</p>
                         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                            <input type="text" id="replaceFindInput" placeholder="Find, e.g. WIWERN" style="max-width:200px;">
-                            <input type="text" id="replaceWithInput" placeholder="Replace with, e.g. WYWERN" style="max-width:200px;">
-                            <select id="replaceModeSelect" title="Word + forms: every word STARTING with the text, each keeps its own ending (WIWERNY -> WYWERNY)">
-                                <option value="prefix">Word + its inflected forms (WIWERN, WIWERNY...)</option>
-                                <option value="word">Whole word only</option>
+                            <input type="text" id="replaceFindInput" placeholder="Find, e.g. WIWERN" data-i18n-attr="placeholder" style="max-width:200px;">
+                            <input type="text" id="replaceWithInput" placeholder="Replace with, e.g. WYWERN" data-i18n-attr="placeholder" style="max-width:200px;">
+                            <select id="replaceModeSelect" title="Word + forms: every word STARTING with the text, each keeps its own ending (WIWERNY -> WYWERNY)" data-i18n-attr="title">
+                                <option value="prefix" data-i18n>Word + its inflected forms (WIWERN, WIWERNY...)</option>
+                                <option value="word" data-i18n>Whole word only</option>
                             </select>
-                            <button id="replacePreviewBtn">Preview</button>
+                            <button id="replacePreviewBtn" data-i18n>Preview</button>
                         </div>
                         <div id="replacePreview"></div>
                     </div>
                 </section>
 
-                <div class="list-heading"><strong>Stored entries</strong> <span>- click one to see, edit or delete it; click a column name to sort</span></div>
+                <div class="list-heading"><strong data-i18n>Stored entries</strong> <span data-i18n>- click one to see, edit or delete it; click a column name to sort</span></div>
                 <div class="list-cols" id="correctionCols">
                     <span></span>
-                    <button data-sort="text" title="Sort by your final translation, A-Z (again: Z-A)">Translation<span class="arrow"></span></button>
-                    <button data-sort="kind" title="corrected first (again: approved first)">Type<span class="arrow"></span></button>
-                    <button data-sort="used" title="Most used as a hint first (again: least used)">Used<span class="arrow"></span></button>
-                    <button data-sort="saved" title="Newest first (again: oldest first)">Saved<span class="arrow"></span></button>
+                    <button data-sort="text" title="Sort by the final translation, A-Z (again: Z-A)" data-i18n data-i18n-attr="title">Translation<span class="arrow"></span></button>
+                    <button data-sort="kind" title="corrected first (again: approved first)" data-i18n data-i18n-attr="title">Type<span class="arrow"></span></button>
+                    <button data-sort="used" title="Most used as a hint first (again: least used)" data-i18n data-i18n-attr="title">Used<span class="arrow"></span></button>
+                    <button data-sort="saved" title="Newest first (again: oldest first)" data-i18n data-i18n-attr="title">Saved<span class="arrow"></span></button>
                 </div>
                 <div id="correctionList"></div>
                 <div class="list-more hidden" id="correctionMore">
@@ -198,35 +199,35 @@
             </div>
  
             <div id="glossaryTab" class="hidden">
-                <p class="text-muted">Fixed term translations, always injected when the source word appears - independent of the memory similarity threshold above. Good for names and invented words the AI keeps rendering inconsistently.</p>
- 
+                <p class="text-muted" data-i18n>Fixed term translations, always injected when the source word appears - independent of the memory similarity threshold above. Good for names and invented words the AI keeps rendering inconsistently.</p>
+
                 <div class="glossary-add-row">
-                    <input type="text" id="glossarySourceInput" placeholder="English term (e.g. Wyvern)">
+                    <input type="text" id="glossarySourceInput" placeholder="English term (e.g. Wyvern)" data-i18n-attr="placeholder">
                     <span class="text-muted">&rarr;</span>
-                    <input type="text" id="glossaryTargetInput" placeholder="Polish term (e.g. Wywern)">
-                    <button id="glossaryAddBtn" class="primary">Add term</button>
+                    <input type="text" id="glossaryTargetInput" placeholder="Polish term (e.g. Wywern)" data-i18n-attr="placeholder">
+                    <button id="glossaryAddBtn" class="primary" data-i18n>Add term</button>
                     <span class="badge" id="glossaryCountBadge"></span>
-                    <button id="scanSuggestionsBtn" title="Fast, local: spelling changes of names / transliterations fixed in at least 2 corrections">Scan corrections for suggestions</button>
-                    <button id="scanSuggestionsLlmBtn" title="One request to the translation provider: the LLM reads your latest corrections and lists the TERM changes in base form (also translated terms like DRAGOONS -> JEZDZCY WYWERN)">Find terms with AI</button>
-                    <button id="exportGlossaryBtn">Export JSON</button>
+                    <button id="scanSuggestionsBtn" title="Fast, local: spelling changes of names / transliterations fixed in at least 2 corrections" data-i18n data-i18n-attr="title">Scan corrections for suggestions</button>
+                    <button id="scanSuggestionsLlmBtn" title="One request to the translation provider: the LLM reads the latest corrections and lists the TERM changes in base form (also translated terms like DRAGOONS -> JEZDZCY WYWERN)" data-i18n data-i18n-attr="title">Find terms with AI</button>
+                    <button id="exportGlossaryBtn" data-i18n>Export JSON</button>
                     <input type="file" id="importGlossaryFile" accept="application/json" class="hidden">
-                    <button id="importGlossaryBtn">Import JSON</button>
+                    <button id="importGlossaryBtn" data-i18n>Import JSON</button>
                 </div>
                 <p class="text-muted" id="glossaryStatus" style="font-size:12px;"></p>
- 
+
                 <div id="suggestionsBlock" class="hidden" style="margin-bottom:16px;">
-                    <h3>Suggested terms</h3>
+                    <h3 data-i18n>Suggested terms</h3>
                     <div id="suggestionsList"></div>
                 </div>
- 
-                <div class="list-heading"><strong>Terms</strong> <span>- click one to see where it fired or to delete it; click a column name to sort</span></div>
+
+                <div class="list-heading"><strong data-i18n>Terms</strong> <span data-i18n>- click one to see where it fired or to delete it; click a column name to sort</span></div>
                 <div class="list-cols" id="glossaryCols">
                     <span></span>
-                    <button data-sort="en" title="Sort by the English term, A-Z (again: Z-A)">English<span class="arrow"></span></button>
-                    <button data-sort="pl" title="Sort by the Polish term, A-Z (again: Z-A)">Polish<span class="arrow"></span></button>
-                    <button data-sort="used" title="Translated bubbles where the term fired (was given to the AI) - most first (again: least)">Used<span class="arrow"></span></button>
-                    <button data-sort="auto" title="Where the term came from: typed = by you, scan / AI = a suggestion you accepted (pencil: you changed the proposal), import = from a file. Terms added before 11.11.2026: 'scan / AI' or 'typed / import' - the app did not note which. Click: suggestions first (again: typed first)">Source<span class="arrow"></span></button>
-                    <button data-sort="added" title="Newest first (again: oldest first)">Added<span class="arrow"></span></button>
+                    <button data-sort="en" title="Sort by the English term, A-Z (again: Z-A)" data-i18n data-i18n-attr="title">English<span class="arrow"></span></button>
+                    <button data-sort="pl" title="Sort by the Polish term, A-Z (again: Z-A)" data-i18n data-i18n-attr="title">Polish<span class="arrow"></span></button>
+                    <button data-sort="used" title="Translated bubbles where the term fired (was given to the AI) - most first (again: least)" data-i18n data-i18n-attr="title">Used<span class="arrow"></span></button>
+                    <button data-sort="auto" title="Where the term came from: typed = by hand, scan / AI / editor = an accepted suggestion (pencil: the proposal was changed), import = from a file. Terms added before 11.11.2026: 'scan / AI' or 'typed / import' - the app did not note which. Click: suggestions first (again: typed first)" data-i18n data-i18n-attr="title">Source<span class="arrow"></span></button>
+                    <button data-sort="added" title="Newest first (again: oldest first)" data-i18n data-i18n-attr="title">Added<span class="arrow"></span></button>
                 </div>
                 <div id="glossaryList"></div>
             </div>
