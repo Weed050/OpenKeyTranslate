@@ -67,6 +67,8 @@ OP_GROUPS = {
     "cleanup_add": "cleaning", "cleanup_undo": "cleaning", "cleanup_clear": "cleaning", "erase_off": "cleaning",
     "erase_on": "cleaning",
     "layout": "lettering", "layout_reset": "lettering", "layout_bulk": "lettering",
+    # "Crop page" (since 2026-11-28): a part of the page that is not the comic left out - neither bubbles nor cleaning
+    "trim": "other", "trim_clear": "other",
 }
 GROUPS = ["bubbles", "ocr_text", "translation", "cleaning", "lettering", "other"]
 DEFAULT_OPS_SINCE = "2026-11-08"

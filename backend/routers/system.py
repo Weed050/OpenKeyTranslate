@@ -123,6 +123,57 @@ def ocr_retry():
     return ocr.status()
 
 
+def translation_keys() -> dict:
+    """Translation switched on + how many keys of the pool can be used (the same rule as the health check)."""
+    from core.config import get_setting
+    from services.providers import pool_entries, unusable_reason
+    usable = [e for e in pool_entries() if not unusable_reason(e)]
+    return {"on": bool(get_setting("translation_on", True)), "usable_keys": len(usable),
+            "local": sum(1 for e in usable if e.get("provider") == "openai_compat"
+                         and any(h in (e.get("base_url") or "") for h in ("localhost", "127.0.0.1")))}
+
+
+@router.get("/setup")
+async def setup_status():
+    """
+    Everything the first start needs, in one answer (js/ocr-status.js = the download notice + locked buttons,
+    js/getting-started.js = the "Getting started" steps): the OCR model (load + our download of its files: bytes,
+    model i of n, speed, paused / error), the memory model (switched on?, load, download) and the translation keys.
+    """
+    from core.config import get_setting
+    from services.ocr_pipeline import ocr
+    from services.memory_service import embedder_status
+    from services.model_setup import JOBS
+    return {"ocr": ocr.status(),
+            "memory": {**embedder_status(), "on": bool(get_setting("memory_on", True)), "files": JOBS["memory"].info()},
+            "translation": translation_keys()}
+
+
+@router.post("/models/{key}/pause")
+def model_pause(key: str):
+    """Pause the download of a model (what is on disk stays; Resume continues from there)."""
+    from services import model_setup
+    if key not in model_setup.KEYS:
+        raise HTTPException(status_code=404, detail="Unknown model")
+    return model_setup.pause(key)
+
+
+@router.post("/models/{key}/resume")
+def model_resume(key: str):
+    """Resume (or retry) the download of a model - the owner loads it again, which continues the download."""
+    from services import model_setup
+    if key not in model_setup.KEYS:
+        raise HTTPException(status_code=404, detail="Unknown model")
+    model_setup.clear_pause(key)
+    if key == "ocr":
+        from services.ocr_pipeline import ocr
+        ocr.start()
+    else:
+        from services.memory_service import warm_up_embedder_async
+        warm_up_embedder_async()
+    return model_setup.JOBS[key].info()
+
+
 @router.get("/health")
 async def health():
     """Config/connectivity self-check (see core/startup_checks.py) - the frontend shows a banner for error/warn."""

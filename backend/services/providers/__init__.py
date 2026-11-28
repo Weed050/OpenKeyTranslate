@@ -161,7 +161,8 @@ def find_entry(kid: str) -> dict | None:
 def test_key(kid: str) -> dict:
     """
     One tiny translation through ONE key, switched on or not (Settings: "Test" per key).
-    -> {"ok", "kind" (ok / RateLimited / KeyRejected / OutOfCredits / Unreachable / Transient / error / unusable), "message",
+    -> {"ok", "kind" (ok / RateLimited / KeyRejected / OutOfCredits / Unreachable / Transient / ModelLooped / error /
+        unusable), "message",
         "model", "ms", "sample"}. Never contains the key.
     """
     entry = find_entry(kid)

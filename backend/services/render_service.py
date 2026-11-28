@@ -14,6 +14,8 @@ Export (one page from the editor, many from the project page) writes into <proje
 default - next to raw/ and processed/ - or into a folder the user picks, as loose files or one ZIP:
   content  "translated" (with text) | "clean" (text erased) | "both" (clean copies get a "_clean" suffix)
   fmt      "png" | "jpg" (quality 50-100)
+Exported images leave out the rows the user cut off with "Crop page" (page JSON "trim", services/page_trim.py); the
+editor's preview keeps the whole page (its overlays are in image coordinates).
 """
 
 import os
@@ -116,15 +118,21 @@ def encode_image(image, fmt: str = "png", quality: int = 92) -> bytes:
 
 def page_exports(paths: dict, file_stem: str, content: str = "translated", fmt: str = "png", quality: int = 92,
                  data: dict | None = None) -> list[tuple[str, bytes]]:
-    """[(file name, bytes)] of one page for an export: the translated and / or the clean image."""
+    """
+    [(file name, bytes)] of one page for an export: the translated and / or the clean image - both without the part
+    of the page the user cut off ("Crop page", services/page_trim.py: a scanlation notice above / below the comic).
+    """
+    from services.page_trim import crop_image, trim_of
     data = data if data is not None else load_page_json(paths["json"])
+    trim = trim_of(data)
     ext = "jpg" if fmt == "jpg" else "png"
     out = []
     if content in ("translated", "both"):
-        out.append((f"{file_stem}.{ext}", encode_image(render_page(paths, data), fmt, quality)))
+        out.append((f"{file_stem}.{ext}", encode_image(crop_image(render_page(paths, data), trim), fmt, quality)))
     if content in ("clean", "both"):
         clean, _ = _images(paths)
-        out.append((f"{file_stem}{'_clean' if content == 'both' else ''}.{ext}", encode_image(clean, fmt, quality)))
+        out.append((f"{file_stem}{'_clean' if content == 'both' else ''}.{ext}",
+                    encode_image(crop_image(clean, trim), fmt, quality)))
     return out
 
 

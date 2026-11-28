@@ -16,9 +16,15 @@ along the list when a key is rate-limited, rejected or its server is unreachable
 - Transient    -> the same key is retried twice with a short backoff, then the next key. A SLOW failure (no answer
                   within the client's timeout, or a 503 that took longer than SLOW_FAIL_SECONDS) is not retried on the
                   same key: Gemini 3.8 Flash answered 503 "high demand" only after 1.5-4 minutes per try (22.11.2026),
-                  three tries kept a page waiting for ~10 minutes.
+                  three tries kept a page waiting for ~10 minutes. Since 2026-11-28 a slow failure also skips the
+                  OTHER keys with the same provider + model in this request (they are listed as `skipped`): the
+                  server is slow for the model, not for one key - on 28.11.2026 five Gemini keys with 3.8 Flash each
+                  waited 2 minutes for "504 DEADLINE_EXCEEDED" (Google: "This model is currently experiencing high
+                  demand"), ten minutes for one page. Keys with another model are still tried.
 - Unreachable  -> retried twice; then keys on the SAME host are skipped (no internet = every Groq key fails),
                   keys on other hosts (a local Ollama, another service) are still tried.
+- ModelLooped  -> (since 2026-11-28) the model repeated itself until its server cut it off (a small local model):
+                  not retried - the same request loops again -, the key does not rest (another page may work), next key.
 - anything else (bad request, unparseable reply) propagates at once - rotating would only hide the real cause.
 
 When no key could do it, base.NoKeyCouldTranslate carries summarize()'s line plus a `kind` the editor words in the
@@ -43,7 +49,7 @@ from pydantic import BaseModel
 from services import run_progress
 from . import key_usage
 from .base import (TranslationProvider, RateLimited, KeyRejected, OutOfCredits, NO_CREDITS, Unreachable, Transient,
-                   NoKeyCouldTranslate, TranslationCancelled, take_served_model, take_call_settings, note_served_model,
+                   ModelLooped, NoKeyCouldTranslate, TranslationCancelled, take_served_model, take_call_settings, note_served_model,
                    note_call_settings, same_model)
 
 RETRIES = 2
@@ -54,6 +60,11 @@ CANCELLED_MESSAGE = "Translation stopped by the user."
 RATE_LIMIT_COOLDOWN = 65.0
 REJECTED_COOLDOWN = 600.0
 DAILY_COOLDOWN = 3600.0          # a spent DAILY quota: try the key again in an hour, not every minute
+
+
+def _model_key(entry: dict) -> tuple[str, str]:
+    """(provider, model) of a key - keys sharing it share a server that is slow for that model."""
+    return (entry.get("provider") or "", (entry.get("model") or "").strip().lower())
 
 
 def scrub(message: str, entry: dict) -> str:
@@ -78,7 +89,7 @@ def rate_limit_cooldown(e: RateLimited) -> float:
 
 
 _KIND = {RateLimited: "limit / quota reached", KeyRejected: "rejected", OutOfCredits: NO_CREDITS.lower() + " (402)",
-         Unreachable: "server unreachable", Transient: "server error"}
+         Unreachable: "server unreachable", Transient: "server error", ModelLooped: "the model got stuck repeating itself"}
 
 
 def busy_reason(e: Exception) -> str:
@@ -99,7 +110,7 @@ def failure_kind(failures: list[tuple[str, Exception]]) -> str:
     if kinds == {RateLimited}:
         return "daily_quota" if all(getattr(e, "daily", False) for _, e in failures) else "rate_limited"
     for cls, word in ((Unreachable, "unreachable"), (OutOfCredits, "no_credits"), (Transient, "server_busy"),
-                      (KeyRejected, "rejected")):
+                      (KeyRejected, "rejected"), (ModelLooped, "model_loop")):
         if kinds == {cls}:
             return word
     return "mixed"
@@ -134,6 +145,11 @@ def summarize(failures: list[tuple[str, Exception]]) -> str:
     if kinds == {OutOfCredits}:
         return (f"{NO_CREDITS} on any translation key ({labels}): 402 Payment Required - the prepaid balance is used up. "
                 f"Add credits on the provider's billing page, or switch on another key in Settings > Translation & API keys.")
+    if kinds == {ModelLooped}:
+        models = ", ".join(dict.fromkeys(getattr(e, "model", "") or "?" for _, e in failures))
+        return (f"The model ({models}) got stuck repeating itself on this page and its server cut the answer off "
+                f"({labels}). Trying again usually ends the same way - a bigger model or a cloud key helps (a key "
+                f"switched on below this one in Settings > Translation & API keys takes over by itself).")
     parts = []
     for label, e in failures:
         kind = _KIND.get(type(e), "failed")
@@ -151,7 +167,9 @@ class KeyPool(TranslationProvider):
         """
         super().__init__()
         if not entries:
-            raise ValueError("No translation key is switched on - add or switch one on in Settings > Translation & API keys.")
+            # kind "no_keys" (since 23.11.2026, before a plain ValueError = HTTP 500): the editor says where to add one
+            raise NoKeyCouldTranslate("No translation key is switched on - add or switch one on in Settings > "
+                                      "Translation & API keys.", kind="no_keys", keys=[], models=[])
         self._entries = entries
         self._clients = clients
         self._host_of = host_of
@@ -184,9 +202,16 @@ class KeyPool(TranslationProvider):
 
         errors: list[tuple[str, Exception]] = []
         dead_hosts: set[str] = set()
+        slow_models: set[tuple[str, str]] = set()      # (provider, model) a key just waited for in vain (module docstring)
+        skipped: list[str] = []
         for entry in candidates:
             host = self._host_of(entry)
             if host and host in dead_hosts:
+                continue
+            if _model_key(entry) in slow_models:
+                skipped.append(entry["label"])
+                print(f"[KEYS] '{entry['id']}' not tried: another key with {entry.get('model')} just waited for a slow "
+                      f"server error")
                 continue
             client = self._clients[entry["provider"]]
             name = entry.get("label") or entry["provider"]
@@ -218,6 +243,14 @@ class KeyPool(TranslationProvider):
                     self._cool_down(entry["id"], REJECTED_COOLDOWN)
                     errors.append((entry["label"], _scrubbed(e, entry)))
                     break
+                except ModelLooped as e:
+                    # the same request loops again - no retry, no rest (another page may work); next key
+                    took = time.monotonic() - started
+                    print(f"[KEYS] '{entry['id']}' model looped after {took:.0f}s (not retried): {scrub(str(e), entry)[:300]}")
+                    looped = _scrubbed(e, entry)
+                    looped.model = entry.get("model") or ""
+                    errors.append((entry["label"], looped))
+                    break
                 except (Unreachable, Transient) as e:
                     took = time.monotonic() - started
                     slow = isinstance(e, Transient) and (getattr(e, "slow", False) or took >= SLOW_FAIL_SECONDS)
@@ -232,6 +265,8 @@ class KeyPool(TranslationProvider):
                         continue
                     if isinstance(e, Unreachable) and host:
                         dead_hosts.add(host)
+                    if slow and _model_key(entry)[1]:
+                        slow_models.add(_model_key(entry))
                     print(f"[KEYS] '{entry['id']}' {type(e).__name__} after {took:.0f}s"
                           + (" (slow - not retried)" if slow and attempt < RETRIES else "")
                           + f": {scrub(str(e), entry)[:300]}")
@@ -253,8 +288,12 @@ class KeyPool(TranslationProvider):
 
         model_of = {e["label"]: e.get("model") or "" for e in candidates}
         models = [m for m in dict.fromkeys(model_of.get(label, "") for label, _ in errors) if m]
-        raise NoKeyCouldTranslate(summarize(errors), kind=failure_kind(errors), keys=[label for label, _ in errors],
-                                  models=models)
+        message = summarize(errors)
+        if skipped:
+            message += (f" Not tried: {', '.join(skipped)} - the same model, and its server was just too slow for "
+                        f"another key.")
+        raise NoKeyCouldTranslate(message, kind=failure_kind(errors), keys=[label for label, _ in errors],
+                                  models=models, skipped=skipped)
 
     def _sleep(self, seconds: float) -> None:
         """time.sleep that ends early (TranslationCancelled) when the user stops the run."""

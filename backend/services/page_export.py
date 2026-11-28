@@ -43,7 +43,7 @@ def page_json_lock(json_path: str) -> threading.RLock:
 
 def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_translation: bool = False,
                   detect_rotation: bool | None = None, cleanups: list | None = None,
-                  bubble_order: str | None = None, manual_ops: list | None = None) -> str:
+                  bubble_order: str | None = None, manual_ops: list | None = None, trim: dict | None = None) -> str:
     """
     Save OCR results (items, lines, bubbles with translations) to JSON.
 
@@ -71,6 +71,12 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
 
     bubbles_out = []
     for b in ocr_result["bubbles"]:
+        if "box_coords" not in b and "box" in b:
+            # a bubble the user typed in, put back by Re-OCR as it was in the JSON (utils.bubble_post.keep_typed_bubbles):
+            # already in this format and original coordinates. It used to fail here (KeyError 'box_coords') - every
+            # Re-OCR of a page with a translator's note / typed bubble failed (2026-11-22 .. 2026-11-28).
+            bubbles_out.append(dict(b))
+            continue
         entry = {
             "bubble_id":      b["bubble_id"],
             "text":           b["text"],
@@ -82,7 +88,8 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
         }
         if b.get("text_raw"):
             entry["text_raw"] = b["text_raw"]          # raw OCR string when ocr_textfix changed the text
-        for flag in ("interior_box", "missed_text", "refined", "merged_from", "layout", "bulk_edits"):   # layout / bulk_edits: carried by Re-OCR
+        # layout / bulk_edits / no_auto_erase ("Erase: off"; was lost by every Re-OCR until 2026-11-28): carried by Re-OCR
+        for flag in ("interior_box", "missed_text", "refined", "merged_from", "layout", "bulk_edits", "no_auto_erase"):
             if b.get(flag) is not None and b.get(flag) is not False:
                 entry[flag] = b[flag]
         if b.get("confirmed_at") and not b.get("skip"):   # review stamp carried over by Re-OCR (utils.bubble_post.carry_over)
@@ -90,7 +97,9 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
             if b.get("confirmed_via"):
                 entry["confirmed_via"] = b["confirmed_via"]   # "page": accepted with the whole page (review_page)
         if b.get("skip"):
-            entry["skip"] = True                        # number / symbol-only bubble: listed, never translated/inpainted
+            # number / symbol-only bubble: listed, never translated/inpainted; "ignored" (ignore list): erased, not
+            # translated; "trimmed": in the part of the page cut off (services/page_trim.py)
+            entry["skip"] = True
             entry["skip_reason"] = b.get("skip_reason")
             entry["translation"] = entry["ai_translation"] = ""
         bubbles_out.append(entry)
@@ -123,6 +132,8 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
         payload["bubble_order"] = bubble_order               # reading order chosen in the editor (ttb / rtl / ltr)
     if manual_ops:
         payload["manual_ops"] = manual_ops                   # user's manual fixes so far, survive a Re-OCR (record_manual_op)
+    if trim:
+        payload["trim"] = trim                               # part of the page cut off in exports (services/page_trim.py)
     dbg = ocr_result.get("debug") or {}
     if "rejected" in dbg:
         # what the OCR saw but did not use - the editor's OCR debug view (GET /pages/{id}/ocr-debug). Display only.

@@ -92,7 +92,52 @@ export function topics({ key, mark, tag, items, EX }) {
                 <p>Coś nie wyszło (tekst niewymazany, dymek w kawałkach, brakująca linia, tłumaczenie się nie mieści)? Grupa
                 <b>Jak naprawić...</b> po lewej ma na każdy przypadek przepis krok po kroku.</p>
                 <p class="text-muted">Po uruchomieniu okno otwiera się po kilku sekundach, a model OCR doczytuje się w tle
-                (powiadomienie w lewym dolnym rogu odlicza czas). W tym czasie działa wszystko poza odczytem stron.</p>`,
+                (powiadomienie w lewym dolnym rogu odlicza czas; pierwsze uruchomienie go pobiera, z Wstrzymaj / Wznów).
+                W tym czasie działa wszystko poza odczytem stron. Lista projektów ma <b>Pierwsze kroki</b> z pierwszymi krokami.</p>`,
+        },
+        "local-model": {
+            title: "Model lokalny (Ollama)",
+            html: `
+                <p>Zamiast klucza może tłumaczyć model językowy na tym komputerze: bez klucza, bez limitów, bez internetu, a
+                tekst nie opuszcza komputera. Ceną są szybkość i jakość - obie zależą od karty graficznej. Aplikacja rozmawia
+                z nim jak z każdym serwerem <b>Zgodnym z OpenAI</b>, więc nie ma dla niego osobnego dostawcy.</p>
+                <ol class="help-steps">
+                    <li>Zainstaluj <b>Ollamę</b> (ollama.com). Działa w tle (ikona w zasobniku).</li>
+                    <li>Pobierz model w terminalu (cmd / PowerShell): <code>ollama pull &lt;nazwa&gt;</code>. Wybierz go według
+                        pamięci karty graficznej (VRAM) - plik modelu plus około 1 GB musi się w niej zmieścić:
+                        <span class="help-if"><b>4 GB</b> (np. GTX 1050): model około 4B w Q4, np. polski Bielik 4.5B -
+                            <code>ollama pull hf.co/second-state/Bielik-4.5B-v3.0-Instruct-GGUF:Q4_K_M</code> (2,9 GB). Tylko krótkie strony - patrz ograniczenia niżej.</span>
+                        <span class="help-if"><b>8 GB lub więcej</b>: model 7-12B w Q4 (plik około 4,5-7 GB) - wyraźnie lepszy.</span>
+                        <span class="help-if"><b>Bez karty NVIDIA / AMD</b>: działa na procesorze - minuty na stronę.</span></li>
+                    <li><code>ollama list</code> pokazuje dokładną nazwę modelu.</li>
+                    <li>Ustawienia &rsaquo; Tłumaczenie i klucze API &rsaquo; <b>+ Dodaj klucz</b>: dostawca <b>Zgodne z OpenAI</b>,
+                        adres <i>Ollama (local)</i> z listy (<code>http://localhost:11434/v1</code>), klucz pusty, model = nazwa
+                        z <code>ollama list</code> (<b>Modele</b> je wypisuje). Naciśnij <b>Test</b>.</li>
+                    <li>Uruchamianie ze źródeł z wersją GPU OCR: Ustawienia &rsaquo; Silnik OCR &rsaquo; <b>CPU</b>, żeby OCR nie
+                        zabierał modelowi pamięci karty (aplikacja dla Windows i tak czyta na procesorze).</li>
+                </ol>
+                ${items([
+                    ["Czy mieści się na karcie?", `W trakcie tłumaczenia strony <code>ollama ps</code> w terminalu: PROCESSOR
+                        <i>100% GPU</i> = cały model jest na karcie. <i>25%/75% CPU/GPU</i> = część się nie zmieściła i działa
+                        na procesorze - kilka razy wolniej.`],
+                    ["Kontekst", `Domyślny kontekst Ollamy (4096 tokenów) wystarcza na zwykłą stronę mangi (strona z 6 dymkami
+                        to około 1300 tokenów zapytania). Bardzo gęste strony: <code>setx OLLAMA_CONTEXT_LENGTH 8192</code>,
+                        potem zamknij Ollamę w zasobniku i uruchom ją ponownie - zajmuje to więcej pamięci karty.`],
+                    ["Kolejność kluczy", `Klucz wyżej na liście tłumaczy pierwszy. Klucz w chmurze pod lokalnym przejmuje sam,
+                        gdy model lokalny zawiedzie; żeby sprawdzić sam model lokalny, wyłącz pozostałe.`],
+                    ["„Model się zapętlił”", `Model powtarzał w kółko to samo, aż Ollama go przerwała. Ponowna próba zwykle
+                        kończy się tak samo, więc aplikacja jej nie powtarza - pomaga większy model albo klucz w chmurze,
+                        albo wpisanie tłumaczenia samemu.`],
+                    ["LM Studio", `Tak samo: wczytaj model, uruchom jego lokalny serwer, adres <i>LM Studio (local)</i>
+                        (<code>http://localhost:1234/v1</code>).`],
+                ])}
+                <h4>Ograniczenia - zmierzone na GTX 1050 (4 GB) z Bielikiem 4.5B Q4_K_M</h4>
+                <p>Strona z 2 dymkami: około 15 s. Ćwierć modelu nie zmieściła się na karcie (około 11 tokenów/s). Strona
+                z 6 dymkami zapętlała się przy każdej próbie: model zapisywał apostrofy jako <code>\\u0027</code>, a potem
+                powtarzał <code>\\u0022</code>. Słownictwo medyczne często było błędne (<i>blood ammonia</i> &rarr; <i>krewna
+                moczan</i>), a model tłumaczył każdy dymek, który dostał, także te wysłane tylko jako kontekst. Małe modele
+                nie trzymają się pewnie formatu odpowiedzi i wiedzą mniej - darmowe klucze w chmurze tłumaczą lepiej; model
+                lokalny to opcja do pracy bez internetu i bez limitów.</p>`,
         },
         "fix-erase": {
             title: "Tekst źle wymazany",
@@ -206,7 +251,13 @@ export function topics({ key, mark, tag, items, EX }) {
                         Wolny serwer tłumaczenia (przeciążony model odpowiada dopiero po minutach): pasek nad stroną pokazuje,
                         jak długo już czeka (zapytanie Gemini poddaje się po 2 minutach), i <i>Zatrzymaj</i>.
                         W tym czasie można dalej pracować na stronie - zmienione dymki zachowują Twoją wersję. Gdy się nie
-                        uda, powód zostaje na tym pasku, dopóki go nie zamkniesz.`],
+                        uda, powód zostaje na tym pasku, dopóki go nie zamkniesz. Gdy jeden klucz tak na próżno odczekał,
+                        pozostałe klucze z TYM SAMYM modelem nie są już próbowane w tym zapytaniu (serwer jest wolny dla
+                        modelu, czekałyby tak samo) - klucze z innym modelem tak. „503 high demand” albo „504
+                        DEADLINE_EXCEEDED” w logu = przeciążony serwer dostawcy, nie blokada Twojego klucza.`],
+                    ["„Model się zapętlił”", `Model lokalny (Ollama) powtarzał w kółko to samo, aż jego serwer przerwał
+                        odpowiedź. Ponowna próba zwykle kończy się tak samo: pomaga większy model albo klucz w chmurze
+                        (klucz włączony pod lokalnym przejmuje sam). Patrz <b>Model lokalny (Ollama)</b>.`],
                     ["Tłumaczenie jest złe", `Popraw je i zapisz: poprawka trafia do pamięci poprawek, a AI widzi ją później
                         jako przykład przy podobnych liniach. Imię albo termin, który ma być zawsze taki sam: <b>Glosariusz</b>.`],
                     ["Bez internetu", `Internet jest potrzebny tylko do tłumaczenia (i jednorazowo do pobrania modeli przy pierwszym
@@ -225,6 +276,9 @@ export function topics({ key, mark, tag, items, EX }) {
                     <li>Kółko myszy = przewijanie w dół strony; ${key("Ctrl")}+kółko = powiększenie w miejscu kursora; przytrzymany
                         środkowy przycisk i przeciąganie = przesuwanie strony.</li>
                     <li>Wybranie dymka na liście przewija stronę do niego.</li>
+                    <li>Notka grupy skanlacyjnej na pierwszym albo ostatnim pasku rozdziału: <b>Więcej &#9662;</b> &rsaquo;
+                        <b>Przytnij stronę...</b>, kliknij, gdzie komiks się zaczyna (albo kończy), i utnij wszystko powyżej
+                        (albo poniżej) - nie trafi do eksportu i nie będzie tłumaczona.</li>
                 </ol>
                 <p class="text-muted">OCR czyta wysoką stronę w częściach (postęp w trakcie mówi, którą); widok Debug OCR
                 (Ustawienia &rsaquo; Edytor) pokazuje, gdzie ją pocięto.</p>`,
@@ -256,7 +310,10 @@ export function topics({ key, mark, tag, items, EX }) {
                     [tag("tekst poprawiony"), `Tekst źródłowy został automatycznie oczyszczony albo poprawiony ręcznie. Najedź, żeby
                         zobaczyć surowy OCR; <b>Użyj surowego OCR</b> przywraca surowy tekst.`],
                     [`<span class="help-none">pominięty (&hellip;)</span>`, `Nie jest tłumaczony (numer strony, symbole albo pominięty
-                        ręcznie): oryginalne piksele zostają na stronie. <b>Nie pomijaj</b> (ten sam przycisk po pominięciu) to cofa.`],
+                        ręcznie): oryginalne piksele zostają na stronie. <i>ignorowany tekst</i> = pasuje do Ustawienia &gt; OCR:
+                        ignorowany tekst (znak wodny, nazwa strony) - jego litery i tak są wymazywane jak znak wodny;
+                        <b>Wymazywanie: wył.</b> je zostawia. <i>ucięte</i> = leży w części strony uciętej przez <b>Przytnij
+                        stronę</b>. <b>Nie pomijaj</b> (ten sam przycisk po pominięciu) to cofa.`],
                     [`<span class="help-danger">(brak tłumaczenia AI)</span>`, `Model nic nie zwrócił dla tego dymka. Użyj
                         <b>Przetłumacz dymek</b> albo wpisz własny tekst.`],
                     [tag("notka tłumacza") + " / " + tag("Tekst po polsku"), `Dymek dodany z własnym tekstem (Dodaj dymek, nic
@@ -312,6 +369,7 @@ export function topics({ key, mark, tag, items, EX }) {
                 ["Kopiuj ścieżkę, Otwórz folder, Otwórz JSON, Pokaż plik oryginału", "Pliki strony na dysku (Więcej &#9662;). Pokaż plik oryginału zaznacza zaimportowaną stronę w folderze raw."],
                 ["Znajdź i zamień...", "Więcej &#9662; (też na liście stron): zamiana słów w tłumaczeniach KAŻDEJ strony - np. termin, który chcesz zmienić. Całe słowa albo słowo z polskimi końcówkami (każde zachowuje swoją końcówkę). Najpierw podgląd z polem do odznaczenia przy każdym dymku; opcjonalnie to samo w pamięci poprawek. Szkice AI się nie zmieniają, więc zamienione dymki liczą się jako poprawione."],
                 ["Usuń stronę", "Usuwa stronę z listy; plik zostaje na dysku (Pokaż wyłączone przywraca ją)."],
+                ["Przytnij stronę...", "Więcej &#9662;: ucina ze strony część, która nie jest komiksem - zwykle notkę grupy skanlacyjnej na początku albo końcu rozdziału, doklejoną do pierwszego lub ostatniego paska. Kliknij, gdzie komiks się zaczyna lub kończy, potem <b>Utnij wszystko powyżej</b> albo <b>poniżej</b> (najechanie na opcję zaciemnia to, co odpadnie). Cięcie przesuwa się do pustego pasa obok; Shift+klik tnie dokładnie tam. Nic nie jest usuwane: edytor pokazuje tę część zacienioną, z przyciskiem <b>Przywróć</b>; eksport ją pomija, a jej dymki są pominięte (<i>ucięte</i>) - nie są tłumaczone. OCR ponownie zachowuje cięcie. Strona, która jest w całości notką: Usuń stronę."],
                 ["Przetłumacz stronę", `Samo tłumaczenie, dla całej strony. Okno pyta, co: dymki, które mają jeszcze tekst AI (Twoje poprawki zostają), wszystkie (poprawki nadpisane) albo tylko otwarty dymek. <b>Nie pytaj ponownie</b> w oknie (albo Ustawienia &gt; Edytor) zapamiętuje odpowiedź; ${key("Shift")}+klik i tak pyta. W trakcie można dalej pracować; pasek nad stroną pokazuje czekanie i <i>Zatrzymaj</i>, a inna strona projektu tłumaczona w tle ma swój pasek pod nim.`],
                 ["OCR ponownie", "OCR + czyszczenie jeszcze raz dla tej strony. Tłumaczenia dymków, których tekst się nie zmienił, zostają. Pole <b>Cała strona jest obrócona</b> w oknie zaznacz tylko dla skanu leżącego bokiem albo do góry nogami (bokiem tekst na zwykłej stronie tego nie potrzebuje)."],
                 ["Podgląd tekstu", "Pokazuje stronę z tłumaczeniem wpisanym w dymki (inaczej czystą stronę). Też w Składzie: wyłączony = czysta strona pod polami tekstu (pola zostają i można je przesuwać) - żeby zobaczyć, co jest pod tekstem; zostaje tak na kolejnych stronach, dopóki go nie włączysz."],
@@ -327,7 +385,7 @@ export function topics({ key, mark, tag, items, EX }) {
                     Zostają po Odbuduj obraz i OCR ponownie. Cofnij czyszczenie je zdejmuje; przy kilku otwiera się lista - najedź na pozycję, żeby zobaczyć jej obszar na stronie, klik cofa tylko ją (${key("Shift")}+klik: wszystkie).
                     Które narzędzie do jakiego tła, krok po kroku: <b>Jak naprawić... &rsaquo; Tekst źle wymazany</b>.`],
                 ["&minus; / +", `Powiększenie w środku widoku. ${key("Ctrl")}+kółko powiększa w miejscu kursora (punkt pod nim zostaje na miejscu). Po powiększeniu: przytrzymaj środkowy przycisk myszy (kółko) i przeciągaj, żeby przesuwać stronę - także do jej lewej krawędzi.`],
-                ["Więcej &#9662;", "Dopasuj szerokość / Dopasuj wysokość, Resetuj układ i narzędzia strony: kopiuj ścieżkę JSON, otwórz folder, usuń (wyłącz) stronę. Dopasuj szerokość zostaje na kolejnych stronach projektu (paski webtoonu), dopóki nie zmienisz powiększenia sam albo nie wybierzesz Dopasuj wysokość."],
+                ["Więcej &#9662;", "Dopasuj szerokość / Dopasuj wysokość, Resetuj układ i narzędzia strony: przytnij stronę, kopiuj ścieżkę JSON, otwórz folder, usuń (wyłącz) stronę. Dopasuj szerokość zostaje na kolejnych stronach projektu (paski webtoonu), dopóki nie zmienisz powiększenia sam albo nie wybierzesz Dopasuj wysokość."],
                 ["Resetuj układ", "Przywraca domyślne rozmiary paneli."],
                 ["Komunikaty", "Krótkie komunikaty pojawiają się u góry, pod tym paskiem. Zostają, dopóki jest nad nimi mysz; &times; zamyka komunikat."],
                 ["Przyciski przyciemnione po uruchomieniu", "Model OCR doczytuje się jeszcze w tle (powiadomienie w lewym dolnym rogu). Uruchom OCR, OCR ponownie, Dodaj dymek i OCR dymka działają, gdy będzie gotowy - zwykle po kilkunastu sekundach."],
@@ -476,7 +534,7 @@ export function topics({ key, mark, tag, items, EX }) {
                 ["Wygląd", "Schemat kolorów (Systemowy / Jasny / Ciemny), osobne kolory motywu dla wyglądu jasnego i ciemnego oraz jak mocno barwią powierzchnie. Zapisywane tylko w tej przeglądarce."],
                 ["Język", "Ustawienia &gt; Wygląd &gt; <b>Język</b>: język tekstów (English i Polski). Przetłumaczone: lista projektów, lista stron, edytor, Pamięć, Ustawienia, pasek boczny i okna, ta pomoc (po polsku) i strona <i>Wyniki badania</i>; Historia jest jeszcze po angielsku, a komunikaty z backendu (błędy) zostają po angielsku. Nowy język: <b>Dodaj język…</b>, podaj nazwę i kod (cs, de, pt-BR) i <b>Utwórz plik</b> - plik wymienia każdy tekst po angielsku z pustą wartością; uzupełnij wartości (ręcznie albo z czatem - <code>{zmienne}</code> i znaczniki <code>&lt;0&gt;…&lt;/0&gt;</code> zostaw bez zmian), zapisz, wybierz język. Pusta wartość zostaje po angielsku. Plik dla polskiego zaczyna od wbudowanych tłumaczeń, więc można poprawić pojedyncze teksty. Po aktualizacji, która tłumaczy więcej stron, <b>Dopisz brakujące teksty</b> dodaje nowe (puste) do Twojego pliku. Pliki są w folderze <code>lang</code> danych aplikacji i trafiają do kopii zapasowej; sam wybór jest zapisywany w tej przeglądarce, jak motyw, i działa na strony otwarte po zmianie. Pomoc ma osobny plik na język (frontend/lang/help) - dla nowego języka zostaje po angielsku."],
                 ["Tłumaczenie i klucze API", "Jedna lista kluczy, używana od góry: gdy klucz wyczerpie limit albo zawiedzie, przejmuje następny włączony - klucze Groq, Gemini i zgodne z OpenAI można mieszać. Przy kluczu: wł. / wył., kolejność (&#9650; &#9660;), dostawca, model (puste = domyślny dostawcy; <b>Modele</b> pyta serwer, których klucz może używać) i sam klucz, nigdy więcej nie pokazywany w całości. <b>Test</b> tłumaczy jedną linię tylko przez ten klucz i pokazuje wynik w ramce pod nim (działa / limit wyczerpany / odrzucony / brak połączenia). <b>Testuj pulę</b> = dokładnie tak, jak tłumaczona byłaby strona. Pod używanym kluczem: zapytania z dzisiaj, jego limit dzienny i mniej więcej ile zostało, z paskiem - limit podany przez serwer (Groq podaje go w każdej odpowiedzi, Gemini po wyczerpaniu) albo, bez liczby, liczba, przy której skończył się ostatnio. Liczone są tylko zapytania tej aplikacji (nie ten sam klucz używany gdzie indziej), więc to szacunek; dzień Google kończy się o północy czasu pacyficznego (09:00 w Polsce)."],
-                ["Zgodne z OpenAI (beta)", "Dowolny serwer z API czatu OpenAI: OpenRouter, Mistral, DeepSeek, OpenAI albo lokalny Ollama / LM Studio (bez klucza). Podaj adres serwera (gotowe w polu, kończy się na /v1) i nazwę modelu. Nie sprawdzone z każdym serwerem - problemy zgłaszaj na GitHubie. Zmiana adresu zapisanego klucza prosi o klucz ponownie: klucz nigdy nie jest wysyłany po cichu na nowy adres."],
+                ["Zgodne z OpenAI (beta)", "Dowolny serwer z API czatu OpenAI: OpenRouter, Mistral, DeepSeek, OpenAI albo lokalny Ollama / LM Studio (bez klucza). Podaj adres serwera (gotowe w polu, kończy się na /v1) i nazwę modelu. Model na tym komputerze krok po kroku, z tym, czego się spodziewać po słabszej karcie graficznej: <b>Model lokalny (Ollama)</b>. Modele w chmurze zwykle tłumaczą lepiej. Nie sprawdzone z każdym serwerem - problemy zgłaszaj na GitHubie. Zmiana adresu zapisanego klucza prosi o klucz ponownie: klucz nigdy nie jest wysyłany po cichu na nowy adres."],
                 ["Eksperyment A/B i klucze", "Obie wersje dymka (z pamięcią i bez) zawsze idą przez ten sam klucz i model. Gdy ten klucz jest w danej chwili zajęty, para jest pomijana zamiast porównywać dwa modele. Czym jest eksperyment: <b>Eksperyment A/B</b>."],
                 ["Silnik OCR", "CPU albo GPU, model detekcji tekstu (mobile = około 3x szybszy na CPU), wątki CPU, oneDNN - po ponownym uruchomieniu backendu. Gdy OCR się wysypuje: python scripts/ocr_selftest.py (ostatni raport jest tam pokazany). Wyjaśnienie: <b>Ustawienia: OCR</b>."],
                 ["Dodatki", "Opcjonalne pobrania niepotrzebne do tłumaczenia: <b>Przerysuj (AI)</b> (big-LaMa, 196 MB). Instaluj pokazuje pasek postępu i można przerwać; Usuń kasuje model."],
@@ -486,7 +544,7 @@ export function topics({ key, mark, tag, items, EX }) {
                 ["Log aplikacji", "Ustawienia &gt; O programie &gt; <b>Pokaż ostatnie</b> (potem <b>Ukryj log</b>): ostatnie linie dzisiejszego logu, najnowsze na górze. Każda linia ma poziom: INFO (zwykła praca, też notatki bibliotek i zapytania stron), WARNING (biblioteka ostrzega, nic się nie zepsuło) i ERROR (coś się nie udało) - <i>Tylko błędy</i> pokazuje same te ostatnie."],
                 ["Co nowego", "Ustawienia &gt; O programie, obok wersji: zmiany w każdej wersji, najnowsza rozwinięta (klik w wersję ją rozwija)."],
                 ["Pasek boczny", "Logo / nazwa i <b>Projekty</b> nad listą prowadzą do strony startowej. Przy wielu projektach lista przewija się osobno i dostaje pole <i>Znajdź projekt</i>. Najedź na projekt: jego menu <b>&ctdot;</b> zmienia nazwę (też folderu), archiwizuje / przywraca, otwiera folder albo usuwa projekt - to samo menu jest na karcie projektu i obok nazwy na jego liście stron."],
-                ["Uruchamianie aplikacji", "Okno otwiera się po kilku sekundach; model OCR doczytuje się w tle (powiadomienie w lewym dolnym rogu odlicza czas). W tym czasie działa wszystko poza odczytem stron - te przyciski są przyciemnione. Pierwsze uruchomienie pobiera model (internet potrzebny raz); bez internetu powiadomienie to mówi i ma <b>Spróbuj ponownie</b>. Internetu potrzebuje tylko tłumaczenie (i to pierwsze pobranie). Ustawienia &gt; O programie &gt; <b>Utwórz skrót na pulpicie</b> dodaje skrót do aplikacji na pulpit."],
+                ["Uruchamianie aplikacji", "Okno otwiera się po kilku sekundach; model OCR doczytuje się w tle (powiadomienie w lewym dolnym rogu odlicza czas). W tym czasie działa wszystko poza odczytem stron - te przyciski są przyciemnione. Pierwsze uruchomienie raz pobiera model OCR (~30 MB na procesorze, ~110 MB z kartą NVIDIA) i model pamięci poprawek (~90 MB): powiadomienie pokazuje megabajty, prędkość i pozostały czas, ma <b>Wstrzymaj</b> / <b>Wznów</b> - pobrana część zostaje, także po ponownym uruchomieniu. Bez internetu (albo gdy zapora blokuje huggingface.co) mówi to i ma <b>Spróbuj ponownie</b>. Lista projektów pokazuje <b>Pierwsze kroki</b>: kroki pierwszego uruchomienia, odhaczane same (<i>Pomiń przewodnik</i> je chowa, link obok tytułu przywraca). Bez klucza do tłumaczenia strony są i tak odczytywane i czyszczone; tłumaczenie czeka na dodanie klucza, a przyciski tłumaczenia mówią, gdzie go dodać. Internetu potrzebuje tylko tłumaczenie (i to pierwsze pobranie). Gdy brakuje Microsoft Edge WebView2 Runtime, program otwiera się w przeglądarce zamiast w oknie - powiadomienie to mówi i podaje link do pobrania. Ustawienia &gt; O programie &gt; <b>Utwórz skrót na pulpicie</b> dodaje skrót do aplikacji na pulpit."],
                 ["Historia", "Co przetłumaczyło AI: kiedy, gdzie (rozdział, strona, dymek - Otwórz przechodzi tam), jakie dostało podpowiedzi (przykłady z pamięci, glosariusz) i co dymek mówi teraz (poprawiony / zaakceptowany / zaakceptowany ze stroną / nieprzejrzany). Nazwy kolumn zostają na górze przy przewijaniu. Przykład z pamięci pokazuje EN i Twój PL; przy poprawionym zaznaczona jest zmiana względem tekstu AI (przekreślone = zastąpiony tekst AI). Filtry: zmienione przez Ciebie, nieprzejrzane, rozdział, szukaj. <i>Widok badania</i> dodaje kolumny A/B eksperymentu z pamięcią, <i>Model</i> (+ klucz) i <i>Temperaturę</i> wywołania („uzupełnione” = logi sprzed 07.11.2026, wartość wpisana później) oraz podsumowanie: jak często pamięć pomogła przy danym rozmiarze pamięci, i link <i>Wyniki badania</i> (replay przykładów, czytany z folderu research). <b>Kolumny</b> pokazuje albo chowa kolumny - widok zwykły i badania mają osobne zestawy. Tylko do odczytu."],
                 ["Historia: sortowanie", "Klik w Czas, Gdzie, Źródło, W dymku teraz, Podpowiedzi, Model albo Temperatura; ponownie = odwrotnie. Przy czasie wiersze są grupowane po dniach, przy Gdzie po rozdziałach (potem strona, potem dymek) - klik w wiersz grupy ją zwija, <b>Zwiń wszystko</b> zwija wszystkie. Liczba wierszy naraz (50 / 100 / 250 / wszystkie) mówi tylko, ile jest rysowanych jednocześnie: filtry, sortowanie i podsumowanie zawsze używają całej historii."],
                 ["Strona Pamięć", "Klik w nazwę kolumny (Tłumaczenie, Typ, Użyty, Zapisany; w zakładce Glosariusz Angielski, Polski, Użyty, Źródło, Dodany) sortuje, ponowny odwraca. Długie listy pokazują 200 wpisów, potem Pokaż więcej."],
@@ -498,6 +556,9 @@ export function topics({ key, mark, tag, items, EX }) {
                 <p>Pamięć zapisuje pary <i>linia angielska &rarr; Twój polski</i> z poprawionych dymków. Gdy nowa linia jest
                 wystarczająco podobna, do N takich par idzie z nią do AI jako przykłady („tłumacz tak”). Do dostawcy trafia
                 tylko tekst.</p>
+                <p><b>Używaj pamięci poprawek</b> (na górze karty) wyłącza ją całą: bez przykładów z poprawek, poprawki
+                zapisane w tym czasie do niej nie trafiają (późniejsze włączenie ich nie przywróci), ale model pamięci
+                (~90 MB, ok. 0,5 GB RAM) nie jest pobierany ani wczytywany - dla słabszego komputera. Glosariusz działa dalej.</p>
                 ${EX.threshold}
                 ${items([
                     ["Próg podobieństwa", `Jak podobna musi być zapisana linia (0-1). Przykład: zapisana <i>„I WON'T LET YOU ESCAPE!”</i>;
@@ -582,6 +643,11 @@ export function topics({ key, mark, tag, items, EX }) {
                 <p>Linie tekstu, które są na wielu stronach, ale nie należą do historii - adres strony, znak wodny, podziękowania -
                 można odrzucić przed tłumaczeniem. Każda linia pola to <b>wyrażenie regularne</b>: wzorzec opisujący tekst.
                 Można też wpisać zwykłe słowa; pasują wszędzie, gdzie występują. Wielkość liter nie ma znaczenia.</p>
+                <p>Taki tekst nie jest tłumaczony, ale zostaje na liście dymków jako <i>pominięty (ignorowany tekst)</i>, a jego
+                litery są wymazywane jak znak wodny. Gdy to go rozmazuje (duże ozdobne litery), wybierz go i naciśnij
+                <b>Wymazywanie: wył.</b> - zostaje oryginał; <b>Nie pomijaj</b> jednak go przetłumaczy. Całą notkę nad albo pod
+                komiksem lepiej uciąć: <b>Więcej &#9662;</b> &rsaquo; <b>Przytnij stronę...</b>. (Strony odczytane przed
+                28.11.2026 pokażą te dymki po OCR ponownie.)</p>
                 ${items([
                     ["<code>mangasite</code>", "odrzuca każdy dymek zawierający „mangasite” (MANGASITE.COM, read at Mangasite...)."],
                     ["<code>\\b[\\w-]+\\.(?:com|net|org|gg|io)\\b</code>", "słowo, kropka i com / net / org / gg / io = dowolny adres internetowy."],

@@ -80,7 +80,12 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
-    warm_up_embedder_async()   # background thread: correction memory is not needed until the first translation / save
+    from core.config import get_setting
+    from services import model_setup
+    if get_setting("memory_on", True):
+        warm_up_embedder_async()   # background thread: correction memory is not needed until the first translation / save
+    else:
+        model_setup.set_off("memory", True)     # switched off in Settings: nothing to download or load
     from services.ocr_pipeline import ocr
     ocr.start()                # background thread too: the app answers at once, OCR calls wait for it (PageOCR)
     print("[LIFECYCLE] OCR and embedding models loading in the background; the app is ready.")

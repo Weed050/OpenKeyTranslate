@@ -162,12 +162,21 @@ async def update_memory_settings(payload: dict):
         current_settings["memory_lexical_min"] = min(100, max(0, int(payload["memory_lexical_min"])))
     if "memory_ab_sample_rate" in payload:
         current_settings["memory_ab_sample_rate"] = min(1.0, max(0.0, float(payload["memory_ab_sample_rate"])))
+    was_on = current_settings.get("memory_on", True)
     for flag in ("memory_ab_test_logging", "memory_store_approved", "glossary_postedit",
-                 "glossary_suggest_on_save", "translation_match_case"):
+                 "glossary_suggest_on_save", "translation_match_case", "memory_on"):
         if flag in payload:
             current_settings[flag] = bool(payload[flag])
 
     save_settings(current_settings)
+
+    # memory switched on again: download / load its model now (not on the first translation); off: nothing to download
+    from services import model_setup
+    now_on = current_settings.get("memory_on", True)
+    model_setup.set_off("memory", not now_on)
+    if now_on and not was_on:
+        from services.memory_service import warm_up_embedder_async
+        warm_up_embedder_async()
 
     # NEVER return current_settings here: it contains the unmasked API keys (GET /settings/ masks them).
     return {"message": "Memory settings saved and applied."}

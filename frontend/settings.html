@@ -190,6 +190,7 @@
                         <li data-i18n>Get a free key: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a> or <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio (Gemini)</a> - or use any OpenAI-compatible service, or a local Ollama / LM Studio.</li>
                         <li data-i18n><i>+ Add key</i> (or the empty row), pick the provider and paste the key.</li>
                         <li data-i18n>Press <i>Test</i> next to the key - the result appears right under it. Everything is saved when you leave a field, no restart.</li>
+                        <li data-i18n>No key, or working offline: a model on this computer (Ollama) - <a href="#" data-help="local-model">step by step, with what to expect</a>.</li>
                     </ol>
                     <span class="text-muted" data-i18n>Only the text of the bubbles is sent to the provider - the page images never leave this computer.</span>
                 </div>
@@ -248,6 +249,10 @@
 
             <div class="card" id="memory">
                 <h2><span data-i18n>Correction memory</span> <button type="button" class="help-q" data-help="settings-memory" title="What these settings do - with examples" data-i18n-attr="title">?</button></h2>
+                <label class="memory-on-switch">
+                    <input type="checkbox" id="memoryOnCheckbox"> <b data-i18n>Use the correction memory</b>
+                </label>
+                <p class="text-muted memory-on-note" data-i18n>Your corrections are remembered and shown to the AI as examples when a similar line comes. Switched off: no such hints and corrections saved meanwhile are not remembered, but the memory model (~90 MB, about 0.5 GB of RAM while the app runs) is not downloaded or loaded - for a weak computer. The glossary works either way.</p>
                 <div class="key-actions" style="align-items:center; margin:0 0 4px; flex-wrap:wrap;">
                     <span class="text-muted" id="embedderState" data-i18n>Memory model: …</span>
                     <button id="embedderTestBtn" title="Loads the local embedding model if it is not loaded yet (so a failed load at start is retried) and checks that it tells similar lines from unrelated ones. Nothing is sent to the internet if the model is already on disk." data-i18n data-i18n-attr="title">Test memory model</button>

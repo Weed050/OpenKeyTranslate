@@ -2,14 +2,18 @@
 # backend/scripts/purge_ignored_bubbles.py
 
 """
-One-off cleanup: remove already-saved bubbles that match the ignore
+One-off cleanup: skip already-saved bubbles that match the ignore
 patterns (see utils/ignore_filter.py). The OCR-time filter only affects
 pages processed AFTER it was enabled - pages already processed keep their
 watermark bubbles in the saved *_ocr.json (shown in the editor, translated,
-logged) until this script removes them.
+logged) until this script marks them (or a Re-OCR of the page).
 
 What it touches:
-  - each page's saved JSON: matching bubbles are removed. Every changed file
+  - each page's saved JSON: matching bubbles become SKIPPED bubbles with
+    skip_reason "ignored" - what the OCR does with them since 2026-11-28
+    (before, the script removed them; a removed bubble's lines are no longer
+    erased by a rebuild, a skipped "ignored" one's are). Their translation is
+    cleared. Bubbles already marked "ignored" are left alone. Every changed file
     is first copied to <name>.json.bak (not overwritten if a .bak exists).
     The page image is NOT touched - the text was already erased from it.
   - with --purge-logs: matching TranslationLog rows (so watermark
@@ -63,22 +67,25 @@ def purge(db, compiled, apply=False, purge_logs=False, project_name=None) -> dic
         with open(json_path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
-        keep, drop = [], []
-        for bubble in data.get("bubbles", []):
-            (drop if is_ignored_text(bubble.get("text", ""), compiled) else keep).append(bubble)
+        drop = [b for b in data.get("bubbles", [])
+                if b.get("skip_reason") != "ignored" and is_ignored_text(b.get("text", ""), compiled)]
         if not drop:
             continue
 
         for bubble in drop:
             print(f"  page {page.id} ({page.file_name}): {bubble.get('bubble_id')} {bubble.get('text')!r}")
         stats["files_changed"] += 1
-        stats["bubbles_removed"] += len(drop)
+        stats["bubbles_removed"] += len(drop)       # = marked "ignored" (the key name is kept for callers)
 
         if apply:
             backup = json_path + ".bak"
             if not os.path.exists(backup):
                 shutil.copy2(json_path, backup)
-            data["bubbles"] = keep
+            for bubble in drop:
+                bubble["skip"], bubble["skip_reason"] = True, "ignored"
+                bubble["translation"] = bubble["ai_translation"] = ""
+                for key in ("confirmed_translation", "confirmed_at", "confirmed_via"):
+                    bubble.pop(key, None)
             with open(json_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
 

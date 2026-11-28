@@ -201,6 +201,9 @@ def translate_bubbles(
     probes: dict[str, dict] = {}
     glossary_by_bubble: dict[str, list[dict]] = {}
     memory_failed = False
+    # Settings > Correction memory > "Use the correction memory" off (memory_on, since 23.11.2026): no lookup, no
+    # hints; the glossary still applies. Logged as memory_probe {"off": true} - such rows are not "no match" rows.
+    memory_on = bool(get_setting("memory_on", True))
     if memory_enabled:
         run_progress.note("looking for similar lines in your corrections and glossary")   # editor progress panel
         glossary_terms = load_glossary(project_id, db)
@@ -209,7 +212,10 @@ def translate_bubbles(
             text = b["text"].strip()
             probe = {}
             try:
-                top = find_top_matches(text, project_id, db, top_k=MEMORY_TOP_K, corrections=tm_entries, probe=probe)
+                if memory_on:
+                    top = find_top_matches(text, project_id, db, top_k=MEMORY_TOP_K, corrections=tm_entries, probe=probe)
+                else:
+                    top, probe = [], {"off": True}
                 probes[b["bubble_id"]] = probe
             except Exception as e:
                 # embedder failed to load (offline first run, broken cache...): translate WITHOUT memory hints instead

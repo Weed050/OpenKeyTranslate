@@ -129,7 +129,7 @@
 
     /* Topic groups = the parts of the app, in the list on the left (a group folds; the group of the open topic is open) */
     const GROUPS = [
-        { title: "Start", topics: ["start", "keys"] },
+        { title: "Start", topics: ["start", "local-model", "keys"] },
         { title: "How to fix...", topics: ["fix-erase", "fix-bubbles", "fix-missed", "fix-fit", "fix-translation", "fix-tall"] },
         { title: "Projects & pages", topics: ["pages", "stages"] },
         { title: "Editor", topics: ["markers", "bubble", "toolbar", "lettering", "saving"] },
@@ -156,7 +156,52 @@
                 <p>Something did not come out right (text not erased, a bubble in pieces, a line missing, the translation
                 does not fit)? The group <b>How to fix...</b> on the left has a recipe for each, step by step.</p>
                 <p class="text-muted">After a start the window opens in a few seconds and the OCR model keeps loading in the
-                background (a notice in the bottom-left corner counts down). Meanwhile everything works except reading pages.</p>`,
+                background (a notice in the bottom-left corner counts down; the first start downloads it, with Pause / Resume).
+                Meanwhile everything works except reading pages. The project list has <b>Getting started</b> with the first steps.</p>`,
+        },
+        {
+            id: "local-model", title: "Local model (Ollama)",
+            html: `
+                <p>Instead of a key, a language model can translate on this computer: no key, no limits, no internet, and
+                the text never leaves the computer. The price is speed and quality - both depend on the graphics card.
+                The app talks to it like to any <b>OpenAI-compatible</b> server, so there is no separate provider for it.</p>
+                <ol class="help-steps">
+                    <li>Install <b>Ollama</b> (ollama.com). It runs in the background (an icon in the tray).</li>
+                    <li>Download a model in a terminal (cmd / PowerShell): <code>ollama pull &lt;name&gt;</code>. Pick it by the
+                        memory of the graphics card (VRAM) - the model file plus about 1 GB must fit there:
+                        <span class="help-if"><b>4 GB</b> (e.g. GTX 1050): a model of about 4B in Q4, e.g. the Polish Bielik 4.5B -
+                            <code>ollama pull hf.co/second-state/Bielik-4.5B-v3.0-Instruct-GGUF:Q4_K_M</code> (2.9 GB). Short pages only - see the limits below.</span>
+                        <span class="help-if"><b>8 GB or more</b>: a 7-12B model in Q4 (a file of about 4.5-7 GB) - clearly better.</span>
+                        <span class="help-if"><b>No NVIDIA / AMD card</b>: it runs on the processor - minutes per page.</span></li>
+                    <li><code>ollama list</code> shows the exact name of the model.</li>
+                    <li>Settings &rsaquo; Translation &amp; API keys &rsaquo; <b>+ Add key</b>: provider <b>OpenAI-compatible</b>,
+                        address <i>Ollama (local)</i> from the list (<code>http://localhost:11434/v1</code>), key empty, model =
+                        the name from <code>ollama list</code> (<b>Models</b> lists them). Press <b>Test</b>.</li>
+                    <li>Running from source with the GPU build of the OCR: Settings &rsaquo; OCR engine &rsaquo; <b>CPU</b>, so the
+                        OCR does not take the card's memory from the model (the Windows app reads on the processor anyway).</li>
+                </ol>
+                ${items([
+                    ["Does it fit on the card?", `While a page is translated, <code>ollama ps</code> in a terminal: PROCESSOR
+                        <i>100% GPU</i> = the whole model is on the card. <i>25%/75% CPU/GPU</i> = part of it did not fit and runs
+                        on the processor - several times slower.`],
+                    ["Context", `Ollama's default context (4096 tokens) is enough for a usual manga page (a page with 6 bubbles
+                        is about 1,300 tokens of request). Very dense pages: <code>setx OLLAMA_CONTEXT_LENGTH 8192</code>, then
+                        quit Ollama in the tray and start it again - it takes more of the card's memory.`],
+                    ["Key order", `A key higher in the list translates first. A cloud key below the local one takes over by
+                        itself when the local model fails; to try the local model alone, switch the others off.`],
+                    ["\"The model got stuck\"", `The model kept repeating itself until Ollama cut it off. Trying again usually
+                        ends the same way, so the app does not retry it - a bigger model or a cloud key helps, or type the
+                        translation in yourself.`],
+                    ["LM Studio", `The same way: load a model, start its local server, address <i>LM Studio (local)</i>
+                        (<code>http://localhost:1234/v1</code>).`],
+                ])}
+                <h4>Limits - measured on a GTX 1050 (4 GB) with Bielik 4.5B Q4_K_M</h4>
+                <p>A page with 2 bubbles: about 15 s. A quarter of the model did not fit on the card (about 11 tokens/s). A
+                page with 6 bubbles got stuck on every try: the model wrote apostrophes as <code>\\u0027</code> and then repeated
+                <code>\\u0022</code>. Medical words were often wrong (<i>blood ammonia</i> &rarr; <i>krewna moczan</i>), and the
+                model translated every bubble it was given, also the ones sent only as context. Small models do not keep the
+                answer format reliably and know less - the free cloud keys translate better; a local model is the option
+                for working offline and without limits.</p>`,
         },
         {
             id: "fix-erase", title: "Text not erased well",
@@ -270,7 +315,13 @@
                         A slow translation server (an overloaded model answers only after minutes): the bar above the
                         page shows how long it has waited (a Gemini request gives up after 2 minutes) and <i>Stop</i>.
                         You can go on working on the page meanwhile - bubbles you change keep your version. If it fails,
-                        the reason stays in that bar until you close it.`],
+                        the reason stays in that bar until you close it. After one key waited in vain like that, your other
+                        keys with the SAME model are not tried for that request (the server is slow for the model, they
+                        would only wait too) - keys with another model are. "503 high demand" or "504 DEADLINE_EXCEEDED"
+                        in the log = the provider's server is overloaded, not a ban of your key.`],
+                    ["\"The model got stuck repeating itself\"", `A local model (Ollama) repeated itself until its server cut
+                        the answer off. Trying again usually ends the same way: a bigger model or a cloud key helps (a key
+                        switched on below the local one takes over by itself). See <b>Local model (Ollama)</b>.`],
                     ["The translation is wrong", `Fix it and save: the fix goes into the correction memory and the AI sees it
                         as an example on similar lines later. A name or term that must always be the same: the
                         <b>Glossary</b>.`],
@@ -290,6 +341,9 @@
                     <li>Mouse wheel = scroll down the page; ${key("Ctrl")}+wheel = zoom at the mouse pointer; hold the
                         middle button and drag = move the page.</li>
                     <li>Picking a bubble in the list scrolls the page to it.</li>
+                    <li>A scanlation notice on the first or last strip of a chapter: <b>More &#9662;</b> &rsaquo;
+                        <b>Crop page...</b>, click where the comic starts (or ends) and cut everything above (or below) -
+                        left out of the export, not translated.</li>
                 </ol>
                 <p class="text-muted">The OCR reads a tall page in parts (the progress while it runs says which part); the
                 OCR debug view (Settings &rsaquo; Editor) shows where it was cut.</p>`,
@@ -321,7 +375,10 @@
                     [tag("text fixed"), `The source text was cleaned up automatically or edited by you. Hover it for the raw OCR;
                         <b>Use raw OCR</b> puts the raw text back.`],
                     [`<span class="help-none">skipped (&hellip;)</span>`, `Not translated (page number, symbols, or skipped by you):
-                        the original pixels stay on the page. <b>Unskip</b> (the same button, once skipped) undoes it.`],
+                        the original pixels stay on the page. <i>ignored text</i> = it matches Settings &gt; OCR: ignored text
+                        (a watermark, a site name) - its letters are still erased like a watermark; <b>Erase: off</b> keeps
+                        them. <i>cut off</i> = it lies in the part of the page removed with <b>Crop page</b>.
+                        <b>Unskip</b> (the same button, once skipped) undoes it.`],
                     [`<span class="help-danger">(no AI translation)</span>`, `The model returned nothing for this bubble. Use
                         <b>Translate bubble</b> or type your own text.`],
                     [tag("translator's note") + " / " + tag("Polish text"), `A bubble you added with your own text (Add bubble,
@@ -378,6 +435,7 @@
                 ["Copy path, Open folder, Open JSON, Show original file", "The page's files on disk (More &#9662;). Show original file selects the imported page in the raw folder."],
                 ["Find &amp; replace...", "More &#9662; (also on the pages list): replace words in the translations of EVERY page - e.g. a term you changed your mind about. Whole words, or a word with its Polish endings (each keeps its ending). Preview with a tick per bubble first; optionally the same in the correction memory. The AI drafts are not changed, so replaced bubbles count as edited."],
                 ["Delete page", "Removes the page from the list; the file stays on disk (Show excluded brings it back)."],
+                ["Crop page...", "More &#9662;: cuts a part of the page that is not the comic off - typically the scanlation group's notice at the start or end of a chapter, glued to the first or last strip. Click where the comic starts or ends, then <b>Cut off everything above</b> or <b>below</b> (pointing at one shades what goes). The cut moves into a plain gap close by; Shift+click cuts exactly there. Nothing is deleted: the editor keeps the part shaded, with <b>Take back</b> on it; the export leaves it out, and its bubbles are skipped (<i>cut off</i>) - not translated. Re-OCR keeps the cut. A page that is all notice: Delete page."],
                 ["Translate page", `Translation only, for the whole page. A window asks what: the bubbles that still have the AI text (your edits are kept), all of them (edits overwritten) or only the open bubble. <b>Don't ask again</b> in it (or Settings &gt; Editor) remembers the answer; ${key("Shift")}+click asks anyway. While it runs you can keep working; the bar above the page shows the wait and <i>Stop</i>, and another page of the project translated in the background has its own bar under it.`],
                 ["Re-OCR", "OCR + cleaning again for this page. Translations of bubbles whose text did not change are kept. Tick <b>The whole page is rotated</b> in its dialog only for a scan lying sideways or upside down (sideways text inside a normal page does not need it)."],
                 ["Preview text", "Shows the page with the translation typeset into the bubbles (the clean page otherwise). Also in Lettering: off there = the clean page under the text boxes (they stay and can be moved) - to see what is under the text; kept for the next pages until you switch it on again."],
@@ -393,7 +451,7 @@
                     Kept by Rebuild image and Re-OCR. Undo clean removes it; with several, a list opens - point at an entry to see its area on the page, click to undo just that one (${key("Shift")}+click: all).
                     Which tool for which background, step by step: <b>How to fix... &rsaquo; Text not erased well</b>.`],
                 ["&minus; / +", `Zoom at the middle of the view. ${key("Ctrl")}+scroll zooms at the mouse pointer (the spot under it stays there). Zoomed in: hold the middle mouse button (the wheel) and drag to move the page around - also to its left edge.`],
-                ["More &#9662;", "Fit width / Fit height, Reset layout, and the page tools: copy the JSON path, open the folder, delete (exclude) the page. Fit width is kept for the next pages of the project (webtoon strips) until you zoom yourself or pick Fit height."],
+                ["More &#9662;", "Fit width / Fit height, Reset layout, and the page tools: crop the page, copy the JSON path, open the folder, delete (exclude) the page. Fit width is kept for the next pages of the project (webtoon strips) until you zoom yourself or pick Fit height."],
                 ["Reset layout", "Puts the panel sizes back to default."],
                 ["Messages", "Short messages appear at the top, under this toolbar. They stay while the mouse is over them; &times; closes one."],
                 ["Dimmed buttons after a start", "The OCR model is still loading in the background (the notice in the bottom-left corner). Run OCR, Re-OCR, Add bubble and the bubble re-reads work once it is ready - usually after a dozen seconds."],
@@ -542,7 +600,7 @@
                 ["Appearance", "Color scheme (System / Light / Dark), separate theme colors for the light and the dark look, and how strongly they tint the surfaces. Stored in this browser only."],
                 ["Language", "Settings &gt; Appearance &gt; <b>Language</b>: the language of the texts (English and Polski). Translated: the project list, the page list, the editor, Memory, Settings, the sidebar and dialogs, these Help texts (Polski) and the <i>Study results</i> page; History is still English, and messages that come from the backend (errors) stay English. Help has its own file per language (frontend/lang/help) - a new language file covers the rest of the interface, Help then stays English. A new language: <b>Add a language…</b>, give its name and code (cs, de, pt-BR) and <b>Create file</b> - the file lists every text in English with an empty value; fill the values in (by hand or with a chat - keep <code>{placeholders}</code> and the tags <code>&lt;0&gt;…&lt;/0&gt;</code> as they are), save, pick the language. An empty value stays English. A file for Polski starts with the built-in translations, so single texts can be fixed. After an update that translates more pages, <b>Add missing texts</b> puts the new ones (empty) into your file. The files live in the <code>lang</code> folder of the app data and go into the Backup; the choice itself is kept in this browser, like the theme, and applies to pages opened after the change."],
                 ["Translation &amp; API keys", "One list of keys, used from the top: when a key hits its limit or fails, the next one switched on takes over - Groq, Gemini and OpenAI-compatible keys can be mixed. Per key: on / off, order (&#9650; &#9660;), provider, model (empty = the provider default; <b>Models</b> asks the server which ones the key can use) and the key itself, never shown again in full. <b>Test</b> translates one line through that key only and shows the result in a box under it (works / limit reached / rejected / no connection). <b>Test the pool</b> = exactly as a page would be translated. Under a key that was used: requests made today, its daily limit and about how many are left, with a bar - the limit as the server named it (Groq says it with every answer, Gemini when its quota is used up) or, without a number, the count where it ran out last time. Only this app's requests are counted (not the same key used elsewhere), so it is an estimate; Google's day ends at midnight Pacific time (09:00 in Poland)."],
-                ["OpenAI-compatible (beta)", "Any server with the OpenAI chat API: OpenRouter, Mistral, DeepSeek, OpenAI, or a local Ollama / LM Studio (no key needed). Give the server address (presets in the field, it ends with /v1) and a model name. Not tested with every server - report problems on GitHub. Changing the address of a saved key asks for the key again: a key is never sent to a new address silently."],
+                ["OpenAI-compatible (beta)", "Any server with the OpenAI chat API: OpenRouter, Mistral, DeepSeek, OpenAI, or a local Ollama / LM Studio (no key needed). Give the server address (presets in the field, it ends with /v1) and a model name. A model on this computer, step by step, with what to expect from a small graphics card: <b>Local model (Ollama)</b>. Cloud models usually translate better. Not tested with every server - report problems on GitHub. Changing the address of a saved key asks for the key again: a key is never sent to a new address silently."],
                 ["A/B experiment and keys", "Both versions of a bubble (with and without memory) always go through the same key and model. If that key is busy at that moment, the pair is skipped instead of comparing two models. What the experiment is: <b>A/B experiment</b>."],
                 ["OCR engine", "CPU or GPU, the text detection model (mobile = about 3x faster on a CPU), CPU threads, oneDNN - after a restart of the backend. If the OCR crashes: python scripts/ocr_selftest.py (its last report is shown there). Explained: <b>Settings: OCR</b>."],
                 ["Add-ons", "Optional downloads that are not needed for translating: <b>Redraw (AI)</b> (big-LaMa, 196 MB). Install shows a progress bar and can be cancelled; Remove deletes it again."],
@@ -552,7 +610,7 @@
                 ["Application log", "Settings &gt; About &gt; <b>View recent</b> (then <b>Hide log</b>): the last lines of today's log, newest at the top. Each line has its level: INFO (normal work, also the libraries' notes and the page requests), WARNING (a library warns, nothing failed) and ERROR (something failed) - <i>Errors only</i> shows just those."],
                 ["What's new", "Settings &gt; About, next to the version: the changes of every version, the newest one unfolded (click a version to unfold it)."],
                 ["Sidebar", "The logo / name and <b>Projects</b> above the list go to the start page. With many projects the list scrolls on its own and gets a <i>Find a project</i> field. Point at a project: its <b>&ctdot;</b> menu renames it (its folder too), archives / restores it, opens its folder or deletes it - the same menu is on the project card and next to the name on its pages list."],
-                ["Starting the app", "The window opens after a few seconds; the OCR model keeps loading in the background (a notice in the bottom-left corner counts down). Meanwhile everything works except reading pages - those buttons are dimmed. The first start downloads the model (internet needed once); without internet the notice says so and has <b>Try again</b>. Only translation (and that first download) needs internet. Settings &gt; About &gt; <b>Create desktop shortcut</b> puts a shortcut to the app on the desktop."],
+                ["Starting the app", "The window opens after a few seconds; the OCR model keeps loading in the background (a notice in the bottom-left corner counts down). Meanwhile everything works except reading pages - those buttons are dimmed. The first start downloads the OCR model (~30 MB on a processor, ~110 MB with an NVIDIA card) and the correction-memory model (~90 MB), once: the notice shows the megabytes, the speed and the time left, with <b>Pause</b> / <b>Resume</b> - what is downloaded stays, also over a restart. Without internet (or with a firewall blocking huggingface.co) it says so and has <b>Try again</b>. The project list shows <b>Getting started</b>: the steps of the first start, ticked off by themselves (<i>Skip the guide</i> hides it; the link next to the title brings it back). Without a translation key pages are still read and cleaned; the translation waits until a key is added, and the translate buttons say where to add it. Only translation (and that first download) needs internet. The app opens in the browser instead of its window when the Microsoft Edge WebView2 Runtime is missing - a notice says so, with the download link. Settings &gt; About &gt; <b>Create desktop shortcut</b> puts a shortcut to the app on the desktop."],
                 ["History", "What the AI translated: when, where (chapter, page, bubble - Open jumps there), the hints it got (memory examples, glossary) and what the bubble says now (edited / accepted / accepted with page / not reviewed). The column names stay on top while you scroll. A memory example shows EN and your PL; for a corrected one the change from the AI text is marked (struck out = the AI text you replaced). Filters: changed by you, not reviewed, chapter, search. <i>Research view</i> adds the A/B columns of the memory experiment, <i>Model</i> (+ key) and <i>Temperature</i> of the call (\"filled in\" = logs from before 07.11.2026, value entered afterwards), and the summary: how often the memory helped at each memory size, plus the link <i>Study results</i> (the replay of examples, read from the research folder). <b>Columns</b> shows or hides columns - the normal and the research view keep their own set. Read only."],
                 ["History: sorting", "Click Time, Where, Source, In the bubble now, Hints, Model or Temperature; again = reverse. By time the rows are grouped by day, by Where by chapter (then page, then bubble) - click a group row to fold it, <b>Fold all</b> for all. Rows at a time (50 / 100 / 250 / all) only says how many are drawn at once: the filters, sorting and the summary always use the whole history."],
                 ["Memory page", "Click a column name (Translation, Type, Used, Saved; on the Glossary tab English, Polish, Used, Source, Added) to sort, again to reverse. Long lists show 200 entries, then Show more."],
@@ -564,6 +622,10 @@
                 <p>The memory stores pairs <i>English line &rarr; your Polish</i> from the bubbles you corrected. When a new line is
                 similar enough, up to N such pairs are sent to the AI with it as examples ("translate like this"). Only the
                 text goes to the provider.</p>
+                <p><b>Use the correction memory</b> (at the top of the card) switches it off as a whole: no examples from your
+                corrections, corrections saved meanwhile are not remembered (switching it on later does not bring them back),
+                but the memory model (~90 MB, about 0.5 GB of RAM) is not downloaded or loaded - for a weak computer. The
+                glossary keeps working.</p>
                 ${EXAMPLES.threshold}
                 ${items([
                     ["Similarity threshold", `How alike a stored line must be (0-1). Example: stored <i>"I WON'T LET YOU ESCAPE!"</i>;
@@ -648,6 +710,11 @@
                 <p>Lines of text that are on many pages but are not part of the story - a site address, a watermark, credits - can be
                 dropped before translation. Each line of the box is a <b>regular expression</b>: a pattern that describes text.
                 You can also type plain words; they match wherever they appear. Upper / lower case does not matter.</p>
+                <p>Such text is not translated, but it stays in the bubble list as <i>skipped (ignored text)</i> and its
+                letters are erased like a watermark. When that smears it (big styled lettering), select it and press
+                <b>Erase: off</b> - the original stays; <b>Unskip</b> translates it after all. A whole notice above or below the
+                comic is better cut off: <b>More &#9662;</b> &rsaquo; <b>Crop page...</b>. (Pages read before 28.11.2026 show
+                these bubbles after a Re-OCR.)</p>
                 ${items([
                     ["<code>mangasite</code>", "drops every bubble containing \"mangasite\" (MANGASITE.COM, read at Mangasite...)."],
                     ["<code>\\b[\\w-]+\\.(?:com|net|org|gg|io)\\b</code>", "a word, a dot and com / net / org / gg / io = any web address."],

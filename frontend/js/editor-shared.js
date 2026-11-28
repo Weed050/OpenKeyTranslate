@@ -102,7 +102,9 @@ export function translationErrorText(info, fallback = "") {
     const models = (info?.models || []).join(", ") || "?";
     switch (info?.kind) {
         case "server_busy":
-            return _("The translation server of {model} is overloaded or not answering right now (key: {keys}). This is a problem on the provider's side, not your key - try again in a few minutes, or switch on a key with another model in Settings > Translation & API keys.", { model: models, keys });
+            return _("The translation server of {model} is overloaded or not answering right now (key: {keys}). This is a problem on the provider's side, not your key - try again in a few minutes, or switch on a key with another model in Settings > Translation & API keys.", { model: models, keys })
+                // keys with the same model the pool did not wait for again (services/providers/pool.py, since 28.11.2026)
+                + (info.skipped?.length ? " " + _("Your other keys with the same model ({skipped}) were not tried - the server is slow for the model, so they would only have waited too.", { skipped: info.skipped.join(", ") }) : "");
         case "daily_quota":
             return _("The daily quota of every translation key is used up ({keys}). Free Gemini quotas come back at midnight Pacific time (09:00 in Poland in winter) - or switch on another key in Settings > Translation & API keys.", { keys });
         case "rate_limited":
@@ -115,6 +117,10 @@ export function translationErrorText(info, fallback = "") {
             return _("No credits left on the translation keys ({keys}) - add credits on the provider's billing page, or switch on another key in Settings.", { keys });
         case "rejected":
             return _("The translation keys were rejected ({keys}) - check the key and the model name in Settings > Translation & API keys (Test shows what is wrong).", { keys });
+        case "model_loop":
+            return _("The model ({model}) got stuck repeating itself on this page and its server cut the answer off - trying again usually ends the same way. A bigger model or a cloud key helps (a key switched on below this one in Settings takes over by itself), or type the translation in yourself. Small local models do this sometimes (Help: Local model).", { model: models });
+        case "no_keys":
+            return _("There is no translation key yet - add one in Settings > Translation & API keys (a free Groq or Gemini key, or a local model). Pages are still read and cleaned; they get translated when opened after that.");
         case "cancelled":
             return _("Translation stopped.");
         default:

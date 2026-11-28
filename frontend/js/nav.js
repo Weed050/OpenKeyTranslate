@@ -113,6 +113,9 @@ const FIX_LINKS = {
     unknown_provider: TO_KEYS,
     // opening Settings at #memory runs the test right away (js/settings.js)
     embedder_failed: { href: "settings.html#memory", label: _("Check if it works now") },
+    // launcher.py fell back to the browser (core/launch_info.py)
+    webview2_missing: { href: "https://developer.microsoft.com/microsoft-edge/webview2/", label: _("Download WebView2"), external: true },
+    webview2_failed: { href: "https://developer.microsoft.com/microsoft-edge/webview2/", label: _("Download WebView2"), external: true },
 };
 
 async function renderHealthBanner() {
@@ -137,9 +140,10 @@ async function renderHealthBanner() {
         const text = document.createElement("span");
         text.textContent = i.message;
         const fix = FIX_LINKS[i.code];
-        if (fix && !location.pathname.endsWith("settings.html")) {   // straight to the field that fixes it
+        if (fix && (fix.external || !location.pathname.endsWith("settings.html"))) {   // straight to the field that fixes it
             const a = document.createElement("a");
             a.href = fix.href;
+            if (fix.external) { a.target = "_blank"; a.rel = "noopener"; }
             a.className = "health-fix";
             a.textContent = fix.label;
             text.append(" ", a);

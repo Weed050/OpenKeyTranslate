@@ -44,7 +44,8 @@ yourself; apps packaged with PyInstaller are sometimes flagged by a few engines 
 Requirements
 ------------
 Windows 10 / 11, 64-bit, a CPU with AVX (almost any from the last ten years), 8 GB RAM recommended, ~1.3 GB of disk
-for the app plus ~0.5 GB for the models. The app window needs the Microsoft Edge WebView2 Runtime. It is part of
+for the app plus ~0.5 GB for the models. The first start downloads the OCR and memory models once (~120 MB, internet
+needed; progress, Pause and Resume in the notice in the bottom-left corner). The app window needs the Microsoft Edge WebView2 Runtime. It is part of
 Windows 11 and comes with Edge updates on Windows 10. Without it the app opens in the browser; the free runtime is at
 https://developer.microsoft.com/microsoft-edge/webview2/. This build runs the OCR on the CPU (~20 s per page); an NVIDIA GPU needs the version
 from the source code (setup/pip_install_instruction.txt in the repository).

@@ -67,6 +67,11 @@ _embedder_lock = threading.Lock()
 # Observable by GET /system/health and /system/embedder: state "idle" | "loading" | "ready" | "error";
 # source = where the model came from: "disk" (local cache, no network) or "internet" (first download / broken cache).
 EMBEDDER_STATE: dict = {"state": "idle", "error": None, "seconds": None, "source": None}
+# + "off": the memory is switched off (setting memory_on) or its download is paused - not an error, no health warning
+
+
+class MemoryOff(RuntimeError):
+    """No embedder on purpose: memory switched off (memory_on = False) or its download paused by the user."""
 
 # Ranking bonus for a user edit over a plain approval at (almost) the same similarity.
 _CORRECTED_BONUS = 0.02
@@ -84,9 +89,23 @@ def _load_model():
     plain load failed after 31.6 s, local_files_only load worked in 0.6 s). The model never changes, so the
     network is only needed for the very first download.
     """
+    from services import model_setup
+    if not get_setting("memory_on", True):
+        raise MemoryOff("correction memory is switched off (Settings > Correction memory)")
+    # first start / other model in Settings: our download with progress and Pause (services/model_setup.py)
+    downloaded = False
+    try:
+        if model_setup.memory_missing():
+            if not model_setup.ensure_memory():
+                raise MemoryOff("the download of the memory model is paused")
+            downloaded = True
+    except MemoryOff:
+        raise
+    except Exception as e:                    # the plain download below tries again (and gives its own error)
+        print(f"[MEMORY] own download failed: {type(e).__name__}: {e}")
     from sentence_transformers import SentenceTransformer
     try:
-        return SentenceTransformer(MEMORY_EMBEDDING_MODEL, local_files_only=True), "disk"
+        return SentenceTransformer(MEMORY_EMBEDDING_MODEL, local_files_only=True), "internet" if downloaded else "disk"
     except Exception:
         pass   # first run, other model name in Settings, incomplete cache -> download below
     try:
@@ -120,6 +139,9 @@ def _get_embedder():
                 EMBEDDER_STATE.update(state="loading", error=None)
                 try:
                     _embedder, source = _load_model()
+                except MemoryOff as e:
+                    EMBEDDER_STATE.update(state="off", error=str(e))
+                    raise
                 except Exception as e:
                     EMBEDDER_STATE.update(state="error", error=f"{type(e).__name__}: {e}")
                     raise
@@ -172,6 +194,8 @@ def warm_up_embedder_async() -> threading.Thread:
             _get_embedder()
             print(f"[MEMORY] embedder ready in {EMBEDDER_STATE['seconds']}s from {EMBEDDER_STATE['source']} "
                   f"(background warm-up).")
+        except MemoryOff as e:
+            print(f"[MEMORY] embedder not loaded: {e}")
         except Exception as e:
             print(f"[MEMORY] WARNING embedder failed to load: {type(e).__name__}: {e}")
     t = threading.Thread(target=_run, name="embedder-warmup", daemon=True)

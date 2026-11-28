@@ -53,7 +53,7 @@
                         <button id="nextToReviewBtn" class="icon-btn" title="Next page to review: the first page after this one whose translation is not reviewed yet (with the review mode &quot;accept text + layout&quot;: not fully reviewed). Skips pages that are done." data-i18n-attr="title">&raquo;</button>
                         <span class="toolbar-sep"></span>
                         <!-- most used first; rare page tools in More (nothing wraps out of sight) -->
-                        <button id="retranslateBtn" class="icon-btn" title="Translate this page again (no OCR) - a window asks what: the bubbles with the AI text, all of them, or only the open bubble" data-i18n data-i18n-attr="title">Retranslate page</button>
+                        <button id="retranslateBtn" class="icon-btn" data-needs-keys title="Translate this page again (no OCR) - a window asks what: the bubbles with the AI text, all of them, or only the open bubble" data-i18n data-i18n-attr="title">Retranslate page</button>
                         <button id="reocrBtn" class="icon-btn" data-needs-ocr title="Run OCR + inpainting again on this page. Translations of bubbles whose text did not change are kept" data-i18n data-i18n-attr="title">Re-OCR</button>
                         <!-- clean tools: the button runs the last chosen one, the arrow opens the list (js/editor.js CLEAN_TOOLS) -->
                         <span class="tool-split" id="cleanToolGroup">
@@ -138,6 +138,7 @@
                     <p class="text-muted process-hint" id="processHint" data-i18n>Reads the text, translates it with the API key and erases the
                         original letters. On a processor about 10-60 s for a manga page and a few minutes for a long webtoon
                         strip; on a graphics card a few seconds.</p>
+                    <p class="process-nokeys" data-i18n>No translation key yet: the page is read and cleaned now, and translated when you open it after <a href="settings.html#translation">adding a key</a>.</p>
                     <div class="run-progress hidden" id="processProgress" aria-live="polite"></div>
                     <p class="text-muted" id="processStatus"></p>
                     <p class="text-muted text-mono hidden process-error" id="processPromptError"></p>

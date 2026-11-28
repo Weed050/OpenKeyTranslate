@@ -279,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
         window_reason = app_window.unavailable_reason()
         if window_reason:
             print(f"[LAUNCHER] the app window is not available here ({window_reason}) - using the browser.", flush=True)
+            from core.launch_info import note_window_problem     # the browser tab shows why (GET /system/health)
+            note_window_problem("webview2_missing" if "WebView2" in window_reason else "window_library", window_reason)
     use_window = want_window and not window_reason
 
     port = args.port
@@ -338,6 +340,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if app_window.run(wait_for_app, origin, devtools=args.devtools, icon=ICON) == "failed":
         app_window.show_console(console)
+        from core.launch_info import note_window_problem
+        note_window_problem("window_failed", "the app window (Microsoft Edge WebView2) showed nothing within "
+                                             f"{app_window.LOAD_TIMEOUT} s")
         print("[LAUNCHER] the app window did not start (Microsoft Edge WebView2) - opening the browser instead.\n"
               "[LAUNCHER] Start with --browser to skip the window next time.", flush=True)
         _open_browser_when_ready(backend, url)

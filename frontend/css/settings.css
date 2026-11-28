@@ -303,3 +303,8 @@ h2 .help-q { margin-left: 6px; }
 .changelog-version > summary .text-muted { font-weight: 400; }
 .changelog-you { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
 .changelog-body code { font-size: 12px; }
+
+/* Correction memory on / off (since 23.11.2026); the glossary options in this card work either way - nothing dimmed */
+.memory-on-switch { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; font-size: 13.5px; }
+.memory-on-note { margin: 0 0 10px; font-size: 12px; }
+#memory.memory-off .memory-on-note { color: var(--warn); }

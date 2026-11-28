@@ -16,7 +16,12 @@ because a local model does not always obey.
 
 Errors are mapped to the shared classes of base.py (429 -> RateLimited, 401/403/404 -> KeyRejected, 402 = prepaid
 credits used up (OpenRouter, DeepSeek) -> OutOfCredits, no connection -> Unreachable, 5xx -> Transient), so the pool
-rotates the same way as for Groq / Gemini.
+rotates the same way as for Groq / Gemini. Since 2026-11-28 two cases of a LOCAL model have their own mapping:
+- Ollama's 500 "token repeat limit reached" (the model repeats itself until the server cuts it off) -> ModelLooped,
+  not Transient: the same request loops the same way again, so retrying only made the user wait.
+- no answer within the read timeout (10 min) -> Transient(slow=True), not Unreachable: the server is there (it took
+  the request), the model is just too slow for the page - before, the message asked "is Ollama running?" and the pool
+  retried twice more, i.e. up to 30 minutes of waiting.
 """
 
 import json
@@ -26,7 +31,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import BaseModel
 
-from .base import RateLimited, KeyRejected, OutOfCredits, NO_CREDITS, Unreachable, Transient
+from .base import RateLimited, KeyRejected, OutOfCredits, NO_CREDITS, Unreachable, Transient, ModelLooped
 from .groq_provider import normalise_batch
 
 # local models can need minutes for a dense page; connecting must still fail fast when nothing listens
@@ -85,6 +90,10 @@ def _raise_for_status(entry: dict, response: httpx.Response) -> None:
     if code == 404:
         raise KeyRejected(f"Not found (404) - check the model name '{entry.get('model')}' and that the base URL "
                           f"ends with /v1: {detail}")
+    if code >= 500 and "repeat limit" in detail.lower():
+        raise ModelLooped(f"The model {entry.get('model')} got stuck repeating itself and the server cut the answer off "
+                          f"({code}) - trying again usually ends the same way. A bigger model or a cloud key "
+                          f"helps: {detail}")
     if code >= 500:
         raise Transient(f"Server error {code}: {detail}")
     raise RuntimeError(f"HTTP {code} from {base_url_of(entry)}: {detail}")
@@ -125,6 +134,12 @@ def call(entry: dict, system_prompt: str, user_message: str, schema: type[BaseMo
         payload = dict(body, response_format={"type": "json_object"}) if json_mode else body
         try:
             response = httpx.post(f"{base}/chat/completions", headers=_headers(entry), json=payload, timeout=_TIMEOUT)
+        except httpx.ReadTimeout as e:
+            # connected and sent, but no answer in time: the model is too slow for this page, the server is running
+            raise Transient(f"No answer from {base} within {_TIMEOUT.read / 60:.0f} minutes - the model "
+                            f"{entry.get('model')} is too slow for this page on this computer (or it keeps "
+                            f"generating). A smaller model, a lower 'Max output tokens' or a cloud key helps.",
+                            slow=True) from e
         except httpx.TransportError as e:
             raise _unreachable(entry, e) from e
         if json_mode and response.status_code in (400, 422) and "response_format" in response.text:

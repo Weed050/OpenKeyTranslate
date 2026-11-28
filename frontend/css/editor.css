@@ -646,6 +646,25 @@ button.danger-quiet:hover{ color: var(--danger); border-color: var(--danger); ba
 .cleanup-menu button.danger { margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0; }
 .cleanup-mark { position: absolute; z-index: 5; pointer-events: none; outline: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
 
+/* "Crop page" (js/editor-trim.js): the part cut off the page, shaded over the image (same dark in both themes - it lies
+   on the picture, not on the panel), the line under the pointer while choosing, and the "Take back" note at the cut */
+.trim-shade { position: absolute; left: 0; right: 0; z-index: 3; pointer-events: none;
+  background: repeating-linear-gradient(135deg, rgba(0, 0, 0, .62) 0 12px, rgba(0, 0, 0, .48) 12px 24px); }
+.trim-shade.above { border-bottom: 2px dashed var(--warn); }
+.trim-shade.below { border-top: 2px dashed var(--warn); }
+.trim-shade.preview { z-index: 4; background: color-mix(in srgb, var(--danger) 30%, rgba(0, 0, 0, .45)); }
+.trim-note { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: auto; display: flex; gap: 8px;
+  align-items: center; white-space: nowrap; padding: 4px 6px 4px 10px; font-size: 12px; color: var(--text);
+  background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 4px 14px var(--shadow); }
+.trim-shade.above .trim-note { bottom: 8px; }
+.trim-shade.below .trim-note { top: 8px; }
+.image-canvas.trim-mode { cursor: crosshair; }
+.trim-guide { position: absolute; left: 0; right: 0; height: 0; z-index: 6; pointer-events: none;
+  border-top: 2px dashed var(--accent); box-shadow: 0 0 0 1px var(--overlay-halo); }
+.trim-guide-label { position: absolute; left: 4px; top: -11px; font-size: 14px; line-height: 20px; padding: 0 4px;
+  color: var(--text); background: var(--bg-panel); border: 1px solid var(--accent); border-radius: var(--radius-sm); }
+.trim-menu button { font-size: 13px; }
+
 /* clean tools: one button (the last chosen tool) + an arrow that lists the others - like a tool group in GIMP */
 .tool-split { display: inline-flex; align-items: stretch; }
 .tool-split > #cleanAreaBtn, .tool-split > #exportPageBtn { border-top-right-radius: 0; border-bottom-right-radius: 0; }

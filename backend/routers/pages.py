@@ -177,6 +177,8 @@ async def get_page(page_id: int, db: Session = Depends(get_db)):
         "bubble_order": ocr_data.get("bubble_order") or get_setting("bubble_order", "ttb"),
         # the user marked the bubbles of this page (boxes, order, cleaning, lettering) as checked (POST /review)
         "layout_checked_at": ocr_data.get("layout_checked_at"),
+        # "Crop page": rows cut off in exports {top?, bottom?} or null (services/page_trim.py)
+        "trim": ocr_data.get("trim") or None,
     }
 
 
@@ -233,11 +235,15 @@ def render_page_png(page_id: int, download: bool = False, db: Session = Depends(
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
     try:
-        image = render_page(paths)
+        data = load_page_json(paths["json"])
+        image = render_page(paths, data)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Inpainted image not found - run the pipeline first")
     except ImageLoadError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    if download:                        # a file = the finished page: without the part cut off ("Crop page")
+        from services.page_trim import crop_image, trim_of
+        image = crop_image(image, trim_of(data))
     ok, buf = cv2.imencode(".png", image)
     if not ok:
         raise HTTPException(status_code=500, detail="Could not encode the rendered page")
@@ -685,7 +691,8 @@ def patch_bubble(page_id: int, bubble_id: str, payload: dict, db: Session = Depe
       {"text": "..."}  fix an OCR mistake (the previous text is kept once in text_raw; nothing is retranslated here -
                        the editor offers 'Retranslate bubble' next)
       {"skip": true}   do not translate this bubble and put the original pixels back (skip_reason = "manual")
-      {"skip": false}  translate it after all (page numbers etc. can be forced); the text is erased again
+      {"skip": false}  translate it after all (page numbers, ignore-list text, a bubble in a cut-off part ("trimmed")
+                       can be forced); the text is erased again
       {"auto_erase": false}  keep translating + lettering it, but put its ORIGINAL pixels back (bubble
                        "no_auto_erase": true; manual_ops "erase_off") - the automatic erase did a bad job and the user
                        cleans that spot with the clean tools; true = erased automatically again ("erase_on")
@@ -715,7 +722,12 @@ def patch_bubble(page_id: int, bubble_id: str, payload: dict, db: Session = Depe
                 record_manual_op(ocr_data, "edit_source", bubble_id)
                 bubble.setdefault("text_raw", bubble["text"])
                 bubble["text"] = new_text
-                if bubble.get("skip") and bubble.get("skip_reason") != "manual":
+                reason = bubble.get("skip_reason") if bubble.get("skip") else None
+                if reason == "ignored":
+                    from utils.ignore_filter import is_ignored_text
+                    if is_ignored_text(new_text):
+                        reason = None                 # still matches the ignore list: stays skipped
+                if reason in ("number", "symbols", "empty", "ignored"):
                     bubble.pop("skip", None)          # text now contains letters -> no longer a number/symbol bubble
                     bubble.pop("skip_reason", None)
                     skip_changed = True
@@ -912,6 +924,83 @@ def remove_cleanups(page_id: int, all: bool = False, index: int | None = None, d
     return _edit_cleanups(page_id, db, change, "cleanup_clear" if all else "cleanup_undo", index=None if all else index)
 
 
+@router.post("/{page_id}/trim")
+def set_page_trim(page_id: int, payload: dict = Body(...), db: Session = Depends(get_db)):
+    """
+    The editor's "Crop page" (services/page_trim.py): the part of the page that is not the comic (a scanlation notice
+    at the start / end of a chapter) is left out of the exports, not translated and not counted as work left.
+      {"side": "above" | "below", "y": row, "snap": true}   cut everything above / below row y (original image pixels);
+                                                            snap = move the cut into a plain band close by (gutter)
+      {"side": "above" | "below", "y": null}                take that side's cut back
+      {"clear": true}                                       take both back
+    Nothing is cut in a file: the JSON gets "trim" {top, bottom}. Bubbles whose middle is in a cut-off part are skipped
+    ("trimmed"), the ones back in the page un-skipped, and the clean image is rebuilt when that changed a bubble.
+    manual_ops: "trim" {side, y} / "trim_clear" {side}. Allowed while the page is being translated (the translation
+    leaves bubbles skipped meanwhile alone), not during an OCR run of it.
+    -> {"trim": {...} | null, "y": the row used (after snapping) | null, "cut": [bubble ids], "back": [bubble ids]}
+    """
+    from services.page_trim import set_cut, apply_trim, snap_cut, trim_of
+    page = db.query(Page).filter(Page.id == page_id).first()
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+    paths = page_paths(page)
+    if not os.path.exists(paths["json"]):
+        raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
+    clear = bool(payload.get("clear"))
+    side = payload.get("side")
+    y = payload.get("y")
+    if not clear:
+        if side not in ("above", "below"):
+            raise HTTPException(status_code=400, detail="side must be 'above' or 'below' (or clear: true)")
+        if y is not None:
+            try:
+                y = float(y)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="y must be a number (a row of the page) or null")
+    try:
+        image = load_image_bgr(paths["raw"])
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Raw image not found")
+    except ImageLoadError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    height = image.shape[0]
+    if not clear and y is not None and payload.get("snap", True):
+        y = snap_cut(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image, y)
+    if not _claim(page_id):
+        raise HTTPException(status_code=409, detail="This page is being processed - wait for it to finish.")
+    try:
+        with page_json_lock(paths["json"]):
+            ocr_data = load_page_json(paths["json"])
+            if clear:
+                had = trim_of(ocr_data)
+                ocr_data.pop("trim", None)
+                trim = None
+                if had:
+                    record_manual_op(ocr_data, "trim_clear", side="both")
+            else:
+                before = trim_of(ocr_data) or {}
+                try:
+                    trim = set_cut(ocr_data, side, y, height)
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail=str(e))
+                if y is None:
+                    if ("top" if side == "above" else "bottom") in before:
+                        record_manual_op(ocr_data, "trim_clear", side=side)
+                else:
+                    record_manual_op(ocr_data, "trim", side=side, y=int(round(y)))
+            changed = apply_trim(ocr_data.get("bubbles", []), trim)
+            if changed["cut"] or changed["back"]:
+                REOCR_UNDO.pop(page_id, None)
+                try:
+                    reinpaint_from_json(paths, ocr_data)     # skipped bubbles keep their original pixels, as always
+                except Exception as e:                       # noqa: BLE001 - the cut itself is saved anyway
+                    print(f"[TRIM] page {page_id}: clean image not rebuilt: {type(e).__name__}: {e}")
+            write_page_json(paths["json"], ocr_data)
+    finally:
+        _release(page_id)
+    return {"trim": trim, "y": None if (clear or y is None) else int(round(y)), **changed}
+
+
 _SYNC_RUNNING: set[int] = set()
 _SYNC_LOCK = threading.Lock()
 
@@ -991,6 +1080,12 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
         carried = carry_over(old_bubbles, ocr_result["bubbles"]) if old_bubbles else set()
         if old_bubbles:          # typed-in bubbles (manual_text / own text) have no OCR lines: put them back
             carried |= keep_typed_bubbles(old_bubbles, ocr_result["bubbles"])
+        # "Crop page" stays: the bubbles in the cut-off part are skipped again before anything is translated
+        from services.page_trim import trim_of, apply_trim
+        trim = trim_of(old_data)
+        if trim:
+            apply_trim(ocr_result["bubbles"], trim,
+                       box_of=lambda b: to_original_coords(b["box_coords"]) if "box_coords" in b else b.get("box"))
 
         # A translation failure (no internet / DNS, exhausted keys, API outage) must NOT throw away minutes of GPU
         # OCR work: keep the bubbles with empty translations, mark the page processed and report the error - the
@@ -999,6 +1094,15 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
         translation_error_info = None
         pending = False
         to_translate = [b for b in ocr_result["bubbles"] if b["bubble_id"] not in carried]
+        # No usable key yet (first start): the page is read and cleaned and its translation WAITS - like a prefetched
+        # page, translated when opened once a key is added - instead of ending in "no key could translate".
+        no_keys = False
+        if get_setting("translation_on", True) and translate:
+            from routers.system import translation_keys
+            no_keys = translation_keys()["usable_keys"] == 0
+            if no_keys:
+                translate = False
+                print(f"[PIPELINE] page {page_id}: no usable translation key - OCR only, translation waits")
         if get_setting("translation_on", True) and translate:
             sent = sum(1 for b in to_translate if not b.get("skip") and (b.get("text") or "").strip())
             run_progress.step("translate", f"{sent} bubble(s)" if sent else "nothing new to translate",
@@ -1043,7 +1147,7 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
         os.makedirs(paths["out_dir"], exist_ok=True)
         save_ocr_json(paths["out_dir"], paths["file_base_name"], ocr_result, pending_translation=pending,
                       detect_rotation=detect_rotation, cleanups=cleanups, bubble_order=page_order,
-                      manual_ops=ops_holder["manual_ops"])
+                      manual_ops=ops_holder["manual_ops"], trim=trim)
         write_image(paths["image"], inpaint(image, mask, flats))
 
         page.status = "processed"
@@ -1053,7 +1157,7 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
         skipped = sum(1 for b in ocr_result["bubbles"] if b.get("skip"))
         return {"page_id": page_id, "bubble_count": len(ocr_result["bubbles"]), "skipped": skipped,
                 "carried_over": len(carried), "translation_error": translation_error,
-                "translation_error_info": translation_error_info, "pending_translation": pending}
+                "translation_error_info": translation_error_info, "pending_translation": pending, "no_keys": no_keys}
     except Exception as e:
         LAST_ERRORS[page_id] = f"{type(e).__name__}: {e}"
         db.rollback()

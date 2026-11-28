@@ -201,6 +201,9 @@ export const api = {
         // all = every cleaned area; index = that one (0 = the oldest); neither = the last one
         removeCleanups: (pageId, all = false, index = null) =>
             request(`/pages/${pageId}/cleanups?all=${all}${index === null ? "" : `&index=${index}`}`, { method: "DELETE" }),
+        // "Crop page" (js/editor-trim.js): side "above" | "below" + y (image row; null = take that side's cut back),
+        // snap = move the cut into a plain band close by; {clear: true} = take both back -> {trim, y, cut, back}
+        trim: (pageId, payload) => request(`/pages/${pageId}/trim`, { method: "POST", body: JSON.stringify(payload) }),
         patchBubble: (pageId, bubbleId, payload) =>
             request(`/pages/${pageId}/bubbles/${bubbleId}`, { method: "PATCH", body: JSON.stringify(payload) }),
         // box (optional) = [x1, y1, x2, y2] the user drew: that exact area is read instead of the detected bubble
@@ -257,6 +260,10 @@ export const api = {
         ocrStatus: () => request("/system/ocr"),
         desktopShortcut: () => request("/system/desktop-shortcut", { method: "POST" }),
         ocrRetry: () => request("/system/ocr/retry", { method: "POST" }),
+        // first start (js/ocr-status.js, js/getting-started.js): models (load + download), translation keys
+        setup: () => request("/system/setup"),
+        modelPause: (key) => request(`/system/models/${key}/pause`, { method: "POST" }),
+        modelResume: (key) => request(`/system/models/${key}/resume`, { method: "POST" }),
         // correction-memory model: state (no loading) / real test (loads it if needed, checks similarities)
         embedder: () => request("/system/embedder"),
         embedderTest: () => request("/system/embedder/test", { method: "POST" }),
@@ -315,6 +322,12 @@ export const api = {
     delete: (termId) => request(`/glossary/${termId}`, { method: "DELETE" }),
     suggestions: (projectId, minOccurrences = 2) => request(`/glossary/suggestions/${projectId}?min_occurrences=${minOccurrences}`),
     suggestionsLlm: (projectId) => request(`/glossary/suggestions/${projectId}/llm`, { method: "POST" }),
+    // research log of the editor's "Add to glossary?" box (models.GlossarySuggestionLog): rows shown -> {ids}, then
+    // one outcome per row (Add is recorded by add itself, through suggestion_log_id)
+    logSuggestionsShown: (projectId, payload) =>
+        request(`/glossary/suggestion-log/${projectId}`, { method: "POST", body: JSON.stringify(payload) }),
+    logSuggestionOutcome: (logId, outcome) =>
+        request(`/glossary/suggestion-log/entry/${logId}`, { method: "POST", body: JSON.stringify({ outcome }) }),
     usage: (termId) => request(`/glossary/${termId}/usage`),
     export: (projectId) => request(`/glossary/export/${projectId}`),
     import: (projectId, payload) => request(`/glossary/import/${projectId}`, { method: "POST", body: JSON.stringify(payload) }),

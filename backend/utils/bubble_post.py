@@ -8,7 +8,8 @@ Post-OCR handling of bubbles that happens AFTER grouping and BEFORE translation 
      bubble["text_raw"] (only when it differs) so nothing is ever lost and the editor can show both.
   2. skip flags: bubbles with no letters ("11", "9:55", "?!", "...") get bubble["skip"] = True +
      bubble["skip_reason"]. They stay in the editor list, are NOT sent to the LLM and their text lines are NOT
-     inpainted (the original pixels stay on the page).
+     inpainted (the original pixels stay on the page). Bubbles the ignore list skipped (skip_reason "ignored",
+     utils/ignore_filter.py) keep that reason and their lines ARE inpainted - watermarks are erased, as before.
   3. carry_over(): used by Re-OCR to keep translations / manual edits of bubbles whose text did not change.
 
 Both options are read LIVE from settings (ocr_textfix, ocr_skip_numeric, ocr_skip_symbols).
@@ -37,6 +38,8 @@ def apply_bubble_postprocess(ocr_result: dict, protected=()) -> list[dict]:
                 b["text_raw"] = b["text"]
                 b["text"] = fixed
 
+        if b.get("skip_reason") == "ignored":
+            continue                        # ignore list: skipped, but erased like a watermark
         reason = skip_reason(b["text"], skip_symbols=skip_symbols)
         if reason == "number" and not skip_numeric:
             reason = None
@@ -59,6 +62,8 @@ def carry_over(old_bubbles: list[dict], new_bubbles: list[dict]) -> set[str]:
     Re-OCR: copy translation / ai_translation / the review stamp (confirmed_*) / manual skip / "Erase: off" / edited source text from OLD bubbles to NEW bubbles
     whose text is the same (case-, punctuation- and whitespace-insensitive; matched against old text AND text_raw).
     Each old bubble is used at most once. Returns the new bubble_ids that need no (re)translation.
+    Ignore-list bubbles (skip_reason "ignored", since 2026-11-28): the user's "Erase: off" on one is kept for the same
+    text; one the user un-skipped and translated stays un-skipped (it is in the pool by its translation).
     """
     pool = [o for o in old_bubbles if (o.get("translation") or "").strip() or o.get("skip_reason") == "manual"]
     carried: set[str] = set()
@@ -70,6 +75,9 @@ def carry_over(old_bubbles: list[dict], new_bubbles: list[dict]) -> set[str]:
                     nb["text_raw"], nb["text"] = ob["text_raw"], ob["text"]
                 if ob.get("skip_reason") == "manual":
                     nb["skip"], nb["skip_reason"] = True, "manual"
+                elif nb.get("skip_reason") == "ignored" and not ob.get("skip"):
+                    nb.pop("skip", None)                    # the user chose to translate this ignore-list text
+                    nb.pop("skip_reason", None)
                 if (ob.get("translation") or "").strip():
                     nb["translation"] = ob["translation"]
                     nb["ai_translation"] = ob.get("ai_translation", ob["translation"])
@@ -86,6 +94,17 @@ def carry_over(old_bubbles: list[dict], new_bubbles: list[dict]) -> set[str]:
                     nb["bulk_edits"] = ob["bulk_edits"]     # find & replace history of this text (translation_replace)
                 carried.add(nb["bubble_id"])
                 pool.pop(i)
+                break
+    # "Erase: off" on an ignore-list bubble (not translated, so not in the pool above)
+    kept_letters = [o for o in old_bubbles if o.get("skip_reason") == "ignored" and o.get("no_auto_erase")]
+    for nb in new_bubbles:
+        if nb.get("skip_reason") != "ignored" or not kept_letters:
+            continue
+        keys = {_key(nb["text"]), _key(nb.get("text_raw", ""))} - {""}
+        for i, ob in enumerate(kept_letters):
+            if keys & {_key(ob.get("text", "")), _key(ob.get("text_raw", ""))}:
+                nb["no_auto_erase"] = True
+                kept_letters.pop(i)
                 break
     return carried
 

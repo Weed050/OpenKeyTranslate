@@ -71,7 +71,7 @@ from utils.draw_debug import make_marker_record
 from utils.handle_duplicates import smart_deduplicate_by_lines, remove_slice_boundary_duplicates
 from utils.merge_boxes import build_text_lines, group_lines_into_bubbles, \
     filter_noise_lines, filter_noise_bubbles
-from utils.ignore_filter import filter_ignored_bubbles
+from utils.ignore_filter import split_ignored_bubbles, put_back_ignored
 from utils.bubble_post import apply_bubble_postprocess
 from services.bubble_refine import refine_bubbles
 from services import run_progress
@@ -119,7 +119,7 @@ class PageOCR:
         self.download = False         # the model files were not on disk when the load started (first start)
 
     def start(self) -> None:
-        """Start loading in a background thread (no-op while loading / loaded)."""
+        """Start loading in a background thread (no-op while loading / loaded). Also Resume after a paused download."""
         with self._lock:
             if self.state in ("loading", "ready"):
                 return
@@ -128,17 +128,36 @@ class PageOCR:
             self._ready.clear()
         threading.Thread(target=self._load, name="OCR load", daemon=True).start()
 
+    def _fail(self, message: str) -> None:
+        print(f"[OCR] the OCR model failed to load: {message}")
+        with self._lock:
+            self.state = "error"
+            self.error = message
+        self._ready.set()
+
     def _load(self) -> None:
+        # 1. missing model files: our own download first - progress, Pause / Resume, continues after an interruption
+        #    (services/model_setup.py). If huggingface.co cannot be reached, PaddleX below still tries its mirrors.
+        from services import model_setup
+        own_error = None
+        try:
+            if not model_setup.ensure_ocr():                # paused by the user: wait for Resume (POST .../resume)
+                with self._lock:
+                    self.state = "paused"
+                self._ready.set()
+                return
+        except BaseException as e:                       # noqa: BLE001
+            own_error = f"{type(e).__name__}: {e}"
+            if model_setup.JOBS["ocr"].error_kind == "disk":
+                self._fail(f"not enough space on the disk for the OCR model ({own_error})")
+                return
+            print(f"[OCR] own download failed ({own_error}) - letting PaddleX try its model mirrors")
         try:
             from paddleocr import PaddleOCR
             engine = PaddleOCR(**paddle_kwargs())
         except BaseException as e:                       # noqa: BLE001 - reported to the user, the app keeps running
             message = f"{type(e).__name__}: {e}"
-            print(f"[OCR] the OCR model failed to load: {message}")
-            with self._lock:
-                self.state = "error"
-                self.error = message
-            self._ready.set()
+            self._fail(f"{message} (download from huggingface.co: {own_error})" if own_error else message)
             return
         took = time.time() - self.started
         with self._lock:
@@ -150,10 +169,13 @@ class PageOCR:
 
     def status(self) -> dict:
         """GET /system/ocr: state, seconds since the load started, the usual load time (None = unknown), error."""
+        from services.model_setup import JOBS
         with self._lock:
             elapsed = round(time.time() - self.started, 1) if self.started and self.state == "loading" else None
+            # "files": our download of the model files (services/model_setup.py) - bytes, model i of n, speed
             return {"state": self.state, "elapsed": elapsed, "expected": _usual_load_time(),
-                    "loaded_in": self.loaded_in, "download": self.download, "error": self.error}
+                    "loaded_in": self.loaded_in, "download": self.download, "error": self.error,
+                    "files": JOBS["ocr"].info()}
 
     @property
     def engine(self):
@@ -165,6 +187,8 @@ class PageOCR:
         run_progress.note("waiting for the OCR model to load", code="ocr_loading")   # editor progress panel
         self._ready.wait()
         if self._engine is None:
+            if self.state == "paused":
+                raise RuntimeError(OCR_NOT_LOADED + "its download is paused - press Resume in the notice in the corner")
             raise RuntimeError(OCR_NOT_LOADED + (self.error or "unknown error"))
         return self._engine
 
@@ -683,9 +707,9 @@ def _process_image(image_bgr: np.ndarray, protected_terms=()) -> dict:
     before = bubbles
     bubbles = filter_noise_bubbles(bubbles)
     dropped += _removed(before, bubbles, "noise bubble (single letter / junk)", "box_coords")
-    before = bubbles
-    bubbles = filter_ignored_bubbles(bubbles)  # watermarks / URLs from settings.json -> ocr_ignore_patterns
-    dropped += _removed(before, bubbles, "matches an ignore pattern (Settings > OCR: ignored text)", "box_coords")
+    # watermarks / URLs from settings.json -> ocr_ignore_patterns: set aside (skipped, skip_reason "ignored") and put
+    # back after the bubble fixes below - listed in the editor, never translated (utils/ignore_filter.py)
+    bubbles, ignored = split_ignored_bubbles(bubbles)
 
     # Bubble geometry fixes (merge bubbles OCR cut into pieces, re-read half-detected ones). Optional and fail-safe:
     # whatever goes wrong here must not cost the user the OCR result.
@@ -701,6 +725,7 @@ def _process_image(image_bgr: np.ndarray, protected_terms=()) -> dict:
                       f"re-read {stats['refined']} half-detected bubble(s).")
         except Exception as e:
             print(f"[REFINE] skipped after an error: {type(e).__name__}: {e}")
+    bubbles = put_back_ignored(bubbles, ignored)
 
     # Order of the bubbles for the translator / the LLM (setting bubble_order; ids are NOT renamed). After refine on
     # purpose: split / merge renumber bubbles by vertical position and would undo a right-to-left order.

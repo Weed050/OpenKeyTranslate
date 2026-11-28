@@ -78,9 +78,15 @@ export async function deleteProject(p) {
     }
 }
 
-/** The small menu of a project in the sidebar (the card on the project list has its own "..." list). */
+let closeOpenMenu = null;   // the menu now open (one at a time) - its close() also drops its document listeners
+
+/** The small menu of a project in the sidebar (the card on the project list has its own "..." list).
+ *  A second click on the same "..." closes it. */
 export function openProjectMenu(anchor, p) {
+    const wasOpenHere = anchor.getAttribute("aria-expanded") === "true";
+    closeOpenMenu?.();
     document.getElementById("projectMenu")?.remove();
+    if (wasOpenHere) return;
     const archived = p.status === "archived";
     const menu = document.createElement("div");
     menu.id = "projectMenu";
@@ -102,9 +108,13 @@ export function openProjectMenu(anchor, p) {
     Object.assign(menu.style, { left: `${Math.max(4, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8))}px`, top: `${Math.max(4, top)}px` });
     const close = () => {
         menu.remove();
+        anchor.setAttribute("aria-expanded", "false");
         document.removeEventListener("mousedown", outside, true);
         document.removeEventListener("keydown", onKey, true);
+        if (closeOpenMenu === close) closeOpenMenu = null;
     };
+    closeOpenMenu = close;
+    anchor.setAttribute("aria-expanded", "true");
     const outside = (e) => { if (!menu.contains(e.target) && e.target !== anchor) close(); };
     const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); anchor.focus(); } };
     menu.addEventListener("click", async (e) => {

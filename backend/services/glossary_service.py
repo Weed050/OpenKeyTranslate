@@ -23,6 +23,11 @@ from rapidfuzz import fuzz
 
 from models.models import Correction, GlossaryTerm
 
+# Which heuristic makes the glossary suggestions - stored with every suggestion the editor shows
+# (models.GlossarySuggestionLog.rule), so the study can split its data where the rule changed. Give it a new name
+# whenever repeated_fixes changes what it proposes.
+SUGGESTION_RULE = "repeated_fixes 2026-11-19"
+
 
 def load_glossary(project_id: int, db: Session) -> list[GlossaryTerm]:
     """Load once per page, not per bubble."""

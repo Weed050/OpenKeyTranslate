@@ -16,6 +16,7 @@ import { notify } from "./dialogs.js";
 import { renameProject, setArchived, deleteProject, PROJECTS_CHANGED } from "./project-menu.js";
 import { attachCombo } from "./combo.js";
 import { _, _n, _h, ready, locale, tr } from "./lang.js";
+import { renderGettingStarted } from "./getting-started.js";
 
 const SORT_KEY = "okt-project-sort";          // {"field", "dir"} (older versions: a bare mode string)
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
@@ -61,6 +62,7 @@ async function loadProjects() {
     }
 
     if (!projects.length) {
+        renderGettingStarted([]);
         list.innerHTML = `<div class="card dash-empty"><p>${_h("No projects yet.")}</p><p class="text-muted">${_h("Create one below: pick the folder with the scans (one sub-folder per chapter).")}</p></div>`;
         return;
     }
@@ -75,6 +77,7 @@ async function loadProjects() {
             p.score = 0;
         }
     }));
+    renderGettingStarted(projects);           // the first-start steps (js/getting-started.js) see the same progress
     const select = document.getElementById("projectSortSelect");
     const dirBtn = document.getElementById("projectSortDir");
     const render = () => {

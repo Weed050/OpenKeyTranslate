@@ -148,8 +148,11 @@
         <li>Windows może pokazać <b>„System Windows ochronił ten komputer”</b> (program nie ma płatnego podpisu kodu).
           Kliknij <b>Więcej informacji</b> → <b>Uruchom mimo to</b>. To pytanie pojawia się tylko za pierwszym razem.</li>
         <li>Otworzy się okno aplikacji z logo, a po kilku sekundach lista projektów.</li>
-        <li>W lewym dolnym rogu widać powiadomienie <b>„Pierwsze uruchomienie: pobieranie modelu OCR”</b> – trwa to zwykle
-          1–3 minuty. W tym czasie można już ustawiać program (kroki 4–7); czeka tylko odczyt stron.</li>
+        <li>W lewym dolnym rogu widać powiadomienie <b>„Pierwsze uruchomienie: pobieranie modelu OCR”</b> z paskiem, MB
+          i pozostałym czasem (ok. 120 MB razem z modelem pamięci, zwykle 1–3 minuty; <b>Wstrzymaj</b> / <b>Wznów</b>).
+          W tym czasie można już ustawiać program (kroki 4–7); czeka tylko odczyt stron.</li>
+        <li>Na liście projektów jest panel <b>Pierwsze kroki</b> – te same kroki co tutaj, odhaczane same, z przyciskiem
+          do miejsca, gdzie się je robi. <b>Pomiń przewodnik</b> go chowa.</li>
       </ol>
       <div class="note">Zamknięcie okna zamyka program. Kolejne uruchomienia trwają kilka sekund, a model OCR doczytuje się
         w tle (powiadomienie odlicza czas).</div>
@@ -198,6 +201,11 @@
         <li>Naciśnij <b class="ui">Test</b> – pod kluczem pojawi się przetłumaczona linia, czyli działa.</li>
       </ol>
       <div class="note ok">Kilka kluczy (Groq + Gemini) można mieszać: gdy jeden wyczerpie dzienny limit, tłumaczy następny.</div>
+      <div class="note">Bez klucza albo bez internetu: model na tym komputerze. Zainstaluj Ollamę (ollama.com), w terminalu
+        <code>ollama pull &lt;model&gt;</code>, potem <b class="ui">+ Dodaj klucz</b> → dostawca <b>Zgodne z OpenAI</b>, adres
+        <i>Ollama (local)</i>, klucz pusty, model z <code>ollama list</code> → <b class="ui">Test</b>. Karta z 4 GB uciągnie
+        tylko mały model (np. Bielik 4.5B Q4 – krótkie strony, częste błędy); z ≥ 8 GB jest wyraźnie lepiej. Zwykle wolniej
+        i słabiej niż w chmurze. Krok po kroku i zmierzone ograniczenia: <b class="ui">Pomoc › Model lokalny (Ollama)</b>.</div>
     </div>
     <figure class="pic">
       <svg viewBox="0 0 200 110" font-family="Segoe UI, sans-serif" font-size="8.5">
@@ -281,9 +289,11 @@
     <table>
       <tr><th style="width:34%">Objaw</th><th>Co zrobić</th></tr>
       <tr><td>„System Windows ochronił ten komputer”</td><td>Więcej informacji → Uruchom mimo to (krok 3). Plik można sprawdzić sumą SHA-256 (krok 1).</td></tr>
-      <tr><td>Zamiast okna otwiera się przeglądarka</td><td>Brak Microsoft Edge WebView2 Runtime (jest w Windows 11 i w aktualnym Edge). Program działa też w przeglądarce; runtime: developer.microsoft.com/microsoft-edge/webview2.</td></tr>
-      <tr><td>Powiadomienie „Nie udało się pobrać modelu OCR”</td><td>Pierwsze uruchomienie bez internetu (albo zapora / proxy). Połącz się i naciśnij <b>Spróbuj ponownie</b> w powiadomieniu. Wszystko poza odczytem stron działa i bez tego.</td></tr>
+      <tr><td>Zamiast okna otwiera się przeglądarka</td><td>Brak Microsoft Edge WebView2 Runtime (jest w Windows 11 i w aktualnym Edge) – program mówi to w powiadomieniu z linkiem <b>Pobierz WebView2</b>. W przeglądarce działa wszystko; po instalacji runtime (developer.microsoft.com/microsoft-edge/webview2) uruchom program ponownie.</td></tr>
+      <tr><td>Pierwsze uruchomienie: pobieranie modeli</td><td>Raz, ok. 120 MB (model OCR i model pamięci poprawek). Powiadomienie w lewym dolnym rogu pokazuje MB, prędkość i pozostały czas; <b>Wstrzymaj</b> / <b>Wznów</b> – pobrana część zostaje, także po zamknięciu programu. W tym czasie można korzystać z reszty programu.</td></tr>
+      <tr><td>„Nie udało się pobrać modelu OCR”</td><td>Brak internetu albo zapora / proxy / sieć szkolna blokuje huggingface.co (komunikat mówi, która przyczyna). Połącz się i naciśnij <b>Spróbuj ponownie</b> – pobieranie kontynuuje od miejsca przerwania.</td></tr>
       <tr><td>Przyciski OCR są przyciemnione</td><td>Model OCR jeszcze się wczytuje (powiadomienie w lewym dolnym rogu) – zwykle kilkanaście sekund.</td></tr>
+      <tr><td>Strony się odczytują, ale nie tłumaczą</td><td>Nie ma jeszcze klucza: strony są odczytywane i czyszczone, a tłumaczenie czeka. Dodaj klucz (krok 5) – strona przetłumaczy się przy otwarciu.</td></tr>
       <tr><td>„Żaden klucz nie przetłumaczył…”</td><td>Ustawienia › Tłumaczenie i klucze API › <b>Test</b> przy każdym kluczu. „Limit wyczerpany” – poczekaj albo dodaj drugi klucz; „odrzucony” – wklej klucz ponownie; „brak połączenia” – internet.</td></tr>
       <tr><td>Strona tłumaczy się bardzo długo</td><td>Przeciążony serwer modelu: pasek nad stroną pokazuje czas i ma <b>Zatrzymaj</b>. W tym czasie można pracować dalej. Inny model / klucz: Ustawienia.</td></tr>
       <tr><td>OCR jest wolny</td><td>Na CPU ok. 20 s na stronę mangi, dłużej na laptopie i dla długich pasków webtoonu. Ustawienia › Silnik OCR: model detekcji <b>Mobile</b> jest ok. 3× szybszy.</td></tr>
@@ -306,13 +316,17 @@
       </ul>
     </div>
     <div>
-      <h2>Ze źródeł (np. karta NVIDIA)</h2>
-      <p style="font-size:9.6pt;">Wersja exe liczy OCR na CPU. Z kartą NVIDIA (szybszy OCR) uruchom program ze źródeł – Python 3.12:</p>
-      <p style="font-size:9pt; line-height:1.45;"><code>git clone https://github.com/Weed050/OpenKeyTranslate.git</code><br>
-      <code>cd OpenKeyTranslate\backend</code><br>
-      <code>python -m venv .venv</code> → <code>.venv\Scripts\activate</code><br>
-      pakiety: <code>setup\pip_install_instruction.txt</code> (CPU albo GPU)<br>
-      <code>python launcher.py</code></p>
+      <h2>Dla zaawansowanych: OCR na karcie NVIDIA</h2>
+      <p style="font-size:9.4pt;"><b>Nie jest to potrzebne do pracy</b> – wersja z zipa robi wszystko, tylko OCR liczy na
+      procesorze (ok. 20 s na stronę). Z kartą NVIDIA OCR jest kilka razy szybszy, ale wymaga uruchomienia programu
+      z kodu źródłowego (Python 3.12 z python.org i Git). W wierszu poleceń, po kolei:</p>
+      <ol style="font-size:8.8pt; line-height:1.4; margin-top:0;">
+        <li><code>git clone https://github.com/Weed050/OpenKeyTranslate.git</code></li>
+        <li><code>cd OpenKeyTranslate\backend</code></li>
+        <li><code>python -m venv .venv</code>, potem <code>.venv\Scripts\activate</code></li>
+        <li>pakiety dla karty NVIDIA – dwa polecenia z części <b>B</b> pliku <code>setup\pip_install_instruction.txt</code></li>
+        <li><code>python launcher.py</code> – program otwiera się jak wersja exe, dane są te same</li>
+      </ol>
     </div>
   </div>
 </section>

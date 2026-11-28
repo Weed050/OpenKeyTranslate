@@ -33,7 +33,7 @@ _DOCS_BUILD = bool(os.environ.get("OKT_DOCS_BUILD"))
 
 # Bump manually on release. Stamped into every log file header (see
 # core/app_logging.py) so a bug report's log always says which version produced it.
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.7.1"
 
 
 def get_default_app_root():
@@ -133,6 +133,10 @@ DEFAULT_SETTINGS = {
     #   every match so this can be tuned after the fact against real data.
     #   0.67 together with the lexical gate below (memory_lexical_min) - 0.80 alone missed most real matches.
     "memory_similarity_threshold": 0.67,
+    # The whole correction memory on / off (Settings > Correction memory, since 23.11.2026). Off: no hints from past
+    # corrections, saved corrections are not added to memory, its model (~90 MB + torch in RAM) is not downloaded or
+    # loaded - for weak computers. The glossary keeps working. Logged as memory_probe {"off": true}.
+    "memory_on": True,
     # How many similar past corrections are sent to the LLM as style hints per bubble.
     "memory_top_k": 3,
     # Local sentence-transformers model used to embed English source text.

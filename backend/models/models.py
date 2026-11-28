@@ -57,6 +57,8 @@ class Project(Base):
     chapters = relationship("Chapter", back_populates="project", cascade="all, delete-orphan")
     corrections = relationship("Correction", back_populates="project", cascade="all, delete-orphan")
     glossary_terms = relationship("GlossaryTerm", back_populates="project", cascade="all, delete-orphan")
+    glossary_suggestion_logs = relationship("GlossarySuggestionLog", back_populates="project",
+                                            cascade="all, delete-orphan")
 
 class Chapter(Base):
     """Represents a comic chapter (e.g., volume section or book chapter)."""
@@ -275,3 +277,46 @@ class GlossaryTerm(Base):
     proposed_term = Column(String, nullable=True)
 
     project = relationship("Project", back_populates="glossary_terms")
+
+
+class GlossarySuggestionLog(Base):
+    """
+    Research log (since 2026-11-28): one row per term the editor's "Add to glossary?" box SHOWED after a save, and
+    what the user did with it. Before it only the accepted terms were known (GlossaryTerm origin "edit") and the words
+    marked "Not a term" (project prefs, no date); a proposal closed with x or left alone left no trace, so neither the
+    precision of the proposals (accepted / shown) nor the moment they came (which fix of a term) could be measured.
+
+    Written by the editor, which filters the backend's suggestions (words snoozed in this tab or marked "Not a term"
+    are not shown, at most 3 rows) - so a row = really on screen. Never read by the app itself; study scripts read it.
+    outcome:
+      None          the box disappeared without a click (page left or reloaded, app closed)
+      "added"       Add - final_term = the Polish term stored (!= proposed_term: the user changed the form first),
+                    glossary_term_id = the new GlossaryTerm (set by routers/glossary.add_term itself)
+      "add_failed"  Add pressed, the glossary refused it (the term was already there - 409, or an empty field)
+      "not_a_term"  Not a term (never offered again in this project)
+      "closed"      x = "not now" (not offered again until the browser tab is closed)
+      "replaced"    still open when the next save replaced the box (seen and left alone; the same fix can bring it back)
+    The first decision stays. rule = the heuristic that made the proposal (glossary_service.SUGGESTION_RULE): split the
+    data where it changes. Memory -> Glossary -> Scan (asked for explicitly, many terms at once) is not logged here.
+    """
+    __tablename__ = "glossary_suggestion_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+    correction_id = Column(Integer, nullable=True)   # the correction whose save brought the box (no FK: entries change)
+    page_id = Column(Integer, nullable=True)
+    bubble_id = Column(String, nullable=True)
+
+    source_term = Column(String, nullable=False)
+    proposed_term = Column(String, nullable=True)     # the Polish form offered (the user's newest spelling of the fix)
+    old_translation = Column(String, nullable=True)   # the AI's form the fix replaced
+    occurrences = Column(Integer, nullable=True)      # in how many corrections the fix was seen at that moment
+    rule = Column(String, nullable=True)
+
+    shown_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    outcome = Column(String, nullable=True)
+    final_term = Column(String, nullable=True)
+    glossary_term_id = Column(Integer, nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True)
+
+    project = relationship("Project", back_populates="glossary_suggestion_logs")

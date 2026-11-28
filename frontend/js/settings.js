@@ -57,7 +57,7 @@ const SECTION_FIELDS = {
                   "temperatureInput", "translationMaxTokensInput", "geminiThinkingInput", "geminiThinkingLevelSelect"],
     memory: ["memoryMinWordsInput", "memorySimilarityInput", "memoryTopKInput", "memoryShortPhraseInput",
              "memoryLexicalInput", "memoryAbRateInput", "memoryStoreApprovedCheckbox", "memoryAbCheckbox",
-             "glossaryPosteditCheckbox", "glossarySuggestCheckbox", "matchCaseCheckbox"],
+             "memoryOnCheckbox", "glossaryPosteditCheckbox", "glossarySuggestCheckbox", "matchCaseCheckbox"],
     ocr: ["ocrTextfixCheckbox", "ocrSkipNumericCheckbox", "ocrSkipSymbolsCheckbox", "inpaintInteriorCheckbox",
           "ocrRefineCheckbox", "ocrScanCheckbox", "ocrDetectRotationCheckbox", "inpaintModeSelect", "bubbleOrderSelect"],
     typesetting: ["typesettingFontInput", "typesettingUpperCheckbox", "typesettingShapeCheckbox"],
@@ -722,6 +722,8 @@ async function loadSettings() {
         document.getElementById("memoryLexicalInput").value = appSettings.memory_lexical_min ?? 25;
         document.getElementById("memoryAbRateInput").value = appSettings.memory_ab_sample_rate ?? 1.0;
         document.getElementById("memoryStoreApprovedCheckbox").checked = appSettings.memory_store_approved === true;
+        document.getElementById("memoryOnCheckbox").checked = appSettings.memory_on !== false;
+        updateMemoryOnDependents();
         document.getElementById("memoryAbCheckbox").checked = appSettings.memory_ab_test_logging === true;
         updateAbDependents();
         document.getElementById("glossaryPosteditCheckbox").checked = appSettings.glossary_postedit !== false;
@@ -775,6 +777,13 @@ document.querySelectorAll(".help-q[data-help]").forEach((btn) => btn.addEventLis
     e.stopPropagation();
     window.oktHelp?.open(btn.dataset.help);
 }));
+/* links inside translated texts ("step by step" in the Quick start): delegated - the language file may rebuild the text */
+document.addEventListener("click", (e) => {
+    const link = e.target.closest?.("a[data-help]");
+    if (!link) return;
+    e.preventDefault();
+    window.oktHelp?.open(link.dataset.help);
+});
 
 /**
  * A/B experiment switch: what only matters while it is on (sample rate, the note at the keys) is greyed out / hidden
@@ -1054,6 +1063,7 @@ async function saveMemorySettings() {
             memory_lexical_min: lexical,
             memory_ab_sample_rate: abRate,
             memory_store_approved: document.getElementById("memoryStoreApprovedCheckbox").checked,
+            memory_on: document.getElementById("memoryOnCheckbox").checked,
             memory_ab_test_logging: document.getElementById("memoryAbCheckbox").checked,
             glossary_postedit: document.getElementById("glossaryPosteditCheckbox").checked,
             glossary_suggest_on_save: document.getElementById("glossarySuggestCheckbox").checked,
@@ -1497,6 +1507,7 @@ const RESULT_KIND = {
     OutOfCredits: [_("No credits left"), _("The key itself is fine, but the prepaid balance of its account is used up - add credits on the provider's billing page.")],
     Unreachable: [_("No connection"), _("The server did not answer.")],
     Transient: [_("Server error"), _("The provider has a problem right now - try again in a moment.")],
+    ModelLooped: [_("The model got stuck"), _("It kept repeating itself until the server cut it off - common for small local models. A bigger model or a cloud key works better.")],
     unusable: [_("Not ready"), ""],
     error: [_("Error"), ""],
 };
@@ -2048,7 +2059,29 @@ function selftestAdvice(text) {
  * now" link opens Settings at #memory, which runs the test at once. The test loads the model if needed, so a load
  * that failed at start (e.g. no network for a moment) is retried; a pass removes the banner's now outdated row.
  */
-const EMBEDDER_STATES = { idle: _("not loaded yet (loads at the first translation)"), loading: _("loading…"), ready: _("ready"), error: _("failed to load") };
+const EMBEDDER_STATES = { idle: _("not loaded yet (loads at the first translation)"), loading: _("loading…"), ready: _("ready"), error: _("failed to load"),
+                          off: _("not loaded (memory switched off, or its download paused)") };
+
+/** Memory switched off: the tuning below does nothing - dimmed, and the test button with it. */
+function updateMemoryOnDependents() {
+    const on = document.getElementById("memoryOnCheckbox").checked;
+    document.getElementById("memory").classList.toggle("memory-off", !on);
+}
+
+// switching the memory OFF says what is lost first (a click on the box; the autosave below saves the answer)
+document.getElementById("memoryOnCheckbox").addEventListener("click", async (e) => {
+    const box = e.currentTarget;
+    if (box.checked) return;                                   // switched on: nothing to confirm
+    e.preventDefault();                                        // stays on until the answer
+    const ok = await askOk(_("Switch the correction memory off?\n\n- the AI gets no examples from your earlier corrections (glossary terms still apply),\n- corrections saved while it is off are not remembered - switching it on later does not bring them back,\n- the memory model is not downloaded or loaded (saves ~90 MB of disk and about 0.5 GB of RAM).\n\nWhat the memory already has stays."), { ok: _("Switch off") });
+    if (!ok) return;
+    box.checked = false;
+    box.dispatchEvent(new Event("change"));
+});
+document.getElementById("memoryOnCheckbox").addEventListener("change", () => {
+    updateMemoryOnDependents();
+    setTimeout(loadEmbedderState, 1500);                       // switched on: its load / download has started
+});
 
 function describeEmbedder(s) {
     const where = s.source === "disk" ? _("from disk") : s.source === "internet" ? _("downloaded") : "";

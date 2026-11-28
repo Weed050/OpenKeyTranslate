@@ -2,7 +2,75 @@
 
 All notable changes to OpenKeyTranslate. Versions follow `APP_VERSION` in `backend/core/config.py`.
 
-## [Unreleased]
+## [0.7.1] - 2026-11-28
+
+### Added
+- **First start: the model download shows its progress and can be paused.** The OCR model (~30 MB on a processor,
+  ~110 MB with an NVIDIA card) and the correction-memory model (~90 MB) are now downloaded by the app itself, file by
+  file, from the same place (huggingface.co): the notice in the bottom-left corner shows the megabytes, the part (1 of
+  4), the speed and the time left, with **Pause** / **Resume**. What is downloaded stays on disk - Resume, a lost
+  connection and even closing the app continue from there (before: "downloading, 1:20 so far" with no progress, and an
+  interrupted download started again from zero). An error says what to do: no connection / firewall / proxy, full
+  disk, server error - with **Try again**. If huggingface.co cannot be reached, PaddleOCR still tries its other mirrors.
+- **Getting started** on the project list: the first-start steps (language, models, translation key, first project,
+  first page, review + export), each ticked off by what the app sees, the next one open with what to do and a button
+  to the place where it is done. *Skip the guide* hides it; a link next to the title brings it back.
+- **No translation key yet = pages are read, translation waits.** Running a page without a usable key reads and
+  cleans it and leaves the translation for later (translated when the page is opened after a key is added) instead
+  of ending in "no key could translate"; the page card says so, and *Retranslate page / bubble* explain where to add
+  a key. A retranslation without keys gets a clear message (before: an error 500).
+- **Switch the correction memory off** (Settings > Correction memory > *Use the correction memory*), after a question
+  that lists what is lost: no hints from corrections, corrections saved meanwhile are not remembered; its model is
+  then neither downloaded nor loaded (~90 MB disk, about 0.5 GB RAM) - for weak computers. The glossary keeps working.
+- **No WebView2 = a notice in the browser.** When the app window cannot open (Microsoft Edge WebView2 Runtime
+  missing, or WebView2 not starting) the app falls back to the browser as before, and now says why there, with a link
+  to the free runtime (before: only in the console, which the exe hides).
+- Help and the start guide (PDF): first start, the "from the source" part rewritten step by step for NVIDIA cards
+  only.
+- **Local model (Ollama), step by step** - a new Help topic (Start group, also linked from the Quick start of
+  Settings > Translation & API keys), the start guide and the README: install, pick a model by the graphics card's
+  memory, add it as an OpenAI-compatible key, check with `ollama ps` that it fits on the card, the context length, and
+  the limits measured on a GTX 1050 (4 GB) with Bielik 4.5B Q4_K_M (short pages ~15 s, longer pages loop, specialist
+  words wrong).
+- **Study: what the "Add to glossary?" box offers is recorded.** Every term the box shows after a save is written to
+  the database (new table `glossary_suggestion_logs`) with what was done with it and when: *Add* (with the term as
+  stored - also when its form was changed first), *Not a term*, × (not now), or still open when the next save
+  replaced the box; a box left by going to another page keeps no answer. Before, only the accepted terms were known,
+  so the share of proposals that are right - and after which fix of a term they come - could not be measured. The box
+  itself works as before; the record stays on this computer (in the database, so also in the Backup), and each row
+  names the rule that made the proposal, so a later change of the rule can be told apart.
+- **Crop page** (editor, More ▾ > *Crop page...*): a scanlation group's notice glued to the first or last strip of a
+  chapter ("WARNING! ... read on our website", credits) can be cut off. Click where the comic starts or ends, then
+  *Cut off everything above* / *below* (pointing at one shades what goes); the cut moves into a plain gap close by
+  (Shift+click: exactly there). Nothing is deleted: the editor keeps the part shaded with *Take back*, exports (also
+  the clean images) leave it out, and its bubbles are skipped ("cut off") - not translated, not counted as work left.
+  Re-OCR keeps the cut.
+- **Text from the ignore list is listed** (Settings > OCR: ignored text): it is still not translated and still erased
+  like a watermark, but it now stays in the bubble list as *skipped (ignored text)*. Before, it vanished while its
+  letters were erased - a scanlation notice came out smeared with no bubble to see why. *Erase: off* on it puts the
+  original back, *Unskip* translates it after all. Pages read before show it after a Re-OCR.
+
+### Changed
+- **An overloaded model is not waited for once per key.** When a key waited in vain for a slow server error (Gemini
+  3.8 Flash on 28.11.2026: "504 DEADLINE_EXCEEDED" after 2 minutes, "This model is currently experiencing high
+  demand"), the other keys with the same model are skipped for that request - the server is slow for the model, not
+  for one key; five such keys meant ten minutes of waiting for one page. Keys with another model are still tried; the
+  message names the keys that were not tried.
+
+### Fixed
+- **A local model that gets stuck repeating itself** (Ollama: "token repeat limit reached") is no longer retried
+  three times with the same request (~1.5 min of waiting for the same failure): the next key in the list is tried at
+  once, and the editor says what happened ("the model got stuck repeating itself - a bigger model or a cloud key
+  helps") instead of "the server is overloaded". *Test* in Settings says it too.
+- **A local model too slow for a page** (no answer within 10 minutes) is reported as that, not as "is Ollama
+  running?", and not retried twice more (up to 30 minutes of waiting).
+- **The "..." of a project in the sidebar**: pressing it moved it half its height down (at the end of the list it
+  was cut off and looked empty); a long project name without spaces ran under it and out of the sidebar (it now
+  wraps); a second click on the same "..." closes the menu, and the "..." stays visible while its menu is open.
+- **Re-OCR of a page with a typed bubble failed** ("Pipeline failed: 'box_coords'") - a translator's note, Polish
+  text or a bubble with typed English text on the page made every Re-OCR of it fail since 0.7.0.
+- **"Erase: off" was lost by Re-OCR**: the original letters were kept by that run, but the next rebuild of the image
+  erased them again.
 
 ## [0.7.0] - 2026-11-22
 
