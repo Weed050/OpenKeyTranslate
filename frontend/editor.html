@@ -59,7 +59,8 @@
                         <span class="tool-split" id="cleanToolGroup">
                             <button id="cleanAreaBtn" class="icon-btn">Clean area</button><button id="cleanToolMenuBtn" class="icon-btn tool-split-arrow" title="Other clean tools" aria-haspopup="menu" data-i18n-attr="title">&#9662;</button>
                         </span>
-                        <button id="undoCleanBtn" class="icon-btn hidden" title="Undo a cleaned area of this page: with several, pick which one from the list (Shift+click: remove all of them)" data-i18n data-i18n-attr="title">Undo clean</button>
+                        <!-- always there, as wide as its longest label (js/editor.js renderCleanupButton): the row must not wrap elsewhere per page -->
+                        <button id="undoCleanBtn" class="icon-btn" disabled title="Undo a cleaned area of this page: with several, pick which one from the list (Shift+click: remove all of them). With one, pointing at the button shows it." data-i18n-attr="title">Undo clean</button>
                         <button id="reinpaintBtn" class="icon-btn" title="Rebuild the clean image from the original (after deleting / skipping bubbles) - no OCR, no translation" data-i18n data-i18n-attr="title">Rebuild image</button>
                         <!-- Add bubble: read + translated; when the OCR finds nothing the user types the text and picks what it is -->
                         <button id="addBubbleBtn" class="icon-btn" data-needs-ocr title="Draw a rectangle over text the OCR missed - it is read, added as a new bubble and translated. Nothing found there (hand lettering, an empty spot)? Type the text and choose: translate it, no translation, Polish text or a translator's note. Esc cancels." data-i18n data-i18n-attr="title">Add bubble</button>
@@ -73,7 +74,7 @@
                         <!-- reading order: set once per page or project, so it sits last and is the first to wrap to a 2nd row
                              (an "Undo clean" button showing up must not push Preview text / Original down) -->
                         <span class="toolbar-sep"></span>
-                        <select id="orderSelect" class="toolbar-select" title="Reading order of the bubbles of this page - picking one sorts the page at once (Undo in the message). There is no panel detection - fix single bubbles with Move up / down." data-i18n-attr="title">
+                        <select id="orderSelect" class="toolbar-select" title="Reading order of the bubbles of this page - picking one sorts the page at once (Undo in the message). There is no panel detection - fix single bubbles with Move bubble up / down the list." data-i18n-attr="title">
                             <option value="ttb" data-i18n>Order: top to bottom</option>
                             <option value="rtl" data-i18n>Order: right to left</option>
                             <option value="ltr" data-i18n>Order: left to right</option>

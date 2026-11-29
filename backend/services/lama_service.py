@@ -15,8 +15,13 @@ The download is read in small chunks so the progress moves even on a slow line, 
 no data arrives for STALL_SECONDS (a connection that hangs used to look like "0 MB" forever).
 
 The model file is the TorchScript export used by IOPaint (lama-cleaner); its MD5 is checked after the download and a
-file that does not match is deleted. Runs on the CPU (about 1-4 s for a rectangle with its surroundings); torch is
-already installed for the correction memory.
+file that does not match is deleted. Runs on the CPU (about 1-4 s for a rectangle with its surroundings, more for a
+wide one: it gets half its longer side of margin); torch is already installed for the correction memory.
+
+Results are remembered (since 2026-11-29, _CACHE): every clean-tool edit rebuilds the whole page from the original,
+so each later "Fill with background" / "Undo clean" on a page with AI areas ran the model for all of them again -
+seconds per click, as if the fill itself were the AI. The model is fed exactly the same crop + mask when nothing
+under an area changed, so the remembered output is the one it would compute (keyed by a hash of both).
 """
 
 import hashlib
@@ -24,6 +29,7 @@ import os
 import threading
 import time
 import urllib.request
+from collections import OrderedDict
 
 import numpy as np
 
@@ -37,6 +43,7 @@ CONTEXT_MIN_PX = 48          # ... but at least this many pixels
 CROP_MAX_SIDE = 1600         # bigger crops are scaled down for the model (CPU time grows with the area)
 CHUNK_BYTES = 64 * 1024      # progress step of the download
 STALL_SECONDS = 30           # no data for this long = the download failed (socket timeout per read)
+CACHE_MAX_BYTES = 128 * 1024 * 1024   # remembered model outputs (oldest dropped first); a wide area ~2-8 MB each
 
 
 class _Cancelled(Exception):
@@ -47,6 +54,9 @@ _STATE = {"downloading": False, "done": 0, "total": MODEL_BYTES, "error": None, 
 _LOCK = threading.Lock()     # download state + model load
 _RUN_LOCK = threading.Lock()  # one forward pass at a time (memory)
 _MODEL = None
+_CACHE: "OrderedDict[bytes, np.ndarray]" = OrderedDict()   # hash(crop, mask) -> model output, most recent last
+_CACHE_BYTES = 0
+_CACHE_LOCK = threading.Lock()
 
 
 def model_dir() -> str:
@@ -149,10 +159,44 @@ def _remove_quietly(path: str) -> None:
 
 
 def unload() -> None:
-    """Forget the loaded model (Storage & uninstall deleted the file)."""
-    global _MODEL
+    """Forget the loaded model (Storage & uninstall deleted the file) and its remembered outputs."""
+    global _MODEL, _CACHE_BYTES
     with _LOCK:
         _MODEL = None
+    with _CACHE_LOCK:
+        _CACHE.clear()
+        _CACHE_BYTES = 0
+
+
+def _cache_key(crop_bgr: np.ndarray, mask: np.ndarray) -> bytes:
+    h = hashlib.blake2b(digest_size=20)
+    h.update(repr((crop_bgr.shape, crop_bgr.dtype.str, mask.shape)).encode())
+    h.update(np.ascontiguousarray(crop_bgr).tobytes())
+    h.update(np.packbits(mask > 0).tobytes())
+    return h.digest()
+
+
+def _cache_get(key: bytes):
+    with _CACHE_LOCK:
+        found = _CACHE.get(key)
+        if found is not None:
+            _CACHE.move_to_end(key)
+            return found.copy()
+    return None
+
+
+def _cache_put(key: bytes, result: np.ndarray) -> None:
+    global _CACHE_BYTES
+    if result.nbytes > CACHE_MAX_BYTES:
+        return
+    with _CACHE_LOCK:
+        if key in _CACHE:
+            return
+        _CACHE[key] = result.copy()
+        _CACHE_BYTES += result.nbytes
+        while _CACHE_BYTES > CACHE_MAX_BYTES and _CACHE:
+            _, old = _CACHE.popitem(last=False)
+            _CACHE_BYTES -= old.nbytes
 
 
 def _model():
@@ -169,7 +213,20 @@ def _model():
 
 
 def _run(crop_bgr: np.ndarray, mask: np.ndarray) -> np.ndarray:
-    """big-LaMa on one crop: RGB 0..1, binary mask, both padded to a multiple of 8 (as IOPaint does)."""
+    """
+    big-LaMa on one crop: RGB 0..1, binary mask, both padded to a multiple of 8 (as IOPaint does). The same crop +
+    mask again (a page rebuilt after another clean-tool edit) -> the remembered output, no model run.
+    """
+    key = _cache_key(crop_bgr, mask)
+    found = _cache_get(key)
+    if found is not None:
+        return found
+    result = _forward(crop_bgr, mask)
+    _cache_put(key, result)
+    return result
+
+
+def _forward(crop_bgr: np.ndarray, mask: np.ndarray) -> np.ndarray:
     import cv2
     import torch
     h, w = mask.shape

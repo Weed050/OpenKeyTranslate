@@ -193,13 +193,14 @@
   flex: 1;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
   color: var(--text-primary);
   text-decoration: none;
+  flex-wrap: wrap;            /* a long stage ("translation reviewed · export old") goes under the name, not out of the tile */
 }
-.page-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-picker-row .badge { flex-shrink: 0; }
+.page-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.page-picker-row .badge { flex-shrink: 1; min-width: 0; max-width: 100%; white-space: normal; }
 
 /* ---------- 4. back-to-top button ---------- */
 

@@ -204,7 +204,14 @@ async function init() {
     document.getElementById("cleanToolMenuBtn").addEventListener("click", (e) => openCleanToolMenu(e.currentTarget));
     renderCleanTool();
     loadLamaState();
-    document.getElementById("undoCleanBtn").addEventListener("click", (e) => (e.shiftKey ? undoCleanup(true) : openCleanupMenu(e.currentTarget)));
+    const undoCleanBtn = document.getElementById("undoCleanBtn");
+    undoCleanBtn.addEventListener("click", (e) => (e.shiftKey ? undoCleanup(true) : openCleanupMenu(e.currentTarget)));
+    // one cleaned area: the button undoes it at once, so pointing at the button shows which one (several: the list does)
+    undoCleanBtn.addEventListener("mouseenter", () => {
+        const only = (state.cleanups || []).length === 1 ? state.cleanups[0] : null;
+        if (only && !document.getElementById("cleanupMenu")) markCleanup(only.box, only.shape, only.points);
+    });
+    undoCleanBtn.addEventListener("mouseleave", () => { if (!document.getElementById("cleanupMenu")) markCleanup(null); });
     document.getElementById("orderSelect").addEventListener("change", applyAutoOrder);
     el.imageCanvas.addEventListener("mousedown", onDrawStart);
     document.getElementById("prevPageBtn").addEventListener("click", () => goToAdjacentPage(-1));
@@ -529,6 +536,7 @@ function unlockTools() {
         b.title = b.dataset.runLocked;
         delete b.dataset.runLocked;
     });
+    renderCleanupButton();                           // Undo clean: disabled again when the page has no cleaned area
 }
 
 function prefetchNextPage() {
@@ -1556,6 +1564,7 @@ function renderBubbleDetail() {
                 <label>${_h("Original text")}</label>
                 <span style="display:flex; gap:6px;">
                     ${textFixed ? `<button id="undoCleanupBtn" class="copy-btn" title="${_h("Put the raw OCR string back (the automatic cleanup was wrong)")}">${_h("Use raw OCR")}</button>` : ""}
+                    <button id="copySourceBtn" class="copy-btn icon-copy" ${own ? "disabled" : ""} aria-label="${_h("Copy the original text")}" title="${_h("Copy the original text to the clipboard - e.g. to translate it yourself in an AI chat when no key works. Shift+click: the whole page (every bubble that is not skipped, numbered).")}"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg></button>
                     <button id="googleTranslateBtn" class="copy-btn" ${own ? "disabled" : ""} title="${_h("Open this text in Google Translate in the browser - a second opinion to compare. Needs internet; the text goes to Google. Nothing is saved here.")}">Google &#8599;</button>
                     <button id="editSourceBtn" class="copy-btn" ${own ? "disabled" : ""} title="${_h("Fix an OCR mistake in the source text")}">${_h("Edit")}</button>
                 </span>
@@ -1595,8 +1604,8 @@ function renderBubbleDetail() {
             <button id="retranslateBubbleBtn" data-needs-keys ${isSkipped || translating || own ? "disabled" : ""} title="${own ? _h("Your own text - there is nothing to translate") : _h("Translate only this bubble again (neighbours are sent as context; memory + glossary apply)")}">${translating ? _h("Translating...") : _h("Retranslate bubble")}</button>
             <button id="reocrBubbleBtn" data-needs-ocr ${own ? "disabled" : ""} title="${_h("Read this bubble again as ONE crop of its whole interior - finds lines the page pass missed. The previous text stays available under 'Use raw OCR'.")}">${_h("Re-OCR bubble")}</button>
             <button id="reocrAreaBtn" data-needs-ocr ${own ? "disabled" : ""} title="${_h("Draw the area by hand - for a bubble whose detected box misses a line (e.g. text below the box). That exact area is read.")}">${_h("Set area & re-OCR")}</button>
-            <button id="moveUpBtn" ${isFirst ? "disabled" : ""} title="${_h("Move this bubble one place earlier in the reading order")}">${_h("Move up")}</button>
-            <button id="moveDownBtn" ${isLast ? "disabled" : ""} title="${_h("Move this bubble one place later in the reading order")}">${_h("Move down")}</button>
+            <button id="moveUpBtn" ${isFirst ? "disabled" : ""} title="${_h("Moves this bubble one place up the bubble list = it is read and translated one place earlier (its number goes down by one). Its place on the page does not change.")}">${_h("Move bubble up the list")}</button>
+            <button id="moveDownBtn" ${isLast ? "disabled" : ""} title="${_h("Moves this bubble one place down the bubble list = it is read and translated one place later (its number goes up by one). Its place on the page does not change.")}">${_h("Move bubble down the list")}</button>
             <button id="mergePrevBtn" ${isFirst || own ? "disabled" : ""} title="${_h("Join this bubble with the one above it (the OCR cut one speech bubble into pieces)")}">${_h("Merge with ↑")}</button>
             <button id="mergeNextBtn" ${isLast || own ? "disabled" : ""} title="${_h("Join this bubble with the one below it")}">${_h("Merge with ↓")}</button>
             <button id="splitBtn" ${canSplit ? "" : "disabled"} title="${canSplit ? _h("The OCR glued two bubbles (or map labels) together: pick the lines of the new bubble on the page. The translation is divided too - no new translation unless asked") : _h("Only for a bubble with at least two text lines")}">${_h("Split...")}</button>
@@ -1635,6 +1644,7 @@ function renderBubbleDetail() {
     });
     document.getElementById("cancelSourceBtn").addEventListener("click", () => sourceEdit.classList.add("hidden"));
     document.getElementById("googleTranslateBtn").addEventListener("click", () => openGoogleTranslate(bubble.text));
+    document.getElementById("copySourceBtn").addEventListener("click", (e) => copySourceText(e.shiftKey ? null : bubble));
     document.getElementById("saveSourceBtn").addEventListener("click", () => saveSourceText(document.getElementById("sourceInput").value));
     document.getElementById("undoCleanupBtn")?.addEventListener("click", () => saveSourceText(bubble.text_raw));
     document.getElementById("staleRetranslateBtn")?.addEventListener("click", () => retranslateCurrentBubble(true));
@@ -1932,6 +1942,45 @@ async function setAutoErase(on) {
  * In a browser this is a new tab; in the app's own window (backend/app_window.py) every link to another site -
  * this one, target="_blank", window.open - is sent to the system browser.
  */
+/**
+ * The copy icon next to "Original text": a fallback when no key translates (asked by the user 29.11.2026) - paste
+ * into any AI chat, type the answer back. bubble null (Shift+click) = every bubble of the page that is translated
+ * (not skipped, not the user's own text), numbered like the list, so the answers can be matched back.
+ */
+async function copySourceText(bubble) {
+    let text;
+    if (bubble) {
+        text = bubble.text || "";
+    } else {
+        text = state.bubbles.map((b, i) => (b.skip || b.own_text || !(b.text || "").trim() ? null : `${i + 1}. ${b.text.trim()}`))
+            .filter(Boolean).join("\n");
+    }
+    if (!text.trim()) { showToast(_("Nothing to copy"), 1800); return; }
+    if (await copyToClipboard(text)) {
+        showToast(bubble ? _("Original text copied") : _n(text.split("\n").length, "{n} bubble of this page copied", "{n} bubbles of this page copied"), 1800);
+    } else {
+        showToast(_("The clipboard is blocked - select the text and press Ctrl+C"), 4000);
+    }
+}
+
+/** navigator.clipboard, or the old hidden-textarea copy when the browser / app window refuses it. -> copied? */
+async function copyToClipboard(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch { /* not allowed here - try the old way */ }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    Object.assign(area.style, { position: "fixed", left: "-9999px", top: "0" });
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    area.remove();
+    return ok;
+}
+
 function openGoogleTranslate(text) {
     const { source, target } = state.langs || { source: "en", target: "pl" };
     const url = `https://translate.google.com/?sl=${encodeURIComponent(source)}&tl=${encodeURIComponent(target)}`
@@ -2006,7 +2055,7 @@ async function applyAutoOrder() {
         const question = choice === "chapter"
             ? _("Sort every processed page of this chapter: {order}?", { order })
             : _("Sort every processed page of the WHOLE project: {order}?", { order });
-        if (!(await askOk(`${question}\n\n${_("Manual Move up / down changes on those pages are replaced. Translations are not changed.")}`, { ok: _("Sort") }))) return;
+        if (!(await askOk(`${question}\n\n${_("Bubbles moved up / down the list by hand on those pages are put in the new order too. Translations are not changed.")}`, { ok: _("Sort") }))) return;
         try {
             const { pages } = await api.pages.reorderBubbles(pageId, { auto: state.bubbleOrder, scope: choice });
             await reloadBubbles(keep);
@@ -2045,6 +2094,7 @@ async function applyAutoOrder() {
  */
 function setDrawMode(mode, targetId = null) {
     if (mode) stopTrim();               // one way of clicking on the page at a time
+    if (mode !== "clean") cancelPolygon(true);
     state.drawMode = mode;
     state.drawTarget = mode === "reocr" ? targetId : null;
     el.imageCanvas.classList.toggle("draw-mode", !!mode);
@@ -2052,7 +2102,9 @@ function setDrawMode(mode, targetId = null) {
     document.getElementById("cleanAreaBtn").classList.toggle("primary", mode === "clean");
     const hints = {
         reocr: _("Drag a rectangle around ALL the text of this bubble (Esc cancels)"),
-        clean: currentCleanTool().hint,
+        clean: cleanShape() === "polygon"
+            ? _("{tool}: click the corners of the area one by one - double-click, Enter or a click on the first corner closes it (Backspace: one corner back, Esc cancels)", { tool: currentCleanTool().label })
+            : currentCleanTool().hint,
         add: _("Drag a rectangle over the text - or over an empty spot for your own text (Esc cancels)"),
     };
     if (mode) showToast(hints[mode] || _("Drag a rectangle over the text (Esc cancels)"), 3500);
@@ -2085,11 +2137,17 @@ const CLEAN_TOOLS = {
 // how an "Erase text" area was filled (POST /pages/{id}/cleanups -> "filled"), for the message
 const FILLED_WITH = { colour: _("background colour"), tone: _("screentone continued"), ai: _("AI model"), telea: _("filled from around") };
 const CLEAN_TOOL_KEY = "okt-clean-tool";
-const CLEAN_SHAPE_KEY = "okt-clean-shape";   // "rect" | "ellipse": the area of every clean tool (oval / spiky bubbles)
+// "rect" | "ellipse" | "polygon": the area of every clean tool (ellipse: oval / spiky bubbles; polygon: clicked corner
+// by corner - slanted watermark bands)
+const CLEAN_SHAPE_KEY = "okt-clean-shape";
+const SHAPE_ICONS = { rect: "▭", ellipse: "◯", polygon: "⬠" };
 let lamaInstalled = false;
 
 function cleanShape() {
-    try { return localStorage.getItem(CLEAN_SHAPE_KEY) === "ellipse" ? "ellipse" : "rect"; } catch { return "rect"; }
+    try {
+        const shape = localStorage.getItem(CLEAN_SHAPE_KEY);
+        return shape === "ellipse" || shape === "polygon" ? shape : "rect";
+    } catch { return "rect"; }
 }
 
 function currentCleanTool() {
@@ -2103,9 +2161,15 @@ function currentCleanTool() {
 function renderCleanTool() {
     const tool = currentCleanTool();
     const btn = document.getElementById("cleanAreaBtn");
-    const ellipse = cleanShape() === "ellipse";
-    btn.textContent = `${tool.label} ${ellipse ? "◯" : "▭"}`;      // the shape always shows (it used to only for the ellipse)
-    btn.title = `${tool.desc} ${ellipse ? _("Shape: ellipse - only the oval inside the dragged box.") : _("Shape: rectangle.")} `
+    const shape = cleanShape();
+    const icon = SHAPE_ICONS[shape];      // the shape always shows (it used to only for the ellipse)
+    // every tool's label stacked in one cell: the button keeps the width of the longest one, so picking another tool
+    // does not move the buttons after it / wrap the toolbar at another place (css .label-stack)
+    btn.innerHTML = `<span class="label-stack">${Object.entries(CLEAN_TOOLS).map(([id, t]) =>
+        `<span${id === tool.id ? ` class="on"` : ` aria-hidden="true"`}>${escapeHtml(`${t.label} ${icon}`)}</span>`).join("")}</span>`;
+    const shapeTip = { rect: _("Shape: rectangle."), ellipse: _("Shape: ellipse - only the oval inside the dragged box."),
+                       polygon: _("Shape: polygon - click its corners one by one.") }[shape];
+    btn.title = `${tool.desc} ${shapeTip} `
         + _("Kept by Rebuild image and Re-OCR. The arrow next to it: other clean tools and the shape. (Esc cancels)");
 }
 
@@ -2131,6 +2195,7 @@ function openCleanToolMenu(anchor) {
             <div class="segmented" role="radiogroup" aria-label="${_h("Shape of the area")}">
                 <button type="button" data-shape="rect" class="${cleanShape() === "rect" ? "selected" : ""}" title="${_h("The whole dragged rectangle")}">▭ ${_h("Rectangle")}</button>
                 <button type="button" data-shape="ellipse" class="${cleanShape() === "ellipse" ? "selected" : ""}" title="${_h("Only the oval inside the dragged rectangle - for oval or spiky bubbles, where the corners of a rectangle would paint over the outline")}">◯ ${_h("Ellipse")}</button>
+                <button type="button" data-shape="polygon" class="${cleanShape() === "polygon" ? "selected" : ""}" title="${_h("Click the corners of the area one by one - for a slanted watermark band, where a rectangle around it would take as much of the drawing. Double-click, Enter or a click on the first corner closes it.")}">${SHAPE_ICONS.polygon} ${_h("Polygon")}</button>
             </div></div>`
         + `<div class="cleanup-menu-head">${_h("Clean tools - the button keeps the one picked here")}</div>`
         + ids.map((id) => `<button type="button" role="menuitem" data-tool="${id}"><span class="tool-check">${id === current ? "✓" : ""}</span>`
@@ -2158,21 +2223,47 @@ function openCleanToolMenu(anchor) {
 
 /* ------------------------------ manual cleanup of leftover traces ------------------------------ */
 
+/**
+ * Always there (disabled with nothing to undo) and always as wide as its longest label: it used to appear with the
+ * first cleaned area and grow with "(2) ▾", so the toolbar wrapped at another button on every page - Original jumped
+ * between the 1st and the 2nd row (user 29.11.2026). The labels are stacked in one grid cell (css .label-stack).
+ */
 function renderCleanupButton() {
     const btn = document.getElementById("undoCleanBtn");
     const n = (state.cleanups || []).length;
-    btn.classList.toggle("hidden", !n);
-    btn.textContent = n > 1 ? _("Undo clean ({n}) ▾", { n }) : _("Undo clean");
+    if (!btn.dataset.runLocked) btn.disabled = !n;
+    const longest = _("Undo clean ({n}) ▾", { n: 88 });
+    const shown = n > 1 ? _("Undo clean ({n}) ▾", { n }) : _("Undo clean");
+    btn.innerHTML = `<span class="label-stack"><span class="on">${escapeHtml(shown)}</span><span aria-hidden="true">${escapeHtml(longest)}</span></span>`;
 }
 
-async function cleanArea(box) {
+/** Outline a cleaned area on the page (pointing at it in the Undo clean list / at the button with one area); null = none.
+ *  points: the corners of a "polygon" area (image pixels) - drawn as that shape over its box. */
+function markCleanup(box, shape, points = null) {
+    el.imageCanvas.querySelectorAll(".cleanup-mark").forEach((m) => m.remove());
+    if (!box) return;
+    const s = state.baseScale * state.zoomFactor;
+    const m = document.createElement("div");
+    const x0 = Math.min(box[0], box[2]), y0 = Math.min(box[1], box[3]);
+    const w = Math.abs(box[2] - box[0]), h = Math.abs(box[3] - box[1]);
+    const poly = shape === "polygon" && Array.isArray(points) && points.length >= 3;
+    m.className = `cleanup-mark${shape === "ellipse" ? " ellipse" : ""}${poly ? " polygon" : ""}`;
+    Object.assign(m.style, { left: `${x0 * s}px`, top: `${y0 * s}px`, width: `${w * s}px`, height: `${h * s}px` });
+    if (poly) {
+        m.innerHTML = `<svg viewBox="0 0 ${w * s} ${h * s}" width="${w * s}" height="${h * s}" aria-hidden="true">`
+            + `<polygon points="${points.map(([x, y]) => `${(x - x0) * s},${(y - y0) * s}`).join(" ")}"/></svg>`;
+    }
+    el.imageCanvas.appendChild(m);
+}
+
+async function cleanArea(box, points = null) {
     const tool = currentCleanTool();
     showToast(tool.id === "redraw" ? _("Redrawing the area (AI, a few seconds)...")
         : tool.id === "text_ai" ? _("Erasing the letters (AI, a few seconds)...")
         : tool.id === "text" ? (lamaInstalled ? _("Erasing the letters (over a drawing the AI needs a few seconds)...") : _("Erasing the letters..."))
         : _("Cleaning the area..."), 60000);
     try {
-        const result = await api.pages.addCleanup(pageId, box, tool.id, cleanShape());
+        const result = await api.pages.addCleanup(pageId, box, tool.id, points ? "polygon" : cleanShape() === "ellipse" ? "ellipse" : "rect", points);
         state.cleanups = result.cleanups;
         renderCleanupButton();
         refreshPageImage();
@@ -2206,7 +2297,8 @@ async function undoCleanup(all, index = null) {
  */
 function openCleanupMenu(anchor) {
     const n = (state.cleanups || []).length;
-    if (n <= 1) { undoCleanup(false); return; }
+    if (!n) return;
+    if (n === 1) { markCleanup(null); undoCleanup(false); return; }
     document.getElementById("cleanupMenu")?.remove();
     const menu = document.createElement("div");
     menu.id = "cleanupMenu";
@@ -2214,26 +2306,17 @@ function openCleanupMenu(anchor) {
     const size = (b) => `${Math.round(Math.abs(b[2] - b[0]))} x ${Math.round(Math.abs(b[3] - b[1]))} px`;
     menu.innerHTML = `<div class="cleanup-menu-head">${_h("Cleaned areas - point at one to see it, click to undo it")}</div>`
         + state.cleanups.map((c, i) => ({ c, i })).reverse().map(({ c, i }) =>
-            `<button type="button" data-i="${i}">#${i + 1}${i === n - 1 ? ` ${_h("(last)")}` : ""} <span class="text-muted">${escapeHtml(CLEAN_TOOLS[c.mode]?.short || _("Clean"))}${c.shape === "ellipse" ? " ◯" : ""} · ${size(c.box)}</span></button>`).join("")
+            `<button type="button" data-i="${i}">#${i + 1}${i === n - 1 ? ` ${_h("(last)")}` : ""} <span class="text-muted">${escapeHtml(CLEAN_TOOLS[c.mode]?.short || _("Clean"))}${SHAPE_ICONS[c.shape] && c.shape !== "rect" ? ` ${SHAPE_ICONS[c.shape]}` : ""} · ${size(c.box)}</span></button>`).join("")
         + `<button type="button" data-all="1" class="danger">${escapeHtml(_n(n, "Undo all {n}", "Undo all {n}"))}</button>`;
     document.body.appendChild(menu);
     const r = anchor.getBoundingClientRect();
     Object.assign(menu.style, { left: `${r.left}px`, top: `${r.bottom + 4}px` });
-    const mark = (box, shape) => {
-        el.imageCanvas.querySelectorAll(".cleanup-mark").forEach((m) => m.remove());
-        if (!box) return;
-        const s = state.baseScale * state.zoomFactor;
-        const m = document.createElement("div");
-        m.className = `cleanup-mark${shape === "ellipse" ? " ellipse" : ""}`;
-        Object.assign(m.style, { left: `${Math.min(box[0], box[2]) * s}px`, top: `${Math.min(box[1], box[3]) * s}px`,
-                                 width: `${Math.abs(box[2] - box[0]) * s}px`, height: `${Math.abs(box[3] - box[1]) * s}px` });
-        el.imageCanvas.appendChild(m);
-    };
+    const mark = markCleanup;
     const close = () => { menu.remove(); mark(null); document.removeEventListener("mousedown", outside, true); };
     const outside = (e) => { if (!menu.contains(e.target)) close(); };
     menu.querySelectorAll("button[data-i]").forEach((b) => {
-        const { box, shape } = state.cleanups[parseInt(b.dataset.i, 10)];
-        b.addEventListener("mouseenter", () => mark(box, shape));
+        const { box, shape, points } = state.cleanups[parseInt(b.dataset.i, 10)];
+        b.addEventListener("mouseenter", () => mark(box, shape, points));
         b.addEventListener("mouseleave", () => mark(null));
         b.addEventListener("click", () => { close(); undoCleanup(false, parseInt(b.dataset.i, 10)); });
     });
@@ -2245,6 +2328,7 @@ function onDrawStart(event) {
     if (isSplitting() && !state.drawMode) { splitDragStart(event); return; }    // a box around several lines
     if (!state.drawMode || event.button !== 0) return;
     const mode = state.drawMode;
+    if (mode === "clean" && cleanShape() === "polygon") { polygonClick(event); return; }   // corners, not a drag
     const targetId = state.drawTarget;
     event.preventDefault();
     const canvasRect = el.imageCanvas.getBoundingClientRect();
@@ -2263,9 +2347,23 @@ function onDrawStart(event) {
         const g = geometry(e);
         Object.assign(rectEl.style, { left: `${g.left}px`, top: `${g.top}px`, width: `${g.width}px`, height: `${g.height}px` });
     };
-    const onUp = async (e) => {
+    const stop = () => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("keydown", onKey, true);
+    };
+    // Esc with the mouse button still held = nothing happens on release (it used to clean / read the area anyway)
+    const onKey = (e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        stop();
+        rectEl.remove();
+        setDrawMode(false);
+        showToast(_("Cancelled"), 1500);
+    };
+    const onUp = async (e) => {
+        stop();
         const g = geometry(e);
         rectEl.remove();
         setDrawMode(false);
@@ -2320,6 +2418,100 @@ function onDrawStart(event) {
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("keydown", onKey, true);
+}
+
+/* ------------------------------ polygon clean area (shape "polygon", asked by the user 29.11.2026) ------------------------------ */
+// A slanted watermark band across a panel: any rectangle around it takes as much of the drawing as of the band. The
+// corners are clicked one by one (image pixels, so zooming meanwhile does not move them); double-click, Enter or a
+// click on the first corner closes it, Backspace takes the last corner back, Esc cancels. Backend: shape "polygon".
+const POLYGON_MAX = 64;          // = utils.inpainting.CLEANUP_POLYGON_MAX
+const POLYGON_CLOSE_PX = 9;      // a click this close (screen px) to the first corner closes the shape
+let poly = null;                 // {points: [[x, y], ...], hover: [x, y], svg} while one is clicked
+
+function polygonPoint(event) {
+    const r = el.imageCanvas.getBoundingClientRect();
+    const s = state.baseScale * state.zoomFactor;
+    return [Math.max(0, Math.min(event.clientX - r.left, r.width)) / s, Math.max(0, Math.min(event.clientY - r.top, r.height)) / s];
+}
+
+function polygonClick(event) {
+    event.preventDefault();
+    const p = polygonPoint(event);
+    if (!poly) {
+        poly = { points: [p], hover: p, svg: document.createElementNS("http://www.w3.org/2000/svg", "svg") };
+        poly.svg.classList.add("draw-polygon");
+        el.imageCanvas.appendChild(poly.svg);
+        window.addEventListener("mousemove", polygonMove);
+        window.addEventListener("keydown", polygonKey, true);
+        el.imageCanvas.addEventListener("dblclick", polygonDoubleClick);
+        renderPolygon();
+        return;
+    }
+    const s = state.baseScale * state.zoomFactor;
+    const near = (a, px) => Math.hypot((p[0] - a[0]) * s, (p[1] - a[1]) * s) <= px;
+    if (poly.points.length >= 3 && near(poly.points[0], POLYGON_CLOSE_PX)) { finishPolygon(); return; }
+    if (near(poly.points[poly.points.length - 1], 3)) return;      // the second click of a double-click
+    poly.points.push(p);
+    if (poly.points.length >= POLYGON_MAX) { finishPolygon(); return; }
+    renderPolygon();
+}
+
+function polygonMove(event) {
+    if (!poly) return;
+    poly.hover = polygonPoint(event);
+    renderPolygon();
+}
+
+function polygonDoubleClick(event) {
+    if (!poly) return;
+    event.preventDefault();
+    finishPolygon();
+}
+
+function polygonKey(event) {
+    if (!poly || !["Escape", "Enter", "Backspace"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Enter") { finishPolygon(); return; }
+    if (event.key === "Backspace" && poly.points.length > 1) { poly.points.pop(); renderPolygon(); return; }
+    cancelPolygon();
+    setDrawMode(false);
+    showToast(_("Cancelled"), 1500);
+}
+
+function renderPolygon() {
+    const s = state.baseScale * state.zoomFactor;
+    const w = el.imageCanvas.clientWidth, h = el.imageCanvas.clientHeight;
+    poly.svg.setAttribute("width", w);
+    poly.svg.setAttribute("height", h);
+    poly.svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const at = ([x, y]) => `${x * s},${y * s}`;
+    poly.svg.innerHTML = `<polygon points="${[...poly.points, poly.hover].map(at).join(" ")}"/>`
+        + poly.points.map(([x, y], i) => `<circle class="${i === 0 ? "first" : ""}" cx="${x * s}" cy="${y * s}" r="${i === 0 ? 5 : 3}"/>`).join("");
+}
+
+/** Drop the shape being clicked (also when another draw mode starts or the clean mode ends). */
+function cancelPolygon() {
+    if (!poly) return;
+    poly.svg.remove();
+    window.removeEventListener("mousemove", polygonMove);
+    window.removeEventListener("keydown", polygonKey, true);
+    el.imageCanvas.removeEventListener("dblclick", polygonDoubleClick);
+    poly = null;
+}
+
+function finishPolygon() {
+    const points = poly.points.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
+    cancelPolygon();
+    setDrawMode(false);
+    const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+    const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    if (points.length < 3 || box[2] - box[0] < 3 || box[3] - box[1] < 3) {
+        showToast(_("A polygon needs at least 3 corners around an area - nothing was cleaned"), 3000);
+        return;
+    }
+    cleanArea(box, points);
 }
 
 /**

@@ -53,6 +53,7 @@ PAPER_MAX_SPECKS = 0.012        # ... and at most this share of it in tiny dark 
 SPECK_MAX_AREA = 12             # a dark piece this small (px) is a screentone dot, not line art
 ART_GAP_PX = 3                  # paper fill stops this far from non-text ink; TELEA blends the last pixels
 CLEANUP_PLAIN_STD = 12          # a manual cleanup area whose border varies less than this is painted flat
+CLEANUP_RING_PX = 3             # ... its border = the ring this wide just outside it (its colour is read there)
 CLEANUP_MARK_DELTA = 30         # "Clean area": a pixel this much lighter / darker than the area's background is a mark
 RIM_LIGHT_GRAY = 200            # stroked lettering (see _light_rim): a rim pixel is at least this light ...
 RIM_RING_SHARE = 0.8            # ... a ring around the letters belongs to the rim when this share of it is light ...
@@ -448,8 +449,20 @@ def _speck_share(gray: np.ndarray, area: np.ndarray) -> float:
 
 CLEANUP_MODES = ("clean", "fill", "redraw", "text", "text_ai")
 TEXT_MODES = ("text", "text_ai")   # "Erase text" (each hole filled the best way found) / "Erase text (AI)" (the model)
-CLEANUP_SHAPES = ("rect", "ellipse")
+CLEANUP_SHAPES = ("rect", "ellipse", "polygon")
+CLEANUP_POLYGON_MAX = 64        # corners of a "polygon" clean area (the editor's free shape for slanted watermarks)
 TEXT_ERASE_GROW = 2             # "Erase text": extra 3x3 dilations of the letter mask (the model needs the whole halo)
+TEXT_COLOUR_K = 4               # "Erase text" by colour (_colour_letters): colours of the ground around the line ...
+TEXT_COLOUR_MIN_SHARE = 0.12    # ... each one at least this share of it (less = something else next to the line) ...
+TEXT_COLOUR_RING = 0.25         # ... the ground sampled up to this share of the line height from the line box ...
+TEXT_COLOUR_RING_MIN = 7        # ... and at least this many px (from 4 px: the first 3 are the letters' own edges)
+TEXT_COLOUR_LIGHTER = 25.0      # ... only letters this much lighter (8-bit Lab L, median) than the ground are taken ...
+TEXT_GLOW_GROUND_MAX = 100.0    # ... with their glow (GLOW_REACH / GLOW_DELTA) when the ground is darker than this (L)
+TEXT_PLAIN_SIDES = 8            # "Erase text" paints a hole flat only when no side of its ring is this much lighter (gray)
+TEXT_COLOUR_FAR = 45.0          # ... a pixel of the line this far (8-bit Lab) from all of them is a letter pixel ...
+TEXT_COLOUR_MIN_FILL = 0.15     # ... such pixels fill at least this share of the line box (else: specks, a glow edge) ...
+TEXT_COLOUR_MAX_FILL = 0.7      # ... and at most this share (more: a light sign / plate the dark letters sit on) ...
+TEXT_COLOUR_ADD = 0.85          # ... and when the gray-level letters cover less than this share of them, they are added
 FLAT_WINDOW = 11                # mixed ground: a pixel whose 11 x 11 neighbourhood varies less than ...
 FLAT_STD = 5.0                  # ... this (gray levels) lies in a FLAT area - solid black, clean paper; a tone varies more
 FLAT_TOL = 40                   # ... the pixels at its edge count as flat while this close to its colour
@@ -465,11 +478,25 @@ TONE_RING_PX = 12               # ... measured on this band of untouched pixels 
 TONE_HOLE_GROW = 3              # ... the copied area is grown this much: a repeated pattern hides it, a halo would not
 
 class Redraw:
-    """A cleanup area for the AI redraw (services/lama_service.py), done by inpaint() after everything else."""
+    """A cleanup area for the AI redraw (services/lama_service.py), done by inpaint() after the automatic pass."""
 
     def __init__(self, box, shape: np.ndarray | None = None):
         self.box = box
         self.shape = shape      # bool mask of the box (an ellipse) or None = the whole rectangle
+
+
+class Area:
+    """
+    A "Clean area" / "Fill with background" area drawn over (or right next to) an area that inpaint() handles after
+    the automatic pass (Redraw / TextErase / an earlier Area): it is measured and painted in its turn, on the page as
+    cleaned so far (_apply_area) - not on the original, before the areas made earlier.
+    """
+
+    def __init__(self, box, inside: np.ndarray, mode: str, ellipse: bool):
+        self.box = box
+        self.inside = inside    # bool mask of the box: the drawn shape
+        self.mode = mode        # "clean" | "fill"
+        self.ellipse = ellipse
 
 
 class TextErase:
@@ -505,13 +532,32 @@ def _report(item: "TextErase", method: str) -> None:
         found.setdefault(item.index, []).append(method)
 
 
-def _shape_mask(h: int, w: int, shape: str | None) -> np.ndarray:
-    """Bool mask of an h x w box: all True for a rectangle, the inscribed ellipse for "ellipse"."""
+def _shape_mask(h: int, w: int, shape: str | None, points=None, x1: int = 0, y1: int = 0) -> np.ndarray:
+    """
+    Bool mask of an h x w box at x1, y1: all True for a rectangle, the inscribed ellipse for "ellipse", the polygon
+    `points` (image coordinates) for "polygon" - all True when they do not make one (fewer than 3, not numbers).
+    """
+    if shape == "polygon":
+        poly = polygon_points(points)
+        if poly is None:
+            return np.ones((h, w), bool)
+        m = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(m, [np.round(poly - np.array([x1, y1], np.float32)).astype(np.int32)], 255)
+        return m > 0 if m.any() else np.ones((h, w), bool)
     if shape != "ellipse":
         return np.ones((h, w), bool)
     m = np.zeros((h, w), np.uint8)
     cv2.ellipse(m, (((w - 1) / 2.0, (h - 1) / 2.0), (float(w), float(h)), 0.0), 255, -1)    # RotatedRect form
     return m > 0
+
+
+def polygon_points(points) -> np.ndarray | None:
+    """[[x, y], ...] of a "polygon" clean area as an (n, 2) float32 array, or None (fewer than 3 points / not numbers)."""
+    try:
+        poly = np.array([[float(p[0]), float(p[1])] for p in points or []], np.float32)
+    except (TypeError, ValueError, IndexError):
+        return None
+    return poly if len(poly) >= 3 and np.isfinite(poly).all() else None
 
 
 def _shape_border(image: np.ndarray, x1: int, y1: int, inside: np.ndarray, r: int = 3):
@@ -550,8 +596,20 @@ def _add_cleanups(image: np.ndarray, mask: np.ndarray, flats: list, cleanups) ->
     shape "ellipse" (since 2026-11-08; absent = rectangle): only the ellipse inscribed in the box is touched, and its
     colour comes from the ring just outside the ELLIPSE - in an oval or spiky bubble the corners of a rectangle reach
     the outline (or the art beyond it), so a rectangle that is big enough for the text paints over them.
+    shape "polygon" (since 2026-11-29, "points": [[x, y], ...] in image coordinates, "box" = their bounding box): the
+    same for a shape clicked corner by corner - a slanted scanlation band across a panel, where any rectangle around
+    it takes as much of the drawing as of the band.
+
+    Order (since 2026-11-29): the areas inpaint() does after the automatic pass ("redraw", "text", "text_ai") are done in
+    the order they were made, and a "clean" / "fill" area that touches one of them made EARLIER (its box or the ring
+    its colour is read from) joins them in its turn (Area, measured on the page as cleaned so far). Before, every
+    "fill" / "clean" was painted first and an earlier AI redraw went over it - "Fill with background" drawn on the
+    leftovers of a redraw did nothing visible (and seemed to run the AI: the page rebuild redraws every AI area again).
+    A "clean" / "fill" that touches no such earlier area is measured on the original and painted with the automatic
+    pass, exactly as before (pages without such overlaps rebuild pixel for pixel the same).
     """
     ih, iw = image.shape[:2]
+    late_boxes: list = []                               # areas inpaint() does after the automatic pass, so far
     for index, c in enumerate(cleanups or []):
         try:
             x1, y1, x2, y2 = (int(round(float(v))) for v in c["box"])
@@ -562,45 +620,85 @@ def _add_cleanups(image: np.ndarray, mask: np.ndarray, flats: list, cleanups) ->
         if x2 - x1 < 2 or y2 - y1 < 2:
             continue
         mode = c.get("mode") if c.get("mode") in CLEANUP_MODES else "clean"
-        ellipse = c.get("shape") == "ellipse"
-        inside = _shape_mask(y2 - y1, x2 - x1, "ellipse" if ellipse else "rect")
+        shape = c.get("shape") if c.get("shape") in CLEANUP_SHAPES else "rect"
+        # "ellipse" = any shape but the rectangle: only its pixels change, its colour comes from the ring around IT
+        ellipse = shape != "rect"
+        inside = _shape_mask(y2 - y1, x2 - x1, shape, c.get("points"), x1, y1)
         if mode in TEXT_MODES:
             letters = _text_letters(image, mask, x1, y1, x2, y2, c.get("lines") or [], inside)
             if letters is not None:
                 flats.append(TextErase((x1, y1, x2, y2), letters, inside, ai=mode == "text_ai", index=index))
+                late_boxes.append((x1, y1, x2, y2))
             continue
         if mode == "redraw":
             from services.lama_service import installed
             if installed():
                 flats.append(Redraw((x1, y1, x2, y2), inside if ellipse else None))
+                late_boxes.append((x1, y1, x2, y2))
                 continue
             mode = "clean"
-        border, plain = (_shape_border(image, x1, y1, inside) if ellipse
-                         else _cleanup_border(image, x1, y1, x2, y2))
-        if mode == "fill":
-            colour = _common_colour(border) if border.size else (255, 255, 255)
-            flats.append((x1, y1, inside.copy(), colour))
+        if _touches_any(late_boxes, x1, y1, x2, y2):     # over what an earlier late area made: after it, on its result
+            flats.append(Area((x1, y1, x2, y2), inside, mode, ellipse))
+            late_boxes.append((x1, y1, x2, y2))
             continue
-        if plain:                                       # one plain colour all round: nothing crosses the edge - paint it all
-            flats.append((x1, y1, inside.copy(), tuple(int(v) for v in np.median(border, axis=0))))
-            continue
-        marks = _clean_marks(image, x1, y1, x2, y2)
-        if marks is None:                               # nothing mark-like found: fill it from the surroundings as before
-            mask[y1:y2, x1:x2][inside] = 255
-            continue
-        erase, colour = marks
-        erase = erase & inside
-        if colour is not None:
-            flats.append((x1, y1, erase, colour))
-        else:
-            mask[y1:y2, x1:x2][erase] = 255
+        paints, telea = _area_plan(image, x1, y1, x2, y2, inside, mode, ellipse)
+        flats.extend(paints)
+        if telea is not None:
+            mask[y1:y2, x1:x2][telea] = 255
+
+
+def _touches_any(boxes: list, x1: int, y1: int, x2: int, y2: int) -> bool:
+    """The area x1..x2, y1..y2 or the CLEANUP_RING_PX ring its colour is read from overlaps one of `boxes`."""
+    r = CLEANUP_RING_PX
+    return any(x1 - r < bx2 and bx1 < x2 + r and y1 - r < by2 and by1 < y2 + r for bx1, by1, bx2, by2 in boxes)
+
+
+def _area_plan(image: np.ndarray, x1: int, y1: int, x2: int, y2: int, inside: np.ndarray, mode: str, ellipse: bool):
+    """
+    What a "clean" / "fill" area (see _add_cleanups) does to `image`, measured on it:
+    ([(x, y, bool region, BGR colour), ...] to paint, bool ROI of the box to fill from around (TELEA) or None).
+    """
+    border, plain = (_shape_border(image, x1, y1, inside, CLEANUP_RING_PX) if ellipse
+                     else _cleanup_border(image, x1, y1, x2, y2, CLEANUP_RING_PX))
+    if mode == "fill":
+        colour = _common_colour(border) if border.size else (255, 255, 255)
+        return [(x1, y1, inside.copy(), colour)], None
+    if plain:                                           # one plain colour all round: nothing crosses the edge - paint it all
+        return [(x1, y1, inside.copy(), tuple(int(v) for v in np.median(border, axis=0)))], None
+    marks = _clean_marks(image, x1, y1, x2, y2)
+    if marks is None:                                   # nothing mark-like found: fill it from the surroundings as before
+        return [], inside.copy()
+    erase, colour = marks
+    erase = erase & inside
+    if colour is not None:
+        return [(x1, y1, erase, colour)], None
+    return [], erase
+
+
+def _apply_area(out: np.ndarray, item: "Area") -> np.ndarray:
+    """A deferred "clean" / "fill" area (Area): measured on the page as cleaned so far and painted on it."""
+    x1, y1, x2, y2 = item.box
+    paints, telea = _area_plan(out, x1, y1, x2, y2, item.inside, item.mode, item.ellipse)
+    for fx, fy, region, colour in paints:
+        h, w = region.shape
+        out[fy:fy + h, fx:fx + w][region] = colour
+    if telea is not None and telea.any():
+        ih, iw = out.shape[:2]
+        cx1, cy1, cx2, cy2 = max(0, x1 - 8), max(0, y1 - 8), min(iw, x2 + 8), min(ih, y2 + 8)
+        m = np.zeros((cy2 - cy1, cx2 - cx1), np.uint8)
+        m[y1 - cy1:y2 - cy1, x1 - cx1:x2 - cx1][telea] = 255
+        out[cy1:cy2, cx1:cx2] = cv2.inpaint(out[cy1:cy2, cx1:cx2], m, 5, cv2.INPAINT_TELEA)
+    return out
 
 
 def _text_letters(image: np.ndarray, mask: np.ndarray, x1: int, y1: int, x2: int, y2: int, lines, inside: np.ndarray):
     """
     "Erase text": bool ROI (y2-y1 x x2-x1) of the letters of `lines` (polygons, image coordinates) inside the area -
-    glyph_mask of each line plus _stroke_letters (letters glued to a fine screentone), the plain polygon where neither
-    finds anything (e.g. light letters on a dark box), grown by TEXT_ERASE_GROW, plus the pixels the automatic pass
+    glyph_mask of each line plus _stroke_letters (letters glued to a fine screentone), plus the light letters found by
+    colour (_colour_letters) when those two miss many of them (they took the ground between the letters - white
+    letters on a red banner, glowing ones on a dark grid; never instead of them: a weak colour mask lost letters the
+    gray level had), the plain polygon where nothing is found (e.g. light letters on a dark box), grown by
+    TEXT_ERASE_GROW, plus the pixels the automatic pass
     already erased in the area (its TELEA smear would stay around the new fill otherwise). None when nothing is left.
     """
     h, w = y2 - y1, x2 - x1
@@ -622,6 +720,11 @@ def _text_letters(image: np.ndarray, mask: np.ndarray, x1: int, y1: int, x2: int
         if len(pts) < 3:
             continue
         found = [g for g in (glyph_mask(image, pts), _stroke_letters(image, pts)) if g is not None]
+        # light letters the gray-level pieces missed (they took the ground between them). Nothing found = the whole
+        # polygon below, as before (it holds the colour letters anyway)
+        by_colour = _colour_letters(image, pts) if found else None
+        if by_colour is not None and _covered_share(found, by_colour) < TEXT_COLOUR_ADD:
+            found.append(by_colour)
         if not found:
             cv2.fillPoly(sel, [_poly(np.array(pts, np.float32) - np.array([x1, y1], np.float32))], 255)
         for g in found:
@@ -678,6 +781,112 @@ def _stroke_letters(image: np.ndarray, box):
     if rim is not None:
         erase |= rim
     return (x0, y0), cv2.dilate(erase.astype(np.uint8) * 255, np.ones((3, 3), np.uint8), iterations=2)
+
+
+def _colour_letters(image: np.ndarray, box):
+    """
+    The LIGHT letters of one line by COLOUR, for "Erase text": the pixels of the line box whose colour the ground right
+    around the line does not have - farther than TEXT_COLOUR_FAR (8-bit Lab), or than twice the ground's own spread,
+    from every one of its TEXT_COLOUR_K main colours - when they are lighter than the ground. glyph_mask /
+    _stroke_letters select by gray level (dark ink, or light ink on a PLAIN dark ground): white letters on a red banner
+    with a fine grid (gray ~120 = "ink") gave the red gaps and counters between the letters and the red strip above
+    them - those were erased, the letters stayed (Should I Make You a Nuclear Weapon, Chapter_1/page_004 "TERRORIST
+    ATTACK AT ADD"); glowing white letters on a dark teal grid kept half of them ("PRODUCED BY", page_002). The texture
+    of the ground (grid lines, dots) is one of its colours, so it is not taken. Deterministic (a rebuild of the page
+    must give the same pixels).
+    :return: ((x0, y0), uint8 mask ROI, bool ROI of the odd pixels themselves) or None (no colour image, too little
+    ground around the line, nothing odd in it, the odd pixels are not lighter than the ground).
+    """
+    if image.ndim != 3 or image.shape[2] != 3:
+        return None
+    ih, iw = image.shape[:2]
+    bx1, by1, bx2, by2 = _bbox(box)
+    bw, bh = max(1.0, bx2 - bx1), max(1.0, by2 - by1)
+    # the ground = a THIN ring right around the line: a banner is hardly taller than its text, and a wider ring took the
+    # page beyond it (light peach, close to the white letters) as a ground colour
+    reach = max(TEXT_COLOUR_RING_MIN, int(TEXT_COLOUR_RING * bh))
+    e = reach + 2
+    x0, y0 = max(0, int(bx1) - e), max(0, int(by1) - e)
+    x1, y1 = min(iw, int(bx2) + e + 1), min(ih, int(by2) + e + 1)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    crop = image[y0:y1, x0:x1]
+    box_roi = np.zeros(crop.shape[:2], np.uint8)
+    cv2.fillPoly(box_roi, [_poly(np.array(box, np.float32) - np.array([x0, y0], np.float32))], 255)
+    grown = cv2.dilate(box_roi, np.ones((3, 3), np.uint8), iterations=2) > 0      # letters stick out of the box a little
+    ring = ((cv2.dilate(box_roi, np.ones((2 * reach + 1,) * 2, np.uint8)) > 0)
+            & ~(cv2.dilate(box_roi, np.ones((3, 3), np.uint8), iterations=3) > 0))
+    if ring.sum() < 60:
+        return None
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB).astype(np.float32)
+    samples = lab[ring]
+    # k-means with fixed starting colours (spread over the lightness of the ground): no randomness
+    order = np.argsort(samples[:, 0], kind="stable")
+    k = min(TEXT_COLOUR_K, len(samples))
+    centres = samples[order[np.linspace(0, len(samples) - 1, k).astype(int)]].copy()
+    for _ in range(8):
+        near = np.argmin(((samples[:, None, :] - centres[None]) ** 2).sum(-1), axis=1)
+        for i in range(k):
+            members = samples[near == i]
+            if len(members):
+                centres[i] = members.mean(axis=0)
+    near = np.argmin(((samples[:, None, :] - centres[None]) ** 2).sum(-1), axis=1)
+    # a colour of only a small part of the ring is no ground: the end of a white stripe next to the banner, a letter
+    # sticking out of the box - kept, it made the white letters "ground" too
+    shares = np.bincount(near, minlength=k) / len(samples)
+    main = shares >= TEXT_COLOUR_MIN_SHARE
+    if not main.any():
+        return None
+    centres = centres[main]
+    dist = np.sqrt(((lab[:, :, None, :] - centres[None, None]) ** 2).sum(-1)).min(-1)
+    spread = float(np.percentile(dist[ring][main[near]], 90))
+    odd = (dist > max(TEXT_COLOUR_FAR, 2.0 * spread)) & grown
+    # specks (noise, a stray JPEG pixel) are no letters
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(odd.astype(np.uint8), connectivity=8)
+    keep = [i for i in range(1, n) if stats[i][4] >= max(4, min_glyph_area(bw, bh) // 4)]
+    if not keep:
+        return None
+    odd = np.isin(labels, keep)
+    filled = odd.sum() / max(1, int((box_roi > 0).sum()))
+    if filled < TEXT_COLOUR_MIN_FILL:
+        return None                                     # a few pieces: the edge of a glow, specks - not the letters
+    if filled > TEXT_COLOUR_MAX_FILL:
+        return None                                     # the whole box: a white sign under dark letters, not letters
+    # only LIGHT letters: dark ink is what glyph_mask is made for (black letters with a white outline over a tone or a
+    # drawing: the odd colours there are bits of the drawing, and taking them instead broke "NO!!" on Black Jack
+    # vol1_ofcl Chapter_3/page_009); light ones it finds only on a plain dark ground (_light_on_dark)
+    ground_lab = samples[main[near]]
+    ground_l = float(np.median(ground_lab[:, 0]))
+    if float(np.median(lab[odd][:, 0])) < ground_l + TEXT_COLOUR_LIGHTER:
+        return None
+    # their outline / anti-aliasing (a darker edge of the ground's colour family): a little around them
+    erase = odd.copy()
+    if ground_l < TEXT_GLOW_GROUND_MAX:
+        # on a DARK ground light letters glow: the halo stayed as a dark silhouette of the words ("PRODUCED BY" on
+        # page_002). Not on a lighter ground - next to a red banner the page beyond it is lighter too, but no glow
+        level = float(np.percentile(ground_lab[:, 0], 25))
+        dist = cv2.distanceTransform((~odd).astype(np.uint8), cv2.DIST_L2, 3)
+        erase |= (dist <= max(3, GLOW_REACH * bh)) & (lab[:, :, 0] > level + GLOW_DELTA)
+    mask = cv2.dilate(erase.astype(np.uint8) * 255, np.ones((3, 3), np.uint8), iterations=2)
+    return (x0, y0), mask, odd
+
+
+def _covered_share(found: list, by_colour) -> float:
+    """Share of the odd pixels of _colour_letters (its third item) that the masks in `found` cover (0 when none)."""
+    (cx, cy), _, odd = by_colour
+    total = int(odd.sum())
+    if not total or not found:
+        return 0.0
+    h, w = odd.shape
+    cover = np.zeros((h, w), bool)
+    for g in found:
+        (gx, gy), gm = g[0], g[1]
+        ox, oy = gx - cx, gy - cy
+        sy0, sx0 = max(0, oy), max(0, ox)
+        sy1, sx1 = min(h, oy + gm.shape[0]), min(w, ox + gm.shape[1])
+        if sy1 > sy0 and sx1 > sx0:
+            cover[sy0:sy1, sx0:sx1] |= gm[sy0 - oy:sy1 - oy, sx0 - ox:sx1 - ox] > 0
+    return float((cover & odd).sum()) / total
 
 
 def _shifted(a: np.ndarray, dy: int, dx: int, fill) -> np.ndarray:
@@ -930,7 +1139,7 @@ def _erase_letters(out: np.ndarray, item: "TextErase") -> np.ndarray:
         return redraw(out, item.box, hole)
     roi = out[y1:y2, x1:x2]
     ring = (cv2.dilate(hole.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) & ~hole & item.inside
-    if ring.sum() >= 30 and float(_gray(roi)[ring].std()) <= CLEANUP_PLAIN_STD:
+    if ring.sum() >= 30 and _plain_ring(_gray(roi), ring):
         roi[hole] = tuple(int(v) for v in np.median(roi[ring], axis=0))
         _report(item, "colour")
         return out
@@ -954,6 +1163,25 @@ def _erase_letters(out: np.ndarray, item: "TextErase") -> np.ndarray:
     m[y1 - cy1:y2 - cy1, x1 - cx1:x2 - cx1][hole] = 255
     out[cy1:cy2, cx1:cx2] = cv2.inpaint(out[cy1:cy2, cx1:cx2], m, 5, cv2.INPAINT_TELEA)
     return out
+
+
+def _plain_ring(gray: np.ndarray, ring: np.ndarray) -> bool:
+    """
+    The pixels around "Erase text" holes are one plain colour (paint them with it): they vary less than
+    CLEANUP_PLAIN_STD AND no side of them is lighter than the opposite one by more than TEXT_PLAIN_SIDES (median gray of
+    the upper / lower, left / right half). A dark ground lit from one side (glowing text above a glowing logo) passed
+    the first test alone and got a flat dark patch ("PRODUCED BY", Should I Make You a Nuclear Weapon ch1 p2).
+    """
+    values = gray[ring]
+    if float(values.std()) > CLEANUP_PLAIN_STD:
+        return False
+    ys, xs = np.nonzero(ring)
+    for coord in (ys, xs):
+        mid = (int(coord.min()) + int(coord.max())) / 2
+        low, high = values[coord < mid], values[coord >= mid]
+        if len(low) >= 10 and len(high) >= 10 and abs(float(np.median(low)) - float(np.median(high))) > TEXT_PLAIN_SIDES:
+            return False
+    return True
 
 
 def _cleanup_border(image: np.ndarray, x1: int, y1: int, x2: int, y2: int, r: int = 3):
@@ -1113,14 +1341,14 @@ def build_erase_mask(image: np.ndarray, boxes: list, bubbles: list | None = None
 def inpaint(image: np.ndarray, mask: np.ndarray, flats: list | None = None) -> np.ndarray:
     """
     Paint the flat regions with their bubble colour, fill everything else that is masked from its surroundings (TELEA),
-    then the user's "Redraw (AI)" and "Erase text" areas (Redraw / TextErase items in `flats`, in the order they were
-    made) - last, so they see the cleaned page.
+    then the user's "Redraw (AI)" and "Erase text" areas and the clean / fill areas drawn over them (Redraw /
+    TextErase / Area items in `flats`, in the order they were made) - last, so each sees the page as cleaned so far.
     """
     out = image.copy()
     rest = mask.copy()
     late = []
     for item in flats or []:
-        if isinstance(item, (Redraw, TextErase)):
+        if isinstance(item, (Redraw, TextErase, Area)):
             late.append(item)
             continue
         fx, fy, region, color = item
@@ -1133,11 +1361,14 @@ def inpaint(image: np.ndarray, mask: np.ndarray, flats: list | None = None) -> n
         try:
             if isinstance(item, TextErase):
                 out = _erase_letters(out, item)
+            elif isinstance(item, Area):
+                out = _apply_area(out, item)
             else:
                 from services.lama_service import redraw
                 out = redraw(out, item.box, item.shape)
         except Exception as e:                          # noqa: BLE001 - a failed area stays as cleaned so far
-            print(f"[INPAINT] {'Erase text' if isinstance(item, TextErase) else 'AI redraw'} of {item.box} failed: {e}")
+            what = {TextErase: "Erase text", Area: f"Clean area ({getattr(item, 'mode', '')})"}.get(type(item), "AI redraw")
+            print(f"[INPAINT] {what} of {item.box} failed: {e}")
     return out
 
 

@@ -846,7 +846,7 @@ def auto_order(bubbles: list[dict], mode: str = "ttb") -> list[dict]:
       ltr  rows top to bottom, inside a row left to right   (western comics, webtoon columns)
     A "row" is a group of bubbles whose centres are within ~0.8 of a bubble height of each other.
     LIMITATION: there is no panel detection. On a page whose panels are not in clean rows (a tall panel next to two
-    stacked ones) the heuristic can be wrong - use "Move up / down" in the editor to fix single bubbles.
+    stacked ones) the heuristic can be wrong - use "Move bubble up / down the list" in the editor to fix single bubbles.
     """
     if mode not in ("ttb", "rtl", "ltr") or len(bubbles) < 2:
         return list(bubbles)

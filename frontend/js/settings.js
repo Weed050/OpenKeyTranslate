@@ -932,6 +932,10 @@ const IGNORE_PRESETS = [
     { label: _("Site addresses (.com, .net ...)"), pattern: "\\b[\\w-]+\\.(?:com|net|org|gg|io)\\b",     // = the default line
       example: "READ AT MANGASITE.COM" },
     { label: _("Links with www / http"), pattern: "(?:https?://|www\\.)\\S+", example: "www.example.org/manga" },
+    // "READ ... ON / AT <site>" notices of scanlation groups - also when the OCR reads the dot as a comma
+    // (EN-THUNDERSCANS,COM: the address pattern above needs the dot)
+    { label: _("\"Read it on our site\" notices"), pattern: "\\bread\\b.{0,50}\\b(?:on|at)\\b\\W*(?:our\\s+(?:web)?site|[\\w-]+\\s?[.,]\\s?(?:com|net|org|gg|io)\\b)",
+      example: "YOU CAN READ THE CHAPTER ON: EN-SITESCANS,COM" },
     { label: "Discord / Patreon / Ko-fi", pattern: "\\b(?:discord|patreon|ko-fi|kofi)\\b", example: "JOIN OUR DISCORD" },
     { label: _("Scanlation credits"), pattern: "\\b(?:scan(?:lat(?:ion|ed))?|translat(?:ed|ion|or)|clean(?:ed|er)|typeset(?:ter)?|proofread(?:er)?|raws?)\\s*(?:by|:)",
       example: "TRANSLATED BY: TEAM X" },

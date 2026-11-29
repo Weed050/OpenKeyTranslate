@@ -43,7 +43,8 @@ from services.providers.base import NoKeyCouldTranslate, TranslationCancelled
 from services.glossary_service import load_glossary
 from utils.bubble_post import carry_over, keep_typed_bubbles
 import threading
-from utils.inpainting import CLEANUP_MODES, CLEANUP_SHAPES, TEXT_MODES, build_erase_mask, erase_report, inpaint
+from utils.inpainting import (CLEANUP_MODES, CLEANUP_POLYGON_MAX, CLEANUP_SHAPES, TEXT_MODES, build_erase_mask,
+                              erase_report, inpaint, polygon_points)
 from services.job_queue import enqueue_page_processing, is_queued_or_running, OCR_LOCK
 from utils.image_io import load_image_bgr, write_image, ImageLoadError
 
@@ -830,8 +831,9 @@ def _edit_cleanups(page_id: int, db: Session, change, op: str, **detail) -> dict
 def add_cleanup(page_id: int, payload: dict, db: Session = Depends(get_db)):
     """
     The editor's clean tools: {"box": [x1, y1, x2, y2], "mode"?: "clean" | "fill" | "redraw" | "text" | "text_ai",
-    "shape"?: "rect" | "ellipse"} (image coordinates) - a leftover trace the automatic cleaning missed. Stored in the
-    page JSON ("cleanups"; "mode" only when not "clean", "shape" only when "ellipse"), so Rebuild image and Re-OCR keep
+    "shape"?: "rect" | "ellipse" | "polygon", "points"?: [[x, y], ...] (polygon: 3..CLEANUP_POLYGON_MAX corners; the
+    box is then their bounding box)} (image coordinates) - a leftover trace the automatic cleaning missed. Stored in the
+    page JSON ("cleanups"; "mode" only when not "clean", "shape" only when not "rect"), so Rebuild image and Re-OCR keep
     it. clean = remove the marks inside (lines crossing the edge stay), fill = paint the whole area with the background
     colour, redraw = the optional AI model redraws it, text = "Erase text": only the letters inside (each hole filled
     from around: colour / screentone / the AI model on a drawing when installed), text_ai = "Erase text (AI)": the
@@ -860,26 +862,39 @@ def add_cleanup(page_id: int, payload: dict, db: Session = Depends(get_db)):
     shape = payload.get("shape") or "rect"
     if shape not in CLEANUP_SHAPES:
         raise HTTPException(status_code=400, detail=f"shape must be one of {', '.join(CLEANUP_SHAPES)}")
+    points = None
+    if shape == "polygon":
+        poly = polygon_points(payload.get("points"))
+        if poly is None or len(poly) > CLEANUP_POLYGON_MAX:
+            raise HTTPException(status_code=400, detail=f"a polygon needs 3 to {CLEANUP_POLYGON_MAX} points [x, y]")
+        points = [[round(float(x), 1), round(float(y), 1)] for x, y in poly]
+        # the box = the polygon's bounding box (whatever the client sent)
+        box = [min(p[0] for p in points), min(p[1] for p in points), max(p[0] for p in points), max(p[1] for p in points)]
+        if box[2] - box[0] < 3 or box[3] - box[1] < 3:
+            raise HTTPException(status_code=400, detail="The selected area is too small.")
     entry = {"box": box} if mode == "clean" else {"box": box, "mode": mode}
-    if shape == "ellipse":
-        entry["shape"] = "ellipse"
+    if shape != "rect":
+        entry["shape"] = shape
+    if points:
+        entry["points"] = points
     if mode in TEXT_MODES:
-        entry["lines"] = _text_lines(page_id, db, box)
+        entry["lines"] = _text_lines(page_id, db, box, points)
         if not entry["lines"]:
             raise HTTPException(status_code=422, detail="No text was found in that area - draw it over the letters, "
                                 "or use Redraw (AI) / Clean area for marks the OCR cannot read.")
     return _edit_cleanups(page_id, db, lambda cl: cl.append(entry), "cleanup_add", mode=None if mode == "clean" else mode,
-                          shape="ellipse" if shape == "ellipse" else None)
+                          shape=None if shape == "rect" else shape)
 
 
-def _text_lines(page_id: int, db: Session, box: list) -> list:
+def _text_lines(page_id: int, db: Session, box: list, points: list | None = None) -> list:
     """
     Text-line polygons for an "Erase text" area (image coordinates, 1 decimal): the page's saved OCR lines whose
-    centre lies in the area - any owner, a skipped bubble too (its letters are on the page) - or, when there are none,
-    what the OCR reads in the area now (text the page pass never saw).
+    centre lies in the area (in the polygon `points` when the area is one) - any owner, a skipped bubble too (its
+    letters are on the page) - or, when there are none, what the OCR reads in the area now (text the page pass never saw).
     """
     x1, x2 = sorted((box[0], box[2]))
     y1, y2 = sorted((box[1], box[3]))
+    contour = np.array(points, np.float32).reshape(-1, 1, 2) if points else None
 
     def inside(poly) -> bool:
         try:
@@ -887,6 +902,8 @@ def _text_lines(page_id: int, db: Session, box: list) -> list:
             cy = sum(float(p[1]) for p in poly) / len(poly)
         except (TypeError, ValueError, IndexError, ZeroDivisionError):
             return False
+        if contour is not None:
+            return cv2.pointPolygonTest(contour, (cx, cy), False) >= 0
         return x1 <= cx <= x2 and y1 <= cy <= y2
 
     def rounded(poly) -> list:
@@ -924,13 +941,52 @@ def remove_cleanups(page_id: int, all: bool = False, index: int | None = None, d
     return _edit_cleanups(page_id, db, change, "cleanup_clear" if all else "cleanup_undo", index=None if all else index)
 
 
+_SNAP_GRAY: dict = {}          # {(raw path, mtime): grey page} - only the last page; a user tries a few clicks in a row
+
+
+def _snap_gray(raw_path: str):
+    """The raw page in grey for snap_cut (cached for the next click on the same page)."""
+    key = (raw_path, os.path.getmtime(raw_path))
+    gray = _SNAP_GRAY.get(key)
+    if gray is None:
+        image = load_image_bgr(raw_path)
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        _SNAP_GRAY.clear()
+        _SNAP_GRAY[key] = gray
+    return gray
+
+
+@router.get("/{page_id}/trim/snap")
+def snap_page_trim(page_id: int, y: float, reach: int | None = None, db: Session = Depends(get_db)):
+    """
+    Where "Crop page" would cut for a click on row y (services/page_trim.snap_cut) - read only. reach = how far the cut
+    may move, in image pixels (the editor sends ~16 screen pixels at its zoom). The editor shows this row as the line
+    before the user picks "Cut off everything above / below", then sends it with snap off.
+    -> {"y": the row to cut at, "clicked": y, "height": page rows}
+    """
+    from services.page_trim import snap_cut
+    page = db.query(Page).filter(Page.id == page_id).first()
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+    try:
+        gray = _snap_gray(page_paths(page)["raw"])
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Raw image not found")
+    except ImageLoadError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    clicked = int(round(max(0.0, min(float(y), gray.shape[0] - 1.0))))
+    return {"y": snap_cut(gray, clicked, reach), "clicked": clicked, "height": int(gray.shape[0])}
+
+
 @router.post("/{page_id}/trim")
 def set_page_trim(page_id: int, payload: dict = Body(...), db: Session = Depends(get_db)):
     """
     The editor's "Crop page" (services/page_trim.py): the part of the page that is not the comic (a scanlation notice
     at the start / end of a chapter) is left out of the exports, not translated and not counted as work left.
       {"side": "above" | "below", "y": row, "snap": true}   cut everything above / below row y (original image pixels);
-                                                            snap = move the cut into a plain band close by (gutter)
+                                                            snap = move the cut into a plain band close by (gutter),
+                                                            optional "reach" (image px); the editor snaps first (GET
+                                                            trim/snap), shows that row and sends it with snap: false
       {"side": "above" | "below", "y": null}                take that side's cut back
       {"clear": true}                                       take both back
     Nothing is cut in a file: the JSON gets "trim" {top, bottom}. Bubbles whose middle is in a cut-off part are skipped
@@ -965,7 +1021,9 @@ def set_page_trim(page_id: int, payload: dict = Body(...), db: Session = Depends
         raise HTTPException(status_code=422, detail=str(e))
     height = image.shape[0]
     if not clear and y is not None and payload.get("snap", True):
-        y = snap_cut(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image, y)
+        reach = payload.get("reach")
+        reach = int(reach) if isinstance(reach, (int, float)) and not isinstance(reach, bool) else None
+        y = snap_cut(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image, y, reach)
     if not _claim(page_id):
         raise HTTPException(status_code=409, detail="This page is being processed - wait for it to finish.")
     try:

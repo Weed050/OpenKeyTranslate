@@ -25,13 +25,23 @@ it is, so the cut can be moved or taken back at any time and nothing else in the
     in image coordinates.
 
 snap_cut(): a click on a zoomed-out webtoon strip is a few pixels off; when the clicked row is not a plain row but a
-plain band (the gutter between the notice and the first panel) is close, the cut moves into that band.
+plain band (the gutter between the notice and the first panel) is close, the cut moves into that band. The editor asks
+for the snapped row first (GET /pages/{id}/trim/snap) and shows THAT line before anything is cut, then sends the row it
+showed with snap off - what the user sees is what is cut.
+
+28.11.2026 (user: "the yellow line is higher than where I clicked"): the reach was ~6% of the page width in IMAGE pixels
+(48 px on an 800 px strip = 68 px on screen at 141%), a black gutter followed by a white one counted as ONE band (its
+middle lay in the black part, far above the click), and the menu shaded the clicked row, not the snapped one. Now the
+editor passes the reach (~16 screen px in image pixels: a zoomed-in click is precise, a zoomed-out one is not), a band
+is one colour, a band longer than the reach is cut at its edge next to the click, and the preview shows the real row.
 """
 
 import numpy as np
 
 MIN_KEPT_PX = 32                 # a cut must leave at least this many rows of the page
 SNAP_FLAT_STD = 6.0              # a row is "plain" when its pixels vary less than this (grey levels, JPEG noise allowed)
+SNAP_SAME_COLOUR = 8.0           # neighbouring plain rows further apart than this (mean grey) are different bands
+MAX_SNAP_REACH = 120             # image pixels - a reach sent by a client is clamped to 1..this
 
 
 def trim_of(data: dict) -> dict | None:
@@ -133,17 +143,23 @@ def snap_cut(gray, y: float, radius: int | None = None) -> int:
     """
     The row to cut at, near the clicked row `y` of the greyscale page `gray` (2-D array):
       - the clicked row is plain (one colour across the page) -> it stays;
-      - else the nearest plain row within `radius` (default ~6% of the page width, 24-80 px) -> the middle of its plain
-        band, but never further than `radius` from the click;
+      - else the nearest plain row within `radius` (the editor sends ~16 screen pixels in image pixels; default ~6% of
+        the page width, 24-80 px) -> the middle of its band (plain rows of ONE colour) when that is within `radius`
+        of the click, else the band's row next to the click;
       - no plain row near -> the clicked row (the click was meant).
     """
     h, w = gray.shape[:2]
     y = int(round(max(0, min(float(y), h - 1))))
     if radius is None:
         radius = int(max(24, min(80, round(0.06 * w))))
+    radius = int(max(1, min(MAX_SNAP_REACH, radius)))
     # plain rows in a wider span than the snap reach: a band crossing the reach is measured whole
     lo, hi = max(0, y - 4 * radius), min(h, y + 4 * radius + 1)
-    flat = gray[lo:hi].astype(np.float32).std(axis=1) <= SNAP_FLAT_STD
+    rows = gray[lo:hi].astype(np.float32)
+    if rows.ndim == 3:                      # a colour array slipped in: judge the rows on all channels
+        rows = rows.reshape(rows.shape[0], -1)
+    flat = rows.std(axis=1) <= SNAP_FLAT_STD
+    mean = rows.mean(axis=1)
     at = y - lo
     if flat[at]:
         return y
@@ -151,11 +167,15 @@ def snap_cut(gray, y: float, radius: int | None = None) -> int:
     if near.size == 0:
         return y
     f = int(near[np.argmin(np.abs(near - at))])
-    a = f                                   # the plain band around f
-    while a - 1 >= 0 and flat[a - 1]:
+
+    def same_band(i: int, j: int) -> bool:
+        return bool(flat[j]) and abs(float(mean[j]) - float(mean[i])) <= SNAP_SAME_COLOUR
+
+    a = f                                   # the plain band around f: a black gutter + a white one = two bands
+    while a - 1 >= 0 and same_band(a, a - 1):
         a -= 1
     b = f
-    while b + 1 < flat.size and flat[b + 1]:
+    while b + 1 < flat.size and same_band(b, b + 1):
         b += 1
-    middle = lo + (a + b) // 2
-    return int(max(y - radius, min(y + radius, middle)))   # still inside the band: it reaches f, within the radius
+    middle = (a + b) // 2
+    return int(lo + (middle if abs(middle - at) <= radius else f))

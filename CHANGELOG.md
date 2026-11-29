@@ -2,6 +2,71 @@
 
 All notable changes to OpenKeyTranslate. Versions follow `APP_VERSION` in `backend/core/config.py`.
 
+## [0.7.2] - 2026-11-29
+
+### Changed
+- **Crop page: the line shows where the page will really be cut.** A click first asks where the cut goes; when a
+  plain gap is right next to the click, the line jumps into it BEFORE you choose (a dotted line keeps your click, the
+  menu says the cut moved up / down and offers *Exactly where I clicked*), and the page is cut at the line you saw.
+  The gap is looked for only a few pixels on the screen around the click (16 px at the current zoom - a zoomed-in
+  click is taken as it is, a zoomed-out one may still land in the gutter), a black gutter followed by a white one is
+  two gaps (not one), and a long gap is cut at its edge next to the click, not in its middle. Before, the cut could
+  move ~50 image pixels (68 px on the screen at 141%) into the middle of a dark band above the click, and the shading
+  in the menu showed the clicked row, not the real one.
+- **Move bubble up the list / Move bubble down the list** (Polish: *Przesuń dymek w górę / w dół listy*) instead of
+  *Move up* / *Move down* (*Wyżej* / *Niżej*) in the bubble panel - the buttons change the bubble's place in the
+  bubble list = the reading order (its number), not its place on the page.
+- **The page toolbar no longer rearranges itself.** *Undo clean* is always there (dimmed while the page has no
+  cleaned area) and as wide as its longest label, and the clean tool button is as wide as its longest tool name - on
+  a narrow window the toolbar always wraps at the same button. Before, *Original* jumped between the first and the
+  second row from page to page (with "Undo clean (2) ▾" or another tool picked).
+- A page tile whose stage is long ("translation reviewed · export old") puts it under the page name instead of
+  running out of the tile.
+
+### Added
+- **Copy button next to the original text** of a bubble (the icon next to *Google*): copies the English text to the
+  clipboard - e.g. to translate it yourself in any AI chat when no key works. Shift+click copies the whole page (every
+  bubble that is not skipped, numbered like the list).
+- **Polygon shape for the clean tools** (the arrow next to the clean tool > *Shape*): click the corners of the area
+  one by one - double-click, Enter or a click on the first corner closes it, Backspace takes the last corner back,
+  Esc cancels. For a slanted watermark band across a drawing, where any rectangle around it took as much of the
+  drawing as of the band. Works with every tool (Erase text takes the text lines inside the polygon).
+- **Undo clean with one cleaned area shows it** when you point at the button (with several, the list already did).
+- Settings > OCR: ignored text has a ready pattern for **"Read it on our site" notices** ("YOU CAN READ THE CHAPTER
+  ON: …", "READ AT …", "PLEASE READ THIS SERIES ON OUR WEBSITE") - also when the OCR reads the dot of the address as
+  a comma ("EN-THUNDERSCANS,COM"), which the site-address pattern does not catch.
+
+### Fixed
+- **Erase text erases light letters on a coloured or textured ground.** White letters on a red banner with a fine
+  grid, glowing letters on a dark grid: the letter finder works on gray levels and took the ground BETWEEN the letters
+  (the red gaps, the strip above the text) - those were erased and the letters stayed, garbled. Light letters whose
+  colour the ground around the line does not have are now added (with their glow on a dark ground), and a hole whose
+  surroundings are lighter on one side (a glow, a gradient) is no longer painted one flat colour. Of 6,350 OCR lines
+  in the test projects, 20 get a different mask - all light text on colour / grey; existing cleaned areas rebuild the
+  same except one ("PRODUCED BY" on a dark grid).
+- **Esc while dragging a clean area / Add bubble area cancels it.** Before, the area was cleaned (or read) anyway
+  when the mouse button was released.
+- **Text in the overlap of two slices of a tall page is no longer cut up.** The two slices often read a line
+  differently ("BY KIM BANGHOON" in one, "BY" + "BANGHOON" in the other), and each pair of readings was decided on
+  its own by score - words of both slices got mixed and some were lost ("KIM", "&", "IF I HAD", "TIP I'VE"); a gap
+  where a word was lost split "WRITTEN & ILLUSTRATED BY KIM BANGHOON" into two bubbles side by side. Now all the
+  readings of one place are taken from the slice that read more of it. Pages read before keep their bubbles until a
+  Re-OCR.
+- "!!" read as "ii" by the OCR ("Shoot ii") is put right: a word made only of lowercase i / | and ! becomes
+  exclamation marks (the raw reading stays under *Use raw OCR*). Uppercase II (WORLD WAR II) and a lone i are not
+  touched.
+- The model list of an API key (Settings > Translation & API keys) closes after a model is picked - it opened again
+  at once and covered the next key's row.
+- **Fill with background / Clean area drawn over a Redraw (AI) or Erase text area now works.** The clean areas are
+  done in the order they were drawn: a fill painted over the leftovers of an AI redraw stays on top and takes its
+  colour from what is around it now. Before, every fill / clean was painted first and the earlier AI redraw went over
+  it again - the fill seemed to do nothing, or to "work like the AI". A fill / clean that touches no such earlier area
+  is done exactly as before. (Three pages in the test projects had this; they change when their image is rebuilt.)
+- **Cleaning a page with AI areas is no longer slow on every click.** Each clean-tool change rebuilds the page from
+  the original, and every Redraw (AI) / Erase text (AI) area of the page was redrawn by the model again - seconds for
+  each Fill / Clean / Undo clean. The model's results are now remembered while the app runs: an AI area whose
+  surroundings did not change is put back at once (test pages: 10-15 s -> under 1 s).
+
 ## [0.7.1] - 2026-11-28
 
 ### Added

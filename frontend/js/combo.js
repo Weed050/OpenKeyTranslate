@@ -126,16 +126,25 @@ export function attachCombo(input, getOptions, { emptyText = "" } = {}) {
         window.removeEventListener("resize", place);
     }
 
+    // A pick fires "input" for the page's listeners - the field's own "input" handler must not take it for typing and
+    // open the list again (it did until 28.11.2026: the list stayed open after every pick, covering the next key row).
+    let picking = false;
+
     function pick(value) {
         input.value = value;
         close();
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
+        picking = true;
+        try {
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        } finally {
+            picking = false;
+        }
     }
 
     input.addEventListener("mousedown", () => { if (document.activeElement === input) (list ? close : open)(); });
     input.addEventListener("focus", () => setTimeout(() => { if (document.activeElement === input) open(); }, 0));
-    input.addEventListener("input", () => { if (list) render(); else open(); });
+    input.addEventListener("input", () => { if (picking) return; if (list) render(); else open(); });
     input.addEventListener("blur", () => close());
     input.addEventListener("keydown", (e) => {
         if (e.key === "ArrowDown") {

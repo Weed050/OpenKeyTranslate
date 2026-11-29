@@ -196,14 +196,17 @@ export const api = {
         //       "text" (only the letters inside, each hole filled the best way found) | "text_ai" (the same letters,
         //       all redrawn by the AI model - needs it); answer: {cleanups, filled: how the new letters were filled};
         // shape: "rect" | "ellipse" (only the ellipse inside the box)
-        addCleanup: (pageId, box, mode = "clean", shape = "rect") =>
-            request(`/pages/${pageId}/cleanups`, { method: "POST", body: JSON.stringify({ box, mode, shape }) }),
+        // shape "polygon": points = [[x, y], ...] in image pixels (box = their bounding box)
+        addCleanup: (pageId, box, mode = "clean", shape = "rect", points = null) =>
+            request(`/pages/${pageId}/cleanups`, { method: "POST", body: JSON.stringify(points ? { box, mode, shape, points } : { box, mode, shape }) }),
         // all = every cleaned area; index = that one (0 = the oldest); neither = the last one
         removeCleanups: (pageId, all = false, index = null) =>
             request(`/pages/${pageId}/cleanups?all=${all}${index === null ? "" : `&index=${index}`}`, { method: "DELETE" }),
         // "Crop page" (js/editor-trim.js): side "above" | "below" + y (image row; null = take that side's cut back),
         // snap = move the cut into a plain band close by; {clear: true} = take both back -> {trim, y, cut, back}
         trim: (pageId, payload) => request(`/pages/${pageId}/trim`, { method: "POST", body: JSON.stringify(payload) }),
+        // where a cut for a click on row y would go (reach = how far it may move, image px) -> {y, clicked, height}
+        trimSnap: (pageId, y, reach) => request(`/pages/${pageId}/trim/snap?y=${encodeURIComponent(y)}&reach=${encodeURIComponent(reach)}`),
         patchBubble: (pageId, bubbleId, payload) =>
             request(`/pages/${pageId}/bubbles/${bubbleId}`, { method: "PATCH", body: JSON.stringify(payload) }),
         // box (optional) = [x1, y1, x2, y2] the user drew: that exact area is read instead of the detected bubble
