@@ -17,6 +17,7 @@ SAFETY (a false positive is worse than a missed fix - the original is always kep
     words and the join is only moderately common ("GUEST- HOUSE", "SO- CALLED") the hyphen is kept.
   * Letter confusions (L->U) are applied only to tokens that are NOT words, and only when the corrected
     token IS a common word. Names (glossary terms / `protected`) are never touched.
+  * '!!' read as 'ii' (fix_bangs, since 2026-11-29): only a token of lowercase i / | and ! / ?, never a word.
 
 skip_reason(): bubbles that contain no letters (page numbers "11", "183", "9:55", "?!", "...") are not worth
 a translation slot - the pipeline keeps them in the list but neither translates nor inpaints them.
@@ -85,10 +86,29 @@ def fix_confusions(text: str, protected: frozenset = frozenset(), pairs=(("L", "
     return _TOKEN.sub(fix, text)
 
 
+_BANG_TOKEN = re.compile(r"(?<!\S)[?!]*[i|!]{2,5}[?!.]*(?!\S)|(?<!\S)[?!]+[i|][i|!?]*(?!\S)")
+
+
+def fix_bangs(text: str) -> str:
+    """
+    '!!' read as 'ii' in mixed-case lettering: "Shoot ii" (Should I Make You a Nuclear Weapon, Chapter_1/page_004 -
+    the exclamation marks under the word were their own OCR line). A whitespace-separated token made only of lowercase
+    i, | and ! / ? with at least two i / | (ii, iii, i!i, |!) or one right after ! / ? (!i, ?i) becomes the same
+    number of '!'. A lone 'i' and 'i!' stay (the pronoun in lowercase text), and so does uppercase II (WORLD WAR II).
+    """
+    def fix(m: re.Match) -> str:
+        tok = m.group(0)
+        bars = sum(tok.count(c) for c in "i|")
+        if bars >= 2 or (bars and tok[0] in "!?"):
+            return tok.replace("i", "!").replace("|", "!")
+        return tok
+    return _BANG_TOKEN.sub(fix, text)
+
+
 def fix_ocr_text(text: str, protected=()) -> str:
     """Full cleanup. `protected`: names that must never be altered (glossary source terms, character names)."""
     prot = frozenset(p.upper() for p in protected)
-    return fix_confusions(dehyphenate(text or "", prot), prot)
+    return fix_bangs(fix_confusions(dehyphenate(text or "", prot), prot))
 
 
 def skip_reason(text: str, skip_symbols: bool = True) -> str | None:

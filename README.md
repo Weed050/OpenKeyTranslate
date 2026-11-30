@@ -88,6 +88,21 @@ run downloads the OCR and embedding models.
 2. **Projects**: create a project from a folder with one sub-folder per chapter.
 3. Open the project, process pages, review them in the editor, switch to Lettering, export.
 
+**A local model instead of a key (optional).** No key, no limits, no internet - the text never leaves the computer.
+There is no separate provider for it: Ollama and LM Studio speak the OpenAI chat API.
+
+1. Install [Ollama](https://ollama.com) and download a model that fits the graphics card's memory (the file plus about
+   1 GB): `ollama pull <model>`, e.g. for a 4 GB card the Polish Bielik 4.5B in Q4:
+   `ollama pull hf.co/second-state/Bielik-4.5B-v3.0-Instruct-GGUF:Q4_K_M` (2.9 GB, a community quantisation).
+2. Settings > Translation & API keys > **+ Add key**: provider **OpenAI-compatible**, address *Ollama (local)*
+   (`http://localhost:11434/v1`), key empty, model = the name from `ollama list` > **Test**.
+3. From the source with the GPU build of the OCR: Settings > OCR engine > CPU, so the OCR leaves the card to the model.
+
+Measured on a GTX 1050 (4 GB) with that model: a short page (2 bubbles) in about 15 s, but longer pages often fail
+(the model gets stuck repeating itself - the app reports it and does not retry) and specialist words come out wrong.
+A card with 8 GB or more runs a 7-12B model and does clearly better; the free cloud keys still translate best. Step by
+step, with the checks (`ollama ps`, context length): in-app Help > **Local model (Ollama)**.
+
 User data (database, projects, fonts, settings, logs) lives in `%APPDATA%\OpenKeyTranslate`, outside the repository.
 Settings > Backup & moving packs it into one ZIP for another computer; Settings > Storage & uninstall shows every
 folder with its size and what to delete when removing the app.
@@ -105,6 +120,8 @@ folder with its size and what to delete when removing the app.
 - The speaker's gender (Polish verb endings) is not inferred from the image.
 - One series, one translator and one model so far: the evaluation sample is small.
 - The Windows app is CPU-only (GPU: from the source).
+- A local model is limited by the graphics card: what fits in 4 GB (a ~4B model in Q4) translates short pages only and
+  misses specialist vocabulary. That is a hardware limit, not something the app can fix.
 
 ---
 

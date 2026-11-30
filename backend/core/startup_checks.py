@@ -76,6 +76,23 @@ def run_checks(check_network: bool = True) -> list[dict]:
                 add("warn", "api_unreachable",
                     f"Can't resolve {', '.join(h for h, _ in failed)} - keys on that server are skipped, the others still work.")
 
+    from core.launch_info import window_problem, WEBVIEW2_URL
+    if window_problem:
+        # launcher.py fell back to the browser - say why here, the console that printed it is not read
+        if window_problem["code"] == "webview2_missing":
+            add("warn", "webview2_missing",
+                "OpenKeyTranslate opened in the browser because the Microsoft Edge WebView2 Runtime is not installed "
+                "(it gives the app its own window; Windows 11 has it, Windows 10 gets it with Edge). Everything works "
+                f"in the browser too. To get the window: install the free runtime ({WEBVIEW2_URL}, \"Evergreen "
+                "Bootstrapper\") and start the app again.")
+        elif window_problem["code"] == "window_failed":
+            add("warn", "webview2_failed",
+                f"The app window did not start ({window_problem['reason']}), so the browser is used. Installing "
+                f"the Microsoft Edge WebView2 Runtime again usually fixes it ({WEBVIEW2_URL}); start the app "
+                "with --browser to skip the window.")
+        else:
+            add("info", "window_library", f"The app runs in the browser: {window_problem['reason']}.")
+
     from core.app_logging import LAST_CRASH
     if LAST_CRASH:
         add("warn", "native_crash",

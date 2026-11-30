@@ -21,6 +21,7 @@
 import { api } from "./api.js";
 import { renderSidebar } from "./nav.js";
 import { diffHtml as sharedDiffHtml } from "./diff.js";
+import { ready } from "./lang.js";
 
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
@@ -40,7 +41,8 @@ function pageSize() {
 }
 const resetShown = () => { shownCount = pageSize() || Infinity; };
 
-window.addEventListener("DOMContentLoaded", async () => {
+// js/lang.js: the page starts once the language file is in (a DOMContentLoaded listener could miss the event)
+ready.then(async () => {
     renderSidebar(projectId);
     if (!projectId) {
         document.getElementById("noProject").classList.remove("hidden");
@@ -102,6 +104,7 @@ const isResearch = () => document.getElementById("researchToggle").checked;
 
 function applyResearch() {
     document.getElementById("logsSummary").classList.toggle("hidden", !isResearch() || !allRows.length);
+    document.getElementById("studyResultsLink")?.classList.toggle("hidden", !isResearch());   // research.html (replay)
     document.getElementById("logsIntro").textContent = isResearch()
         ? "Research view: every zero-shot vs. memory-injected pair the correction-memory experiment is evaluated from. Read-only - never fed back into translation. Click a column name to sort."
         : "What the AI translated, where, what it was given as hints - and what the bubble says now. Click a column name to sort.";
@@ -246,7 +249,7 @@ function columns() {
           sort: { dir: "asc", cmp: (a, b) => natural(shownLog(a).model_used, shownLog(b).model_used) || natural(shownLog(a).key_label, shownLog(b).key_label) },
           cell: (g) => `<td class="logs-model">${modelCell(shownLog(g))}</td>` },
         { id: "temp", label: "Temperature", width: "104px", hidden: { normal: true },
-          title: "Sampling temperature of the call (logged since 07.11.2026; \"filled in\" = older rows, value entered afterwards from the setting of that time). Split the A/B data by it when it changed",
+          title: "Sampling temperature of the call (logged since 07.11.2026; \"filled in\" = older rows, value entered afterwards from the setting of that time; \"ignored\" = Gemini 3.6 Flash / 3.5 Flash-Lite or newer, the value had no effect). Split the A/B data by it when it changed",
           sort: { dir: "asc", cmp: (a, b) => (temperatureOf(a) ?? 99) - (temperatureOf(b) ?? 99) || natural(base(b).created_at, base(a).created_at) },
           cell: (g) => `<td class="logs-temp">${temperatureCell(shownLog(g))}</td>` },
     );
@@ -318,6 +321,9 @@ function temperatureCell(log) {
     const inj = log.injection || {};
     if (typeof inj.temperature !== "number") return '<span class="cell-none" title="Not logged">-</span>';
     const filled = inj.temperature_backfilled;
+    if (inj.temperature_ignored) {
+        return withMeta(`${inj.temperature}`, `<span class="cell-none" title="The model that answered (Gemini 3.6 Flash, 3.5 Flash-Lite or newer) ignores the temperature: this is the setting, it had no effect">ignored</span>`);
+    }
     return filled
         ? withMeta(`${inj.temperature}`, `<span class="cell-none" title="Translated before the temperature was logged: the value was entered afterwards (${escapeHtml(filled)}) from the setting of that time">filled in</span>`)
         : `${inj.temperature}`;
@@ -553,7 +559,9 @@ function injectionCell(log) {
     if (inj.context_bubbles) meta.push(`${inj.context_bubbles} context bubble(s)`);
     if (inj.ab) meta.push(`A/B: ${inj.ab.replace("_", " ")}`);
     if (log.model_used) meta.push(log.model_used);
-    if (typeof inj.temperature === "number") meta.push(`temperature ${inj.temperature}${inj.temperature_backfilled ? " (filled in afterwards)" : ""}`);
+    if (typeof inj.temperature === "number") meta.push(`temperature ${inj.temperature}${inj.temperature_ignored ? " (ignored by the model)" : inj.temperature_backfilled ? " (filled in afterwards)" : ""}`);
+    if (inj.thinking_level) meta.push(`thinking ${inj.thinking_level}`);
+    else if (typeof inj.thinking_budget === "number") meta.push(`thinking budget ${inj.thinking_budget}`);
     if (log.key_label) meta.push(`key ${log.key_label}`);
     if (meta.length) parts.push(`<div class="inj-meta">${meta.map(escapeHtml).join(" · ")}</div>`);
 

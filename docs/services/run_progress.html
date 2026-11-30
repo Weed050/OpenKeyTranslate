@@ -34,7 +34,34 @@
                     <a class="variable" href="#STEPS">STEPS</a>
             </li>
             <li>
+                    <a class="variable" href="#LAST_KEEP_S">LAST_KEEP_S</a>
+            </li>
+            <li>
+                    <a class="class" href="#RunBusy">RunBusy</a>
+                            <ul class="memberlist">
+                        <li>
+                                <a class="function" href="#RunBusy.__init__">RunBusy</a>
+                        </li>
+                        <li>
+                                <a class="variable" href="#RunBusy.kind">kind</a>
+                        </li>
+                </ul>
+
+            </li>
+            <li>
                     <a class="function" href="#track">track</a>
+            </li>
+            <li>
+                    <a class="function" href="#outcome">outcome</a>
+            </li>
+            <li>
+                    <a class="function" href="#running">running</a>
+            </li>
+            <li>
+                    <a class="function" href="#active">active</a>
+            </li>
+            <li>
+                    <a class="function" href="#last">last</a>
             </li>
             <li>
                     <a class="function" href="#step">step</a>
@@ -44,6 +71,15 @@
             </li>
             <li>
                     <a class="function" href="#note">note</a>
+            </li>
+            <li>
+                    <a class="function" href="#cancel">cancel</a>
+            </li>
+            <li>
+                    <a class="function" href="#cancelled">cancelled</a>
+            </li>
+            <li>
+                    <a class="function" href="#tracked">tracked</a>
             </li>
             <li>
                     <a class="function" href="#snapshot">snapshot</a>
@@ -76,101 +112,234 @@ the replay script, tests).</p>
 
 <p>Only in memory: a run that ends (or the backend restarting) removes its entry; GET /pages/{id}/status returns it as
 <code>progress</code> while it runs. Nothing here is logged or stored - it is a display, not research data.</p>
+
+<p>Stopping the wait (since 2026-11-22): <code>cancel(page_id)</code> (POST /pages/{id}/run/cancel - "Skip translation" on the run
+card, "Stop" while a page is retranslated) marks the run; the key pool checks <code><a href="#cancelled">cancelled()</a></code> while it waits for an
+answer or before a retry and raises base.TranslationCancelled. Only the translation stops - a new page keeps its OCR
+result and its clean image, as after any translation failure. Gemini 3.8 Flash answered 503 "high demand" only after
+1.5-4 minutes per try (22.11.2026), and the user could only watch.</p>
+
+<p>One translation per page at a time, and how it ended (since 2026-11-22): a retranslation of the page or of one bubble
+is tracked with exclusive=True - a second one while the first still waits gets RunBusy (409 in the router) instead of
+two requests racing to write the page. The way a run ended stays for LAST_KEEP_S as <code>last(page_id)</code> (GET /status
+<code>last_run</code>): an editor reloaded while the run went on (the user pressed F5 after a minute of "Translating...") follows
+the run again and still learns why it failed - the HTTP answer went to the page that was closed.</p>
 </div>
 
                         <input id="mod-run_progress-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
 
                         <label class="view-source-button" for="mod-run_progress-view-source"><span>View Source</span></label>
 
-                        <div class="pdoc-code codehilite"><pre><span></span><span id="L-1"><a href="#L-1"><span class="linenos"> 1</span></a><span class="c1"># backend/services/run_progress.py</span>
-</span><span id="L-2"><a href="#L-2"><span class="linenos"> 2</span></a>
-</span><span id="L-3"><a href="#L-3"><span class="linenos"> 3</span></a><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="L-4"><a href="#L-4"><span class="linenos"> 4</span></a><span class="sd">What a page run (OCR -&gt; translation -&gt; cleaning) is doing right now - the editor&#39;s progress panel instead of a static</span>
-</span><span id="L-5"><a href="#L-5"><span class="linenos"> 5</span></a><span class="sd">&quot;Processing, this can take a while...&quot; for 10-60 s (the user asked what is happening on the backend, 13.11.2026).</span>
-</span><span id="L-6"><a href="#L-6"><span class="linenos"> 6</span></a>
-</span><span id="L-7"><a href="#L-7"><span class="linenos"> 7</span></a><span class="sd">Why a context variable and not a page_id passed down: the steps that know something worth showing sit deep inside</span>
-</span><span id="L-8"><a href="#L-8"><span class="linenos"> 8</span></a><span class="sd">other modules (the slice loop of the OCR, the key pool waiting after a rate limit), and threading a page id through</span>
-</span><span id="L-9"><a href="#L-9"><span class="linenos"> 9</span></a><span class="sd">all of them would change a dozen signatures for a display. `track(page_id)` marks the thread that runs the page</span>
-</span><span id="L-10"><a href="#L-10"><span class="linenos">10</span></a><span class="sd">(the request&#39;s worker thread or the background job&#39;s thread - every call below happens inside it); `step` / `advance`</span>
-</span><span id="L-11"><a href="#L-11"><span class="linenos">11</span></a><span class="sd">/ `note` called anywhere in that thread update that page&#39;s entry, and do nothing outside a tracked run (bubble edits,</span>
-</span><span id="L-12"><a href="#L-12"><span class="linenos">12</span></a><span class="sd">the replay script, tests).</span>
-</span><span id="L-13"><a href="#L-13"><span class="linenos">13</span></a>
-</span><span id="L-14"><a href="#L-14"><span class="linenos">14</span></a><span class="sd">Only in memory: a run that ends (or the backend restarting) removes its entry; GET /pages/{id}/status returns it as</span>
-</span><span id="L-15"><a href="#L-15"><span class="linenos">15</span></a><span class="sd">`progress` while it runs. Nothing here is logged or stored - it is a display, not research data.</span>
-</span><span id="L-16"><a href="#L-16"><span class="linenos">16</span></a><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="L-17"><a href="#L-17"><span class="linenos">17</span></a>
-</span><span id="L-18"><a href="#L-18"><span class="linenos">18</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">contextvars</span>
-</span><span id="L-19"><a href="#L-19"><span class="linenos">19</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
-</span><span id="L-20"><a href="#L-20"><span class="linenos">20</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
-</span><span id="L-21"><a href="#L-21"><span class="linenos">21</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">contextlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">contextmanager</span>
-</span><span id="L-22"><a href="#L-22"><span class="linenos">22</span></a>
-</span><span id="L-23"><a href="#L-23"><span class="linenos">23</span></a><span class="n">STEPS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;load&quot;</span><span class="p">,</span> <span class="s2">&quot;ocr&quot;</span><span class="p">,</span> <span class="s2">&quot;translate&quot;</span><span class="p">,</span> <span class="s2">&quot;clean&quot;</span><span class="p">,</span> <span class="s2">&quot;save&quot;</span><span class="p">)</span>
-</span><span id="L-24"><a href="#L-24"><span class="linenos">24</span></a><span class="sd">&quot;&quot;&quot;Order of the steps of a page run; the editor names them (js/editor-progress.js).&quot;&quot;&quot;</span>
-</span><span id="L-25"><a href="#L-25"><span class="linenos">25</span></a>
-</span><span id="L-26"><a href="#L-26"><span class="linenos">26</span></a><span class="n">_CURRENT</span><span class="p">:</span> <span class="n">contextvars</span><span class="o">.</span><span class="n">ContextVar</span><span class="p">[</span><span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]</span> <span class="o">=</span> <span class="n">contextvars</span><span class="o">.</span><span class="n">ContextVar</span><span class="p">(</span><span class="s2">&quot;okt_run_page&quot;</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
-</span><span id="L-27"><a href="#L-27"><span class="linenos">27</span></a><span class="n">_RUNS</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
-</span><span id="L-28"><a href="#L-28"><span class="linenos">28</span></a><span class="n">_LOCK</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>
-</span><span id="L-29"><a href="#L-29"><span class="linenos">29</span></a>
-</span><span id="L-30"><a href="#L-30"><span class="linenos">30</span></a>
-</span><span id="L-31"><a href="#L-31"><span class="linenos">31</span></a><span class="nd">@contextmanager</span>
-</span><span id="L-32"><a href="#L-32"><span class="linenos">32</span></a><span class="k">def</span><span class="w"> </span><span class="nf">track</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;process&quot;</span><span class="p">,</span> <span class="n">translate</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">):</span>
-</span><span id="L-33"><a href="#L-33"><span class="linenos">33</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="L-34"><a href="#L-34"><span class="linenos">34</span></a><span class="sd">    Marks the current thread as running page `page_id` until the block ends. kind: &quot;process&quot; | &quot;reocr&quot;.</span>
-</span><span id="L-35"><a href="#L-35"><span class="linenos">35</span></a><span class="sd">    translate=False (prefetch: OCR + cleaning only) leaves the translation step out of the list.</span>
-</span><span id="L-36"><a href="#L-36"><span class="linenos">36</span></a><span class="sd">    &quot;&quot;&quot;</span>
-</span><span id="L-37"><a href="#L-37"><span class="linenos">37</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-</span><span id="L-38"><a href="#L-38"><span class="linenos">38</span></a>    <span class="n">steps</span> <span class="o">=</span> <span class="p">[</span><span class="n">s</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">STEPS</span> <span class="k">if</span> <span class="n">translate</span> <span class="ow">or</span> <span class="n">s</span> <span class="o">!=</span> <span class="s2">&quot;translate&quot;</span><span class="p">]</span>
-</span><span id="L-39"><a href="#L-39"><span class="linenos">39</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
-</span><span id="L-40"><a href="#L-40"><span class="linenos">40</span></a>        <span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="n">kind</span><span class="p">,</span> <span class="s2">&quot;steps&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">,</span> <span class="s2">&quot;step&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">&quot;started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span> <span class="s2">&quot;step_started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span>
-</span><span id="L-41"><a href="#L-41"><span class="linenos">41</span></a>                          <span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;detail&quot;</span><span class="p">:</span> <span class="s2">&quot;&quot;</span><span class="p">}</span>
-</span><span id="L-42"><a href="#L-42"><span class="linenos">42</span></a>    <span class="n">token</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
-</span><span id="L-43"><a href="#L-43"><span class="linenos">43</span></a>    <span class="k">try</span><span class="p">:</span>
-</span><span id="L-44"><a href="#L-44"><span class="linenos">44</span></a>        <span class="k">yield</span>
-</span><span id="L-45"><a href="#L-45"><span class="linenos">45</span></a>    <span class="k">finally</span><span class="p">:</span>
-</span><span id="L-46"><a href="#L-46"><span class="linenos">46</span></a>        <span class="n">_CURRENT</span><span class="o">.</span><span class="n">reset</span><span class="p">(</span><span class="n">token</span><span class="p">)</span>
-</span><span id="L-47"><a href="#L-47"><span class="linenos">47</span></a>        <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
-</span><span id="L-48"><a href="#L-48"><span class="linenos">48</span></a>            <span class="n">_RUNS</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">page_id</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-</span><span id="L-49"><a href="#L-49"><span class="linenos">49</span></a>
-</span><span id="L-50"><a href="#L-50"><span class="linenos">50</span></a>
-</span><span id="L-51"><a href="#L-51"><span class="linenos">51</span></a><span class="k">def</span><span class="w"> </span><span class="nf">_update</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-52"><a href="#L-52"><span class="linenos">52</span></a>    <span class="n">page_id</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
-</span><span id="L-53"><a href="#L-53"><span class="linenos">53</span></a>    <span class="k">if</span> <span class="n">page_id</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-54"><a href="#L-54"><span class="linenos">54</span></a>        <span class="k">return</span>
-</span><span id="L-55"><a href="#L-55"><span class="linenos">55</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
-</span><span id="L-56"><a href="#L-56"><span class="linenos">56</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
-</span><span id="L-57"><a href="#L-57"><span class="linenos">57</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-58"><a href="#L-58"><span class="linenos">58</span></a>            <span class="n">run</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">fields</span><span class="p">)</span>
-</span><span id="L-59"><a href="#L-59"><span class="linenos">59</span></a>
-</span><span id="L-60"><a href="#L-60"><span class="linenos">60</span></a>
-</span><span id="L-61"><a href="#L-61"><span class="linenos">61</span></a><span class="k">def</span><span class="w"> </span><span class="nf">step</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;&quot;</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-62"><a href="#L-62"><span class="linenos">62</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The run moved on to step `name` (one of STEPS); clears the counter of the step before.&quot;&quot;&quot;</span>
-</span><span id="L-63"><a href="#L-63"><span class="linenos">63</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">step</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">step_started</span><span class="o">=</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">(),</span> <span class="n">done</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">total</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">)</span>
-</span><span id="L-64"><a href="#L-64"><span class="linenos">64</span></a>
-</span><span id="L-65"><a href="#L-65"><span class="linenos">65</span></a>
-</span><span id="L-66"><a href="#L-66"><span class="linenos">66</span></a><span class="k">def</span><span class="w"> </span><span class="nf">advance</span><span class="p">(</span><span class="n">done</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">total</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-67"><a href="#L-67"><span class="linenos">67</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Progress inside the current step (e.g. rows of a webtoon strip read so far / its height).&quot;&quot;&quot;</span>
-</span><span id="L-68"><a href="#L-68"><span class="linenos">68</span></a>    <span class="n">fields</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">done</span><span class="p">),</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">total</span><span class="p">)}</span>
-</span><span id="L-69"><a href="#L-69"><span class="linenos">69</span></a>    <span class="k">if</span> <span class="n">detail</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-70"><a href="#L-70"><span class="linenos">70</span></a>        <span class="n">fields</span><span class="p">[</span><span class="s2">&quot;detail&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">detail</span>
-</span><span id="L-71"><a href="#L-71"><span class="linenos">71</span></a>    <span class="n">_update</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span>
-</span><span id="L-72"><a href="#L-72"><span class="linenos">72</span></a>
-</span><span id="L-73"><a href="#L-73"><span class="linenos">73</span></a>
-</span><span id="L-74"><a href="#L-74"><span class="linenos">74</span></a><span class="k">def</span><span class="w"> </span><span class="nf">note</span><span class="p">(</span><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-75"><a href="#L-75"><span class="linenos">75</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;A line about what the step waits for right now (a key resting after its limit, a retry) - shown under it.&quot;&quot;&quot;</span>
-</span><span id="L-76"><a href="#L-76"><span class="linenos">76</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">)</span>
-</span><span id="L-77"><a href="#L-77"><span class="linenos">77</span></a>
-</span><span id="L-78"><a href="#L-78"><span class="linenos">78</span></a>
-</span><span id="L-79"><a href="#L-79"><span class="linenos">79</span></a><span class="k">def</span><span class="w"> </span><span class="nf">snapshot</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-80"><a href="#L-80"><span class="linenos">80</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The running page&#39;s progress for GET /pages/{id}/status, or None when no run of this page is going on.&quot;&quot;&quot;</span>
-</span><span id="L-81"><a href="#L-81"><span class="linenos">81</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
-</span><span id="L-82"><a href="#L-82"><span class="linenos">82</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
-</span><span id="L-83"><a href="#L-83"><span class="linenos">83</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="L-84"><a href="#L-84"><span class="linenos">84</span></a>            <span class="k">return</span> <span class="kc">None</span>
-</span><span id="L-85"><a href="#L-85"><span class="linenos">85</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">run</span><span class="p">)</span>
-</span><span id="L-86"><a href="#L-86"><span class="linenos">86</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-</span><span id="L-87"><a href="#L-87"><span class="linenos">87</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
-</span><span id="L-88"><a href="#L-88"><span class="linenos">88</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;step_elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;step_started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
-</span><span id="L-89"><a href="#L-89"><span class="linenos">89</span></a>    <span class="k">return</span> <span class="n">run</span>
+                        <div class="pdoc-code codehilite"><pre><span></span><span id="L-1"><a href="#L-1"><span class="linenos">  1</span></a><span class="c1"># backend/services/run_progress.py</span>
+</span><span id="L-2"><a href="#L-2"><span class="linenos">  2</span></a>
+</span><span id="L-3"><a href="#L-3"><span class="linenos">  3</span></a><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="L-4"><a href="#L-4"><span class="linenos">  4</span></a><span class="sd">What a page run (OCR -&gt; translation -&gt; cleaning) is doing right now - the editor&#39;s progress panel instead of a static</span>
+</span><span id="L-5"><a href="#L-5"><span class="linenos">  5</span></a><span class="sd">&quot;Processing, this can take a while...&quot; for 10-60 s (the user asked what is happening on the backend, 13.11.2026).</span>
+</span><span id="L-6"><a href="#L-6"><span class="linenos">  6</span></a>
+</span><span id="L-7"><a href="#L-7"><span class="linenos">  7</span></a><span class="sd">Why a context variable and not a page_id passed down: the steps that know something worth showing sit deep inside</span>
+</span><span id="L-8"><a href="#L-8"><span class="linenos">  8</span></a><span class="sd">other modules (the slice loop of the OCR, the key pool waiting after a rate limit), and threading a page id through</span>
+</span><span id="L-9"><a href="#L-9"><span class="linenos">  9</span></a><span class="sd">all of them would change a dozen signatures for a display. `track(page_id)` marks the thread that runs the page</span>
+</span><span id="L-10"><a href="#L-10"><span class="linenos"> 10</span></a><span class="sd">(the request&#39;s worker thread or the background job&#39;s thread - every call below happens inside it); `step` / `advance`</span>
+</span><span id="L-11"><a href="#L-11"><span class="linenos"> 11</span></a><span class="sd">/ `note` called anywhere in that thread update that page&#39;s entry, and do nothing outside a tracked run (bubble edits,</span>
+</span><span id="L-12"><a href="#L-12"><span class="linenos"> 12</span></a><span class="sd">the replay script, tests).</span>
+</span><span id="L-13"><a href="#L-13"><span class="linenos"> 13</span></a>
+</span><span id="L-14"><a href="#L-14"><span class="linenos"> 14</span></a><span class="sd">Only in memory: a run that ends (or the backend restarting) removes its entry; GET /pages/{id}/status returns it as</span>
+</span><span id="L-15"><a href="#L-15"><span class="linenos"> 15</span></a><span class="sd">`progress` while it runs. Nothing here is logged or stored - it is a display, not research data.</span>
+</span><span id="L-16"><a href="#L-16"><span class="linenos"> 16</span></a>
+</span><span id="L-17"><a href="#L-17"><span class="linenos"> 17</span></a><span class="sd">Stopping the wait (since 2026-11-22): `cancel(page_id)` (POST /pages/{id}/run/cancel - &quot;Skip translation&quot; on the run</span>
+</span><span id="L-18"><a href="#L-18"><span class="linenos"> 18</span></a><span class="sd">card, &quot;Stop&quot; while a page is retranslated) marks the run; the key pool checks `cancelled()` while it waits for an</span>
+</span><span id="L-19"><a href="#L-19"><span class="linenos"> 19</span></a><span class="sd">answer or before a retry and raises base.TranslationCancelled. Only the translation stops - a new page keeps its OCR</span>
+</span><span id="L-20"><a href="#L-20"><span class="linenos"> 20</span></a><span class="sd">result and its clean image, as after any translation failure. Gemini 3.8 Flash answered 503 &quot;high demand&quot; only after</span>
+</span><span id="L-21"><a href="#L-21"><span class="linenos"> 21</span></a><span class="sd">1.5-4 minutes per try (22.11.2026), and the user could only watch.</span>
+</span><span id="L-22"><a href="#L-22"><span class="linenos"> 22</span></a>
+</span><span id="L-23"><a href="#L-23"><span class="linenos"> 23</span></a><span class="sd">One translation per page at a time, and how it ended (since 2026-11-22): a retranslation of the page or of one bubble</span>
+</span><span id="L-24"><a href="#L-24"><span class="linenos"> 24</span></a><span class="sd">is tracked with exclusive=True - a second one while the first still waits gets RunBusy (409 in the router) instead of</span>
+</span><span id="L-25"><a href="#L-25"><span class="linenos"> 25</span></a><span class="sd">two requests racing to write the page. The way a run ended stays for LAST_KEEP_S as `last(page_id)` (GET /status</span>
+</span><span id="L-26"><a href="#L-26"><span class="linenos"> 26</span></a><span class="sd">`last_run`): an editor reloaded while the run went on (the user pressed F5 after a minute of &quot;Translating...&quot;) follows</span>
+</span><span id="L-27"><a href="#L-27"><span class="linenos"> 27</span></a><span class="sd">the run again and still learns why it failed - the HTTP answer went to the page that was closed.</span>
+</span><span id="L-28"><a href="#L-28"><span class="linenos"> 28</span></a><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="L-29"><a href="#L-29"><span class="linenos"> 29</span></a>
+</span><span id="L-30"><a href="#L-30"><span class="linenos"> 30</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">contextvars</span>
+</span><span id="L-31"><a href="#L-31"><span class="linenos"> 31</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
+</span><span id="L-32"><a href="#L-32"><span class="linenos"> 32</span></a><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+</span><span id="L-33"><a href="#L-33"><span class="linenos"> 33</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">contextlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">contextmanager</span>
+</span><span id="L-34"><a href="#L-34"><span class="linenos"> 34</span></a>
+</span><span id="L-35"><a href="#L-35"><span class="linenos"> 35</span></a><span class="n">STEPS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">&quot;load&quot;</span><span class="p">,</span> <span class="s2">&quot;ocr&quot;</span><span class="p">,</span> <span class="s2">&quot;translate&quot;</span><span class="p">,</span> <span class="s2">&quot;clean&quot;</span><span class="p">,</span> <span class="s2">&quot;save&quot;</span><span class="p">)</span>
+</span><span id="L-36"><a href="#L-36"><span class="linenos"> 36</span></a><span class="sd">&quot;&quot;&quot;Order of the steps of a page run; the editor names them (js/editor-progress.js).&quot;&quot;&quot;</span>
+</span><span id="L-37"><a href="#L-37"><span class="linenos"> 37</span></a>
+</span><span id="L-38"><a href="#L-38"><span class="linenos"> 38</span></a><span class="n">LAST_KEEP_S</span> <span class="o">=</span> <span class="mi">600</span>
+</span><span id="L-39"><a href="#L-39"><span class="linenos"> 39</span></a><span class="sd">&quot;&quot;&quot;How long (s) the outcome of a finished run is kept for GET /pages/{id}/status.&quot;&quot;&quot;</span>
+</span><span id="L-40"><a href="#L-40"><span class="linenos"> 40</span></a>
+</span><span id="L-41"><a href="#L-41"><span class="linenos"> 41</span></a><span class="n">_CURRENT</span><span class="p">:</span> <span class="n">contextvars</span><span class="o">.</span><span class="n">ContextVar</span><span class="p">[</span><span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]</span> <span class="o">=</span> <span class="n">contextvars</span><span class="o">.</span><span class="n">ContextVar</span><span class="p">(</span><span class="s2">&quot;okt_run_page&quot;</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+</span><span id="L-42"><a href="#L-42"><span class="linenos"> 42</span></a><span class="n">_RUNS</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="L-43"><a href="#L-43"><span class="linenos"> 43</span></a><span class="n">_LAST</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">dict</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="L-44"><a href="#L-44"><span class="linenos"> 44</span></a><span class="n">_LOCK</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>
+</span><span id="L-45"><a href="#L-45"><span class="linenos"> 45</span></a>
+</span><span id="L-46"><a href="#L-46"><span class="linenos"> 46</span></a>
+</span><span id="L-47"><a href="#L-47"><span class="linenos"> 47</span></a><span class="k">class</span><span class="w"> </span><span class="nc">RunBusy</span><span class="p">(</span><span class="ne">RuntimeError</span><span class="p">):</span>
+</span><span id="L-48"><a href="#L-48"><span class="linenos"> 48</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;An exclusive run was asked for a page that already has one going on; `kind` = what that one is.&quot;&quot;&quot;</span>
+</span><span id="L-49"><a href="#L-49"><span class="linenos"> 49</span></a>
+</span><span id="L-50"><a href="#L-50"><span class="linenos"> 50</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+</span><span id="L-51"><a href="#L-51"><span class="linenos"> 51</span></a>        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;This page is busy (</span><span class="si">{</span><span class="n">kind</span><span class="si">}</span><span class="s2">).&quot;</span><span class="p">)</span>
+</span><span id="L-52"><a href="#L-52"><span class="linenos"> 52</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">kind</span> <span class="o">=</span> <span class="n">kind</span>
+</span><span id="L-53"><a href="#L-53"><span class="linenos"> 53</span></a>
+</span><span id="L-54"><a href="#L-54"><span class="linenos"> 54</span></a>
+</span><span id="L-55"><a href="#L-55"><span class="linenos"> 55</span></a><span class="k">def</span><span class="w"> </span><span class="nf">_error_info</span><span class="p">(</span><span class="n">e</span><span class="p">:</span> <span class="ne">BaseException</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+</span><span id="L-56"><a href="#L-56"><span class="linenos"> 56</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;{&quot;message&quot;, &quot;kind&quot;, ...} of what ended a run - the key pool&#39;s own errors carry kind / keys / models.&quot;&quot;&quot;</span>
+</span><span id="L-57"><a href="#L-57"><span class="linenos"> 57</span></a>    <span class="n">info</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">e</span><span class="p">,</span> <span class="s2">&quot;info&quot;</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="L-58"><a href="#L-58"><span class="linenos"> 58</span></a>    <span class="k">if</span> <span class="nb">callable</span><span class="p">(</span><span class="n">info</span><span class="p">):</span>
+</span><span id="L-59"><a href="#L-59"><span class="linenos"> 59</span></a>        <span class="k">try</span><span class="p">:</span>
+</span><span id="L-60"><a href="#L-60"><span class="linenos"> 60</span></a>            <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">info</span><span class="p">())</span>
+</span><span id="L-61"><a href="#L-61"><span class="linenos"> 61</span></a>        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>                      <span class="c1"># noqa: BLE001 - a display, never worth failing for</span>
+</span><span id="L-62"><a href="#L-62"><span class="linenos"> 62</span></a>            <span class="k">pass</span>
+</span><span id="L-63"><a href="#L-63"><span class="linenos"> 63</span></a>    <span class="k">return</span> <span class="p">{</span><span class="s2">&quot;message&quot;</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">e</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">type</span><span class="p">(</span><span class="n">e</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="p">,</span> <span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">}</span>
+</span><span id="L-64"><a href="#L-64"><span class="linenos"> 64</span></a>
+</span><span id="L-65"><a href="#L-65"><span class="linenos"> 65</span></a>
+</span><span id="L-66"><a href="#L-66"><span class="linenos"> 66</span></a><span class="nd">@contextmanager</span>
+</span><span id="L-67"><a href="#L-67"><span class="linenos"> 67</span></a><span class="k">def</span><span class="w"> </span><span class="nf">track</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;process&quot;</span><span class="p">,</span> <span class="n">translate</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">steps</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="L-68"><a href="#L-68"><span class="linenos"> 68</span></a>          <span class="n">exclusive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="o">**</span><span class="n">extra</span><span class="p">):</span>
+</span><span id="L-69"><a href="#L-69"><span class="linenos"> 69</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="L-70"><a href="#L-70"><span class="linenos"> 70</span></a><span class="sd">    Marks the current thread as running page `page_id` until the block ends. kind: &quot;process&quot; | &quot;reocr&quot; |</span>
+</span><span id="L-71"><a href="#L-71"><span class="linenos"> 71</span></a><span class="sd">    &quot;retranslate&quot; | &quot;bubble&quot; (one bubble retranslated; extra bubble=&lt;id&gt;). translate=False (prefetch: OCR + cleaning</span>
+</span><span id="L-72"><a href="#L-72"><span class="linenos"> 72</span></a><span class="sd">    only) leaves the translation step out of the list; `steps` = an own list (retranslate: [&quot;translate&quot;]).</span>
+</span><span id="L-73"><a href="#L-73"><span class="linenos"> 73</span></a><span class="sd">    exclusive=True: raise RunBusy (before anything starts) when the page already has a run. `extra` = more fields of</span>
+</span><span id="L-74"><a href="#L-74"><span class="linenos"> 74</span></a><span class="sd">    the snapshot. How the block ended is kept as last(page_id): an exception = {&quot;ok&quot;: False, &quot;error&quot;: info}, else</span>
+</span><span id="L-75"><a href="#L-75"><span class="linenos"> 75</span></a><span class="sd">    {&quot;ok&quot;: True} plus what the run noted with outcome().</span>
+</span><span id="L-76"><a href="#L-76"><span class="linenos"> 76</span></a><span class="sd">    &quot;&quot;&quot;</span>
+</span><span id="L-77"><a href="#L-77"><span class="linenos"> 77</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+</span><span id="L-78"><a href="#L-78"><span class="linenos"> 78</span></a>    <span class="n">steps</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">steps</span><span class="p">)</span> <span class="k">if</span> <span class="n">steps</span> <span class="k">else</span> <span class="p">[</span><span class="n">s</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">STEPS</span> <span class="k">if</span> <span class="n">translate</span> <span class="ow">or</span> <span class="n">s</span> <span class="o">!=</span> <span class="s2">&quot;translate&quot;</span><span class="p">]</span>
+</span><span id="L-79"><a href="#L-79"><span class="linenos"> 79</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-80"><a href="#L-80"><span class="linenos"> 80</span></a>        <span class="k">if</span> <span class="n">exclusive</span> <span class="ow">and</span> <span class="n">page_id</span> <span class="ow">in</span> <span class="n">_RUNS</span><span class="p">:</span>
+</span><span id="L-81"><a href="#L-81"><span class="linenos"> 81</span></a>            <span class="k">raise</span> <span class="n">RunBusy</span><span class="p">(</span><span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">][</span><span class="s2">&quot;kind&quot;</span><span class="p">])</span>
+</span><span id="L-82"><a href="#L-82"><span class="linenos"> 82</span></a>        <span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="n">kind</span><span class="p">,</span> <span class="s2">&quot;steps&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">,</span> <span class="s2">&quot;step&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">&quot;started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span> <span class="s2">&quot;step_started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span>
+</span><span id="L-83"><a href="#L-83"><span class="linenos"> 83</span></a>                          <span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;detail&quot;</span><span class="p">:</span> <span class="s2">&quot;&quot;</span><span class="p">,</span> <span class="s2">&quot;detail_code&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;detail_args&quot;</span><span class="p">:</span> <span class="p">{},</span>
+</span><span id="L-84"><a href="#L-84"><span class="linenos"> 84</span></a>                          <span class="s2">&quot;detail_started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span> <span class="s2">&quot;cancel&quot;</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span> <span class="s2">&quot;outcome&quot;</span><span class="p">:</span> <span class="p">{},</span> <span class="o">**</span><span class="n">extra</span><span class="p">}</span>
+</span><span id="L-85"><a href="#L-85"><span class="linenos"> 85</span></a>        <span class="n">mine</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span>
+</span><span id="L-86"><a href="#L-86"><span class="linenos"> 86</span></a>    <span class="n">token</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-87"><a href="#L-87"><span class="linenos"> 87</span></a>    <span class="n">ended</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;ok&quot;</span><span class="p">:</span> <span class="kc">True</span><span class="p">}</span>
+</span><span id="L-88"><a href="#L-88"><span class="linenos"> 88</span></a>    <span class="k">try</span><span class="p">:</span>
+</span><span id="L-89"><a href="#L-89"><span class="linenos"> 89</span></a>        <span class="k">yield</span>
+</span><span id="L-90"><a href="#L-90"><span class="linenos"> 90</span></a>    <span class="k">except</span> <span class="ne">BaseException</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+</span><span id="L-91"><a href="#L-91"><span class="linenos"> 91</span></a>        <span class="n">ended</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;ok&quot;</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span> <span class="s2">&quot;error&quot;</span><span class="p">:</span> <span class="n">_error_info</span><span class="p">(</span><span class="n">e</span><span class="p">)}</span>
+</span><span id="L-92"><a href="#L-92"><span class="linenos"> 92</span></a>        <span class="k">raise</span>
+</span><span id="L-93"><a href="#L-93"><span class="linenos"> 93</span></a>    <span class="k">finally</span><span class="p">:</span>
+</span><span id="L-94"><a href="#L-94"><span class="linenos"> 94</span></a>        <span class="n">_CURRENT</span><span class="o">.</span><span class="n">reset</span><span class="p">(</span><span class="n">token</span><span class="p">)</span>
+</span><span id="L-95"><a href="#L-95"><span class="linenos"> 95</span></a>        <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-96"><a href="#L-96"><span class="linenos"> 96</span></a>            <span class="k">if</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span> <span class="ow">is</span> <span class="n">mine</span><span class="p">:</span>
+</span><span id="L-97"><a href="#L-97"><span class="linenos"> 97</span></a>                <span class="n">_RUNS</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">page_id</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="L-98"><a href="#L-98"><span class="linenos"> 98</span></a>            <span class="n">_LAST</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="n">kind</span><span class="p">,</span> <span class="s2">&quot;ended&quot;</span><span class="p">:</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">(),</span> <span class="s2">&quot;cancelled&quot;</span><span class="p">:</span> <span class="n">mine</span><span class="p">[</span><span class="s2">&quot;cancel&quot;</span><span class="p">],</span>
+</span><span id="L-99"><a href="#L-99"><span class="linenos"> 99</span></a>                              <span class="o">**</span><span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">mine</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">extra</span><span class="p">},</span> <span class="o">**</span><span class="n">mine</span><span class="p">[</span><span class="s2">&quot;outcome&quot;</span><span class="p">],</span> <span class="o">**</span><span class="n">ended</span><span class="p">}</span>
+</span><span id="L-100"><a href="#L-100"><span class="linenos">100</span></a>
+</span><span id="L-101"><a href="#L-101"><span class="linenos">101</span></a>
+</span><span id="L-102"><a href="#L-102"><span class="linenos">102</span></a><span class="k">def</span><span class="w"> </span><span class="nf">outcome</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-103"><a href="#L-103"><span class="linenos">103</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;What the run wants its last() record to say besides ok / error - e.g. a page run that kept its OCR result but</span>
+</span><span id="L-104"><a href="#L-104"><span class="linenos">104</span></a><span class="sd">    not a translation: outcome(error=info). An exception that ends the block overrides it.&quot;&quot;&quot;</span>
+</span><span id="L-105"><a href="#L-105"><span class="linenos">105</span></a>    <span class="n">page_id</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+</span><span id="L-106"><a href="#L-106"><span class="linenos">106</span></a>    <span class="k">if</span> <span class="n">page_id</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-107"><a href="#L-107"><span class="linenos">107</span></a>        <span class="k">return</span>
+</span><span id="L-108"><a href="#L-108"><span class="linenos">108</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-109"><a href="#L-109"><span class="linenos">109</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-110"><a href="#L-110"><span class="linenos">110</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-111"><a href="#L-111"><span class="linenos">111</span></a>            <span class="n">run</span><span class="p">[</span><span class="s2">&quot;outcome&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">fields</span><span class="p">)</span>
+</span><span id="L-112"><a href="#L-112"><span class="linenos">112</span></a>
+</span><span id="L-113"><a href="#L-113"><span class="linenos">113</span></a>
+</span><span id="L-114"><a href="#L-114"><span class="linenos">114</span></a><span class="k">def</span><span class="w"> </span><span class="nf">running</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-115"><a href="#L-115"><span class="linenos">115</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The kind of the run going on for this page now, else None.&quot;&quot;&quot;</span>
+</span><span id="L-116"><a href="#L-116"><span class="linenos">116</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-117"><a href="#L-117"><span class="linenos">117</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-118"><a href="#L-118"><span class="linenos">118</span></a>        <span class="k">return</span> <span class="n">run</span><span class="p">[</span><span class="s2">&quot;kind&quot;</span><span class="p">]</span> <span class="k">if</span> <span class="n">run</span> <span class="k">else</span> <span class="kc">None</span>
+</span><span id="L-119"><a href="#L-119"><span class="linenos">119</span></a>
+</span><span id="L-120"><a href="#L-120"><span class="linenos">120</span></a>
+</span><span id="L-121"><a href="#L-121"><span class="linenos">121</span></a><span class="k">def</span><span class="w"> </span><span class="nf">active</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+</span><span id="L-122"><a href="#L-122"><span class="linenos">122</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Pages with a run going on now (GET /projects/{id}/runs: the editor shows the OTHER pages that still translate).&quot;&quot;&quot;</span>
+</span><span id="L-123"><a href="#L-123"><span class="linenos">123</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-124"><a href="#L-124"><span class="linenos">124</span></a>        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">_RUNS</span><span class="p">)</span>
+</span><span id="L-125"><a href="#L-125"><span class="linenos">125</span></a>
+</span><span id="L-126"><a href="#L-126"><span class="linenos">126</span></a>
+</span><span id="L-127"><a href="#L-127"><span class="linenos">127</span></a><span class="k">def</span><span class="w"> </span><span class="nf">last</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-128"><a href="#L-128"><span class="linenos">128</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;How the last run of this page ended ({&quot;kind&quot;, &quot;ended&quot;, &quot;ok&quot;, &quot;error&quot;?, &quot;cancelled&quot;, ...}) if it ended less</span>
+</span><span id="L-129"><a href="#L-129"><span class="linenos">129</span></a><span class="sd">    than LAST_KEEP_S ago - while no run goes on.&quot;&quot;&quot;</span>
+</span><span id="L-130"><a href="#L-130"><span class="linenos">130</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-131"><a href="#L-131"><span class="linenos">131</span></a>        <span class="k">if</span> <span class="n">page_id</span> <span class="ow">in</span> <span class="n">_RUNS</span><span class="p">:</span>
+</span><span id="L-132"><a href="#L-132"><span class="linenos">132</span></a>            <span class="k">return</span> <span class="kc">None</span>
+</span><span id="L-133"><a href="#L-133"><span class="linenos">133</span></a>        <span class="n">rec</span> <span class="o">=</span> <span class="n">_LAST</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-134"><a href="#L-134"><span class="linenos">134</span></a>        <span class="k">if</span> <span class="n">rec</span> <span class="ow">and</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">-</span> <span class="n">rec</span><span class="p">[</span><span class="s2">&quot;ended&quot;</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">LAST_KEEP_S</span><span class="p">:</span>
+</span><span id="L-135"><a href="#L-135"><span class="linenos">135</span></a>            <span class="n">_LAST</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">page_id</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="L-136"><a href="#L-136"><span class="linenos">136</span></a>            <span class="n">rec</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="L-137"><a href="#L-137"><span class="linenos">137</span></a>        <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">rec</span><span class="p">)</span> <span class="k">if</span> <span class="n">rec</span> <span class="k">else</span> <span class="kc">None</span>
+</span><span id="L-138"><a href="#L-138"><span class="linenos">138</span></a>
+</span><span id="L-139"><a href="#L-139"><span class="linenos">139</span></a>
+</span><span id="L-140"><a href="#L-140"><span class="linenos">140</span></a><span class="k">def</span><span class="w"> </span><span class="nf">_update</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-141"><a href="#L-141"><span class="linenos">141</span></a>    <span class="n">page_id</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+</span><span id="L-142"><a href="#L-142"><span class="linenos">142</span></a>    <span class="k">if</span> <span class="n">page_id</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-143"><a href="#L-143"><span class="linenos">143</span></a>        <span class="k">return</span>
+</span><span id="L-144"><a href="#L-144"><span class="linenos">144</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-145"><a href="#L-145"><span class="linenos">145</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-146"><a href="#L-146"><span class="linenos">146</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-147"><a href="#L-147"><span class="linenos">147</span></a>            <span class="n">run</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">fields</span><span class="p">)</span>
+</span><span id="L-148"><a href="#L-148"><span class="linenos">148</span></a>
+</span><span id="L-149"><a href="#L-149"><span class="linenos">149</span></a>
+</span><span id="L-150"><a href="#L-150"><span class="linenos">150</span></a><span class="k">def</span><span class="w"> </span><span class="nf">step</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;&quot;</span><span class="p">,</span> <span class="n">code</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">args</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-151"><a href="#L-151"><span class="linenos">151</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The run moved on to step `name` (one of STEPS); clears the counter of the step before. `code` + `args`: the</span>
+</span><span id="L-152"><a href="#L-152"><span class="linenos">152</span></a><span class="sd">    detail line in a form the editor words in the user&#39;s language (js/editor-progress.js DETAILS); `detail` = the</span>
+</span><span id="L-153"><a href="#L-153"><span class="linenos">153</span></a><span class="sd">    English text, used when the editor does not know the code.&quot;&quot;&quot;</span>
+</span><span id="L-154"><a href="#L-154"><span class="linenos">154</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+</span><span id="L-155"><a href="#L-155"><span class="linenos">155</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">step</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">step_started</span><span class="o">=</span><span class="n">now</span><span class="p">,</span> <span class="n">done</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">total</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">,</span> <span class="n">detail_code</span><span class="o">=</span><span class="n">code</span><span class="p">,</span>
+</span><span id="L-156"><a href="#L-156"><span class="linenos">156</span></a>            <span class="n">detail_args</span><span class="o">=</span><span class="n">args</span><span class="p">,</span> <span class="n">detail_started</span><span class="o">=</span><span class="n">now</span><span class="p">)</span>
+</span><span id="L-157"><a href="#L-157"><span class="linenos">157</span></a>
+</span><span id="L-158"><a href="#L-158"><span class="linenos">158</span></a>
+</span><span id="L-159"><a href="#L-159"><span class="linenos">159</span></a><span class="k">def</span><span class="w"> </span><span class="nf">advance</span><span class="p">(</span><span class="n">done</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">total</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-160"><a href="#L-160"><span class="linenos">160</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Progress inside the current step (e.g. rows of a webtoon strip read so far / its height).&quot;&quot;&quot;</span>
+</span><span id="L-161"><a href="#L-161"><span class="linenos">161</span></a>    <span class="n">fields</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">done</span><span class="p">),</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">total</span><span class="p">)}</span>
+</span><span id="L-162"><a href="#L-162"><span class="linenos">162</span></a>    <span class="k">if</span> <span class="n">detail</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-163"><a href="#L-163"><span class="linenos">163</span></a>        <span class="n">fields</span><span class="p">[</span><span class="s2">&quot;detail&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">detail</span>
+</span><span id="L-164"><a href="#L-164"><span class="linenos">164</span></a>    <span class="n">_update</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span>
+</span><span id="L-165"><a href="#L-165"><span class="linenos">165</span></a>
+</span><span id="L-166"><a href="#L-166"><span class="linenos">166</span></a>
+</span><span id="L-167"><a href="#L-167"><span class="linenos">167</span></a><span class="k">def</span><span class="w"> </span><span class="nf">note</span><span class="p">(</span><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">code</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">args</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-168"><a href="#L-168"><span class="linenos">168</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;A line about what the step waits for right now (a key resting after its limit, a retry) - shown under it.</span>
+</span><span id="L-169"><a href="#L-169"><span class="linenos">169</span></a><span class="sd">    code + args: see step(). The snapshot&#39;s detail_elapsed counts from here (how long this key is waited for).&quot;&quot;&quot;</span>
+</span><span id="L-170"><a href="#L-170"><span class="linenos">170</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">,</span> <span class="n">detail_code</span><span class="o">=</span><span class="n">code</span><span class="p">,</span> <span class="n">detail_args</span><span class="o">=</span><span class="n">args</span><span class="p">,</span> <span class="n">detail_started</span><span class="o">=</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">())</span>
+</span><span id="L-171"><a href="#L-171"><span class="linenos">171</span></a>
+</span><span id="L-172"><a href="#L-172"><span class="linenos">172</span></a>
+</span><span id="L-173"><a href="#L-173"><span class="linenos">173</span></a><span class="k">def</span><span class="w"> </span><span class="nf">cancel</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span id="L-174"><a href="#L-174"><span class="linenos">174</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Ask the run of `page_id` to stop waiting for its translation. False when no run of that page is going on.&quot;&quot;&quot;</span>
+</span><span id="L-175"><a href="#L-175"><span class="linenos">175</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-176"><a href="#L-176"><span class="linenos">176</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-177"><a href="#L-177"><span class="linenos">177</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-178"><a href="#L-178"><span class="linenos">178</span></a>            <span class="k">return</span> <span class="kc">False</span>
+</span><span id="L-179"><a href="#L-179"><span class="linenos">179</span></a>        <span class="n">run</span><span class="p">[</span><span class="s2">&quot;cancel&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+</span><span id="L-180"><a href="#L-180"><span class="linenos">180</span></a>        <span class="k">return</span> <span class="kc">True</span>
+</span><span id="L-181"><a href="#L-181"><span class="linenos">181</span></a>
+</span><span id="L-182"><a href="#L-182"><span class="linenos">182</span></a>
+</span><span id="L-183"><a href="#L-183"><span class="linenos">183</span></a><span class="k">def</span><span class="w"> </span><span class="nf">cancelled</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span id="L-184"><a href="#L-184"><span class="linenos">184</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Whether the run of the current thread was asked to stop translating (False outside a tracked run).&quot;&quot;&quot;</span>
+</span><span id="L-185"><a href="#L-185"><span class="linenos">185</span></a>    <span class="n">page_id</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+</span><span id="L-186"><a href="#L-186"><span class="linenos">186</span></a>    <span class="k">if</span> <span class="n">page_id</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-187"><a href="#L-187"><span class="linenos">187</span></a>        <span class="k">return</span> <span class="kc">False</span>
+</span><span id="L-188"><a href="#L-188"><span class="linenos">188</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-189"><a href="#L-189"><span class="linenos">189</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-190"><a href="#L-190"><span class="linenos">190</span></a>        <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">run</span> <span class="ow">and</span> <span class="n">run</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;cancel&quot;</span><span class="p">))</span>
+</span><span id="L-191"><a href="#L-191"><span class="linenos">191</span></a>
+</span><span id="L-192"><a href="#L-192"><span class="linenos">192</span></a>
+</span><span id="L-193"><a href="#L-193"><span class="linenos">193</span></a><span class="k">def</span><span class="w"> </span><span class="nf">tracked</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span id="L-194"><a href="#L-194"><span class="linenos">194</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Whether the current thread runs a tracked page (only then can the translation be stopped).&quot;&quot;&quot;</span>
+</span><span id="L-195"><a href="#L-195"><span class="linenos">195</span></a>    <span class="k">return</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+</span><span id="L-196"><a href="#L-196"><span class="linenos">196</span></a>
+</span><span id="L-197"><a href="#L-197"><span class="linenos">197</span></a>
+</span><span id="L-198"><a href="#L-198"><span class="linenos">198</span></a><span class="k">def</span><span class="w"> </span><span class="nf">snapshot</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-199"><a href="#L-199"><span class="linenos">199</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The running page&#39;s progress for GET /pages/{id}/status, or None when no run of this page is going on.&quot;&quot;&quot;</span>
+</span><span id="L-200"><a href="#L-200"><span class="linenos">200</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="L-201"><a href="#L-201"><span class="linenos">201</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="L-202"><a href="#L-202"><span class="linenos">202</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="L-203"><a href="#L-203"><span class="linenos">203</span></a>            <span class="k">return</span> <span class="kc">None</span>
+</span><span id="L-204"><a href="#L-204"><span class="linenos">204</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">run</span><span class="p">)</span>
+</span><span id="L-205"><a href="#L-205"><span class="linenos">205</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+</span><span id="L-206"><a href="#L-206"><span class="linenos">206</span></a>    <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;outcome&quot;</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="L-207"><a href="#L-207"><span class="linenos">207</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
+</span><span id="L-208"><a href="#L-208"><span class="linenos">208</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;step_elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;step_started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
+</span><span id="L-209"><a href="#L-209"><span class="linenos">209</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;detail_elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;detail_started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
+</span><span id="L-210"><a href="#L-210"><span class="linenos">210</span></a>    <span class="k">return</span> <span class="n">run</span>
 </span></pre></div>
 
 
@@ -189,41 +358,238 @@ the replay script, tests).</p>
 
 
                 </section>
+                <section id="LAST_KEEP_S">
+                    <div class="attr variable">
+            <span class="name">LAST_KEEP_S</span>        =
+<span class="default_value">600</span>
+
+        
+    </div>
+    <a class="headerlink" href="#LAST_KEEP_S"></a>
+    
+            <div class="docstring"><p>How long (s) the outcome of a finished run is kept for GET /pages/{id}/status.</p>
+</div>
+
+
+                </section>
+                <section id="RunBusy">
+                            <input id="RunBusy-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr class">
+            
+    <span class="def">class</span>
+    <span class="name">RunBusy</span><wbr>(<span class="base">builtins.RuntimeError</span>):
+
+                <label class="view-source-button" for="RunBusy-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#RunBusy"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="RunBusy-49"><a href="#RunBusy-49"><span class="linenos">49</span></a><span class="k">class</span><span class="w"> </span><span class="nc">RunBusy</span><span class="p">(</span><span class="ne">RuntimeError</span><span class="p">):</span>
+</span><span id="RunBusy-50"><a href="#RunBusy-50"><span class="linenos">50</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;An exclusive run was asked for a page that already has one going on; `kind` = what that one is.&quot;&quot;&quot;</span>
+</span><span id="RunBusy-51"><a href="#RunBusy-51"><span class="linenos">51</span></a>
+</span><span id="RunBusy-52"><a href="#RunBusy-52"><span class="linenos">52</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+</span><span id="RunBusy-53"><a href="#RunBusy-53"><span class="linenos">53</span></a>        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;This page is busy (</span><span class="si">{</span><span class="n">kind</span><span class="si">}</span><span class="s2">).&quot;</span><span class="p">)</span>
+</span><span id="RunBusy-54"><a href="#RunBusy-54"><span class="linenos">54</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">kind</span> <span class="o">=</span> <span class="n">kind</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>An exclusive run was asked for a page that already has one going on; <code><a href="#RunBusy.kind">kind</a></code> = what that one is.</p>
+</div>
+
+
+                            <div id="RunBusy.__init__" class="classattr">
+                                        <input id="RunBusy.__init__-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="name">RunBusy</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">kind</span><span class="p">:</span> <span class="nb">str</span></span>)</span>
+
+                <label class="view-source-button" for="RunBusy.__init__-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#RunBusy.__init__"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="RunBusy.__init__-52"><a href="#RunBusy.__init__-52"><span class="linenos">52</span></a>    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+</span><span id="RunBusy.__init__-53"><a href="#RunBusy.__init__-53"><span class="linenos">53</span></a>        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;This page is busy (</span><span class="si">{</span><span class="n">kind</span><span class="si">}</span><span class="s2">).&quot;</span><span class="p">)</span>
+</span><span id="RunBusy.__init__-54"><a href="#RunBusy.__init__-54"><span class="linenos">54</span></a>        <span class="bp">self</span><span class="o">.</span><span class="n">kind</span> <span class="o">=</span> <span class="n">kind</span>
+</span></pre></div>
+
+
+    
+
+                            </div>
+                            <div id="RunBusy.kind" class="classattr">
+                                <div class="attr variable">
+            <span class="name">kind</span>
+
+        
+    </div>
+    <a class="headerlink" href="#RunBusy.kind"></a>
+    
+    
+
+                            </div>
+                </section>
                 <section id="track">
                             <input id="track-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
 <div class="attr function">
                     <div class="decorator decorator-contextmanager">@contextmanager</div>
 
         <span class="def">def</span>
-        <span class="name">track</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span>, </span><span class="param"><span class="n">kind</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">&#39;process&#39;</span>, </span><span class="param"><span class="n">translate</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span></span><span class="return-annotation">):</span></span>
+        <span class="name">track</span><span class="signature pdoc-code multiline">(<span class="param">	<span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span>,</span><span class="param">	<span class="n">kind</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">&#39;process&#39;</span>,</span><span class="param">	<span class="n">translate</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>,</span><span class="param">	<span class="n">steps</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>,</span><span class="param">	<span class="n">exclusive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>,</span><span class="param">	<span class="o">**</span><span class="n">extra</span></span><span class="return-annotation">):</span></span>
 
                 <label class="view-source-button" for="track-view-source"><span>View Source</span></label>
 
     </div>
     <a class="headerlink" href="#track"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="track-33"><a href="#track-33"><span class="linenos">33</span></a><span class="nd">@contextmanager</span>
-</span><span id="track-34"><a href="#track-34"><span class="linenos">34</span></a><span class="k">def</span><span class="w"> </span><span class="nf">track</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;process&quot;</span><span class="p">,</span> <span class="n">translate</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">):</span>
-</span><span id="track-35"><a href="#track-35"><span class="linenos">35</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="track-36"><a href="#track-36"><span class="linenos">36</span></a><span class="sd">    Marks the current thread as running page `page_id` until the block ends. kind: &quot;process&quot; | &quot;reocr&quot;.</span>
-</span><span id="track-37"><a href="#track-37"><span class="linenos">37</span></a><span class="sd">    translate=False (prefetch: OCR + cleaning only) leaves the translation step out of the list.</span>
-</span><span id="track-38"><a href="#track-38"><span class="linenos">38</span></a><span class="sd">    &quot;&quot;&quot;</span>
-</span><span id="track-39"><a href="#track-39"><span class="linenos">39</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-</span><span id="track-40"><a href="#track-40"><span class="linenos">40</span></a>    <span class="n">steps</span> <span class="o">=</span> <span class="p">[</span><span class="n">s</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">STEPS</span> <span class="k">if</span> <span class="n">translate</span> <span class="ow">or</span> <span class="n">s</span> <span class="o">!=</span> <span class="s2">&quot;translate&quot;</span><span class="p">]</span>
-</span><span id="track-41"><a href="#track-41"><span class="linenos">41</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
-</span><span id="track-42"><a href="#track-42"><span class="linenos">42</span></a>        <span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="n">kind</span><span class="p">,</span> <span class="s2">&quot;steps&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">,</span> <span class="s2">&quot;step&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">&quot;started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span> <span class="s2">&quot;step_started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span>
-</span><span id="track-43"><a href="#track-43"><span class="linenos">43</span></a>                          <span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;detail&quot;</span><span class="p">:</span> <span class="s2">&quot;&quot;</span><span class="p">}</span>
-</span><span id="track-44"><a href="#track-44"><span class="linenos">44</span></a>    <span class="n">token</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
-</span><span id="track-45"><a href="#track-45"><span class="linenos">45</span></a>    <span class="k">try</span><span class="p">:</span>
-</span><span id="track-46"><a href="#track-46"><span class="linenos">46</span></a>        <span class="k">yield</span>
-</span><span id="track-47"><a href="#track-47"><span class="linenos">47</span></a>    <span class="k">finally</span><span class="p">:</span>
-</span><span id="track-48"><a href="#track-48"><span class="linenos">48</span></a>        <span class="n">_CURRENT</span><span class="o">.</span><span class="n">reset</span><span class="p">(</span><span class="n">token</span><span class="p">)</span>
-</span><span id="track-49"><a href="#track-49"><span class="linenos">49</span></a>        <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
-</span><span id="track-50"><a href="#track-50"><span class="linenos">50</span></a>            <span class="n">_RUNS</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">page_id</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="track-68"><a href="#track-68"><span class="linenos"> 68</span></a><span class="nd">@contextmanager</span>
+</span><span id="track-69"><a href="#track-69"><span class="linenos"> 69</span></a><span class="k">def</span><span class="w"> </span><span class="nf">track</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span> <span class="n">kind</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;process&quot;</span><span class="p">,</span> <span class="n">translate</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">steps</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="track-70"><a href="#track-70"><span class="linenos"> 70</span></a>          <span class="n">exclusive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="o">**</span><span class="n">extra</span><span class="p">):</span>
+</span><span id="track-71"><a href="#track-71"><span class="linenos"> 71</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="track-72"><a href="#track-72"><span class="linenos"> 72</span></a><span class="sd">    Marks the current thread as running page `page_id` until the block ends. kind: &quot;process&quot; | &quot;reocr&quot; |</span>
+</span><span id="track-73"><a href="#track-73"><span class="linenos"> 73</span></a><span class="sd">    &quot;retranslate&quot; | &quot;bubble&quot; (one bubble retranslated; extra bubble=&lt;id&gt;). translate=False (prefetch: OCR + cleaning</span>
+</span><span id="track-74"><a href="#track-74"><span class="linenos"> 74</span></a><span class="sd">    only) leaves the translation step out of the list; `steps` = an own list (retranslate: [&quot;translate&quot;]).</span>
+</span><span id="track-75"><a href="#track-75"><span class="linenos"> 75</span></a><span class="sd">    exclusive=True: raise RunBusy (before anything starts) when the page already has a run. `extra` = more fields of</span>
+</span><span id="track-76"><a href="#track-76"><span class="linenos"> 76</span></a><span class="sd">    the snapshot. How the block ended is kept as last(page_id): an exception = {&quot;ok&quot;: False, &quot;error&quot;: info}, else</span>
+</span><span id="track-77"><a href="#track-77"><span class="linenos"> 77</span></a><span class="sd">    {&quot;ok&quot;: True} plus what the run noted with outcome().</span>
+</span><span id="track-78"><a href="#track-78"><span class="linenos"> 78</span></a><span class="sd">    &quot;&quot;&quot;</span>
+</span><span id="track-79"><a href="#track-79"><span class="linenos"> 79</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+</span><span id="track-80"><a href="#track-80"><span class="linenos"> 80</span></a>    <span class="n">steps</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">steps</span><span class="p">)</span> <span class="k">if</span> <span class="n">steps</span> <span class="k">else</span> <span class="p">[</span><span class="n">s</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">STEPS</span> <span class="k">if</span> <span class="n">translate</span> <span class="ow">or</span> <span class="n">s</span> <span class="o">!=</span> <span class="s2">&quot;translate&quot;</span><span class="p">]</span>
+</span><span id="track-81"><a href="#track-81"><span class="linenos"> 81</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="track-82"><a href="#track-82"><span class="linenos"> 82</span></a>        <span class="k">if</span> <span class="n">exclusive</span> <span class="ow">and</span> <span class="n">page_id</span> <span class="ow">in</span> <span class="n">_RUNS</span><span class="p">:</span>
+</span><span id="track-83"><a href="#track-83"><span class="linenos"> 83</span></a>            <span class="k">raise</span> <span class="n">RunBusy</span><span class="p">(</span><span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">][</span><span class="s2">&quot;kind&quot;</span><span class="p">])</span>
+</span><span id="track-84"><a href="#track-84"><span class="linenos"> 84</span></a>        <span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="n">kind</span><span class="p">,</span> <span class="s2">&quot;steps&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">,</span> <span class="s2">&quot;step&quot;</span><span class="p">:</span> <span class="n">steps</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">&quot;started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span> <span class="s2">&quot;step_started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span>
+</span><span id="track-85"><a href="#track-85"><span class="linenos"> 85</span></a>                          <span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;detail&quot;</span><span class="p">:</span> <span class="s2">&quot;&quot;</span><span class="p">,</span> <span class="s2">&quot;detail_code&quot;</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span> <span class="s2">&quot;detail_args&quot;</span><span class="p">:</span> <span class="p">{},</span>
+</span><span id="track-86"><a href="#track-86"><span class="linenos"> 86</span></a>                          <span class="s2">&quot;detail_started&quot;</span><span class="p">:</span> <span class="n">now</span><span class="p">,</span> <span class="s2">&quot;cancel&quot;</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span> <span class="s2">&quot;outcome&quot;</span><span class="p">:</span> <span class="p">{},</span> <span class="o">**</span><span class="n">extra</span><span class="p">}</span>
+</span><span id="track-87"><a href="#track-87"><span class="linenos"> 87</span></a>        <span class="n">mine</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span>
+</span><span id="track-88"><a href="#track-88"><span class="linenos"> 88</span></a>    <span class="n">token</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="track-89"><a href="#track-89"><span class="linenos"> 89</span></a>    <span class="n">ended</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;ok&quot;</span><span class="p">:</span> <span class="kc">True</span><span class="p">}</span>
+</span><span id="track-90"><a href="#track-90"><span class="linenos"> 90</span></a>    <span class="k">try</span><span class="p">:</span>
+</span><span id="track-91"><a href="#track-91"><span class="linenos"> 91</span></a>        <span class="k">yield</span>
+</span><span id="track-92"><a href="#track-92"><span class="linenos"> 92</span></a>    <span class="k">except</span> <span class="ne">BaseException</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+</span><span id="track-93"><a href="#track-93"><span class="linenos"> 93</span></a>        <span class="n">ended</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;ok&quot;</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span> <span class="s2">&quot;error&quot;</span><span class="p">:</span> <span class="n">_error_info</span><span class="p">(</span><span class="n">e</span><span class="p">)}</span>
+</span><span id="track-94"><a href="#track-94"><span class="linenos"> 94</span></a>        <span class="k">raise</span>
+</span><span id="track-95"><a href="#track-95"><span class="linenos"> 95</span></a>    <span class="k">finally</span><span class="p">:</span>
+</span><span id="track-96"><a href="#track-96"><span class="linenos"> 96</span></a>        <span class="n">_CURRENT</span><span class="o">.</span><span class="n">reset</span><span class="p">(</span><span class="n">token</span><span class="p">)</span>
+</span><span id="track-97"><a href="#track-97"><span class="linenos"> 97</span></a>        <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="track-98"><a href="#track-98"><span class="linenos"> 98</span></a>            <span class="k">if</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span> <span class="ow">is</span> <span class="n">mine</span><span class="p">:</span>
+</span><span id="track-99"><a href="#track-99"><span class="linenos"> 99</span></a>                <span class="n">_RUNS</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">page_id</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="track-100"><a href="#track-100"><span class="linenos">100</span></a>            <span class="n">_LAST</span><span class="p">[</span><span class="n">page_id</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;kind&quot;</span><span class="p">:</span> <span class="n">kind</span><span class="p">,</span> <span class="s2">&quot;ended&quot;</span><span class="p">:</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">(),</span> <span class="s2">&quot;cancelled&quot;</span><span class="p">:</span> <span class="n">mine</span><span class="p">[</span><span class="s2">&quot;cancel&quot;</span><span class="p">],</span>
+</span><span id="track-101"><a href="#track-101"><span class="linenos">101</span></a>                              <span class="o">**</span><span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">mine</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">extra</span><span class="p">},</span> <span class="o">**</span><span class="n">mine</span><span class="p">[</span><span class="s2">&quot;outcome&quot;</span><span class="p">],</span> <span class="o">**</span><span class="n">ended</span><span class="p">}</span>
 </span></pre></div>
 
 
-            <div class="docstring"><p>Marks the current thread as running page <code>page_id</code> until the block ends. kind: "process" | "reocr".
-translate=False (prefetch: OCR + cleaning only) leaves the translation step out of the list.</p>
+            <div class="docstring"><p>Marks the current thread as running page <code>page_id</code> until the block ends. kind: "process" | "reocr" |
+"retranslate" | "bubble" (one bubble retranslated; extra bubble=<id>). translate=False (prefetch: OCR + cleaning
+only) leaves the translation step out of the list; <code>steps</code> = an own list (retranslate: ["translate"]).
+exclusive=True: raise RunBusy (before anything starts) when the page already has a run. <code>extra</code> = more fields of
+the snapshot. How the block ended is kept as last(page_id): an exception = {"ok": False, "error": info}, else
+{"ok": True} plus what the run noted with outcome().</p>
+</div>
+
+
+                </section>
+                <section id="outcome">
+                            <input id="outcome-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">outcome</span><span class="signature pdoc-code condensed">(<span class="param"><span class="o">**</span><span class="n">fields</span></span><span class="return-annotation">) -> <span class="kc">None</span>:</span></span>
+
+                <label class="view-source-button" for="outcome-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#outcome"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="outcome-104"><a href="#outcome-104"><span class="linenos">104</span></a><span class="k">def</span><span class="w"> </span><span class="nf">outcome</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="outcome-105"><a href="#outcome-105"><span class="linenos">105</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;What the run wants its last() record to say besides ok / error - e.g. a page run that kept its OCR result but</span>
+</span><span id="outcome-106"><a href="#outcome-106"><span class="linenos">106</span></a><span class="sd">    not a translation: outcome(error=info). An exception that ends the block overrides it.&quot;&quot;&quot;</span>
+</span><span id="outcome-107"><a href="#outcome-107"><span class="linenos">107</span></a>    <span class="n">page_id</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+</span><span id="outcome-108"><a href="#outcome-108"><span class="linenos">108</span></a>    <span class="k">if</span> <span class="n">page_id</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="outcome-109"><a href="#outcome-109"><span class="linenos">109</span></a>        <span class="k">return</span>
+</span><span id="outcome-110"><a href="#outcome-110"><span class="linenos">110</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="outcome-111"><a href="#outcome-111"><span class="linenos">111</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="outcome-112"><a href="#outcome-112"><span class="linenos">112</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="outcome-113"><a href="#outcome-113"><span class="linenos">113</span></a>            <span class="n">run</span><span class="p">[</span><span class="s2">&quot;outcome&quot;</span><span class="p">]</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">fields</span><span class="p">)</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>What the run wants its last() record to say besides ok / error - e.g. a page run that kept its OCR result but
+not a translation: outcome(error=info). An exception that ends the block overrides it.</p>
+</div>
+
+
+                </section>
+                <section id="running">
+                            <input id="running-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">running</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span></span><span class="return-annotation">) -> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span>:</span></span>
+
+                <label class="view-source-button" for="running-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#running"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="running-116"><a href="#running-116"><span class="linenos">116</span></a><span class="k">def</span><span class="w"> </span><span class="nf">running</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="running-117"><a href="#running-117"><span class="linenos">117</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The kind of the run going on for this page now, else None.&quot;&quot;&quot;</span>
+</span><span id="running-118"><a href="#running-118"><span class="linenos">118</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="running-119"><a href="#running-119"><span class="linenos">119</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="running-120"><a href="#running-120"><span class="linenos">120</span></a>        <span class="k">return</span> <span class="n">run</span><span class="p">[</span><span class="s2">&quot;kind&quot;</span><span class="p">]</span> <span class="k">if</span> <span class="n">run</span> <span class="k">else</span> <span class="kc">None</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>The kind of the run going on for this page now, else None.</p>
+</div>
+
+
+                </section>
+                <section id="active">
+                            <input id="active-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">active</span><span class="signature pdoc-code condensed">(<span class="return-annotation">) -> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span>:</span></span>
+
+                <label class="view-source-button" for="active-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#active"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="active-123"><a href="#active-123"><span class="linenos">123</span></a><span class="k">def</span><span class="w"> </span><span class="nf">active</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+</span><span id="active-124"><a href="#active-124"><span class="linenos">124</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Pages with a run going on now (GET /projects/{id}/runs: the editor shows the OTHER pages that still translate).&quot;&quot;&quot;</span>
+</span><span id="active-125"><a href="#active-125"><span class="linenos">125</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="active-126"><a href="#active-126"><span class="linenos">126</span></a>        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">_RUNS</span><span class="p">)</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Pages with a run going on now (GET /projects/{id}/runs: the editor shows the OTHER pages that still translate).</p>
+</div>
+
+
+                </section>
+                <section id="last">
+                            <input id="last-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">last</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span></span><span class="return-annotation">) -> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span>:</span></span>
+
+                <label class="view-source-button" for="last-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#last"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="last-129"><a href="#last-129"><span class="linenos">129</span></a><span class="k">def</span><span class="w"> </span><span class="nf">last</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="last-130"><a href="#last-130"><span class="linenos">130</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;How the last run of this page ended ({&quot;kind&quot;, &quot;ended&quot;, &quot;ok&quot;, &quot;error&quot;?, &quot;cancelled&quot;, ...}) if it ended less</span>
+</span><span id="last-131"><a href="#last-131"><span class="linenos">131</span></a><span class="sd">    than LAST_KEEP_S ago - while no run goes on.&quot;&quot;&quot;</span>
+</span><span id="last-132"><a href="#last-132"><span class="linenos">132</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="last-133"><a href="#last-133"><span class="linenos">133</span></a>        <span class="k">if</span> <span class="n">page_id</span> <span class="ow">in</span> <span class="n">_RUNS</span><span class="p">:</span>
+</span><span id="last-134"><a href="#last-134"><span class="linenos">134</span></a>            <span class="k">return</span> <span class="kc">None</span>
+</span><span id="last-135"><a href="#last-135"><span class="linenos">135</span></a>        <span class="n">rec</span> <span class="o">=</span> <span class="n">_LAST</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="last-136"><a href="#last-136"><span class="linenos">136</span></a>        <span class="k">if</span> <span class="n">rec</span> <span class="ow">and</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">-</span> <span class="n">rec</span><span class="p">[</span><span class="s2">&quot;ended&quot;</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">LAST_KEEP_S</span><span class="p">:</span>
+</span><span id="last-137"><a href="#last-137"><span class="linenos">137</span></a>            <span class="n">_LAST</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">page_id</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="last-138"><a href="#last-138"><span class="linenos">138</span></a>            <span class="n">rec</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="last-139"><a href="#last-139"><span class="linenos">139</span></a>        <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">rec</span><span class="p">)</span> <span class="k">if</span> <span class="n">rec</span> <span class="k">else</span> <span class="kc">None</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>How the last run of this page ended ({"kind", "ended", "ok", "error"?, "cancelled", ...}) if it ended less
+than LAST_KEEP_S ago - while no run goes on.</p>
 </div>
 
 
@@ -233,19 +599,25 @@ translate=False (prefetch: OCR + cleaning only) leaves the translation step out 
 <div class="attr function">
             
         <span class="def">def</span>
-        <span class="name">step</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">name</span><span class="p">:</span> <span class="nb">str</span>, </span><span class="param"><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">&#39;&#39;</span></span><span class="return-annotation">) -> <span class="kc">None</span>:</span></span>
+        <span class="name">step</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">name</span><span class="p">:</span> <span class="nb">str</span>, </span><span class="param"><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">&#39;&#39;</span>, </span><span class="param"><span class="n">code</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>, </span><span class="param"><span class="o">**</span><span class="n">args</span></span><span class="return-annotation">) -> <span class="kc">None</span>:</span></span>
 
                 <label class="view-source-button" for="step-view-source"><span>View Source</span></label>
 
     </div>
     <a class="headerlink" href="#step"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="step-63"><a href="#step-63"><span class="linenos">63</span></a><span class="k">def</span><span class="w"> </span><span class="nf">step</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;&quot;</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="step-64"><a href="#step-64"><span class="linenos">64</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The run moved on to step `name` (one of STEPS); clears the counter of the step before.&quot;&quot;&quot;</span>
-</span><span id="step-65"><a href="#step-65"><span class="linenos">65</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">step</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">step_started</span><span class="o">=</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">(),</span> <span class="n">done</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">total</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">)</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="step-152"><a href="#step-152"><span class="linenos">152</span></a><span class="k">def</span><span class="w"> </span><span class="nf">step</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;&quot;</span><span class="p">,</span> <span class="n">code</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">args</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="step-153"><a href="#step-153"><span class="linenos">153</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The run moved on to step `name` (one of STEPS); clears the counter of the step before. `code` + `args`: the</span>
+</span><span id="step-154"><a href="#step-154"><span class="linenos">154</span></a><span class="sd">    detail line in a form the editor words in the user&#39;s language (js/editor-progress.js DETAILS); `detail` = the</span>
+</span><span id="step-155"><a href="#step-155"><span class="linenos">155</span></a><span class="sd">    English text, used when the editor does not know the code.&quot;&quot;&quot;</span>
+</span><span id="step-156"><a href="#step-156"><span class="linenos">156</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+</span><span id="step-157"><a href="#step-157"><span class="linenos">157</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">step</span><span class="o">=</span><span class="n">name</span><span class="p">,</span> <span class="n">step_started</span><span class="o">=</span><span class="n">now</span><span class="p">,</span> <span class="n">done</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">total</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">,</span> <span class="n">detail_code</span><span class="o">=</span><span class="n">code</span><span class="p">,</span>
+</span><span id="step-158"><a href="#step-158"><span class="linenos">158</span></a>            <span class="n">detail_args</span><span class="o">=</span><span class="n">args</span><span class="p">,</span> <span class="n">detail_started</span><span class="o">=</span><span class="n">now</span><span class="p">)</span>
 </span></pre></div>
 
 
-            <div class="docstring"><p>The run moved on to step <code>name</code> (one of STEPS); clears the counter of the step before.</p>
+            <div class="docstring"><p>The run moved on to step <code>name</code> (one of STEPS); clears the counter of the step before. <code>code</code> + <code>args</code>: the
+detail line in a form the editor words in the user's language (js/editor-progress.js DETAILS); <code>detail</code> = the
+English text, used when the editor does not know the code.</p>
 </div>
 
 
@@ -261,12 +633,12 @@ translate=False (prefetch: OCR + cleaning only) leaves the translation step out 
 
     </div>
     <a class="headerlink" href="#advance"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="advance-68"><a href="#advance-68"><span class="linenos">68</span></a><span class="k">def</span><span class="w"> </span><span class="nf">advance</span><span class="p">(</span><span class="n">done</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">total</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="advance-69"><a href="#advance-69"><span class="linenos">69</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Progress inside the current step (e.g. rows of a webtoon strip read so far / its height).&quot;&quot;&quot;</span>
-</span><span id="advance-70"><a href="#advance-70"><span class="linenos">70</span></a>    <span class="n">fields</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">done</span><span class="p">),</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">total</span><span class="p">)}</span>
-</span><span id="advance-71"><a href="#advance-71"><span class="linenos">71</span></a>    <span class="k">if</span> <span class="n">detail</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="advance-72"><a href="#advance-72"><span class="linenos">72</span></a>        <span class="n">fields</span><span class="p">[</span><span class="s2">&quot;detail&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">detail</span>
-</span><span id="advance-73"><a href="#advance-73"><span class="linenos">73</span></a>    <span class="n">_update</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="advance-161"><a href="#advance-161"><span class="linenos">161</span></a><span class="k">def</span><span class="w"> </span><span class="nf">advance</span><span class="p">(</span><span class="n">done</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">total</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span> <span class="n">detail</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="advance-162"><a href="#advance-162"><span class="linenos">162</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Progress inside the current step (e.g. rows of a webtoon strip read so far / its height).&quot;&quot;&quot;</span>
+</span><span id="advance-163"><a href="#advance-163"><span class="linenos">163</span></a>    <span class="n">fields</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;done&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">done</span><span class="p">),</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">total</span><span class="p">)}</span>
+</span><span id="advance-164"><a href="#advance-164"><span class="linenos">164</span></a>    <span class="k">if</span> <span class="n">detail</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="advance-165"><a href="#advance-165"><span class="linenos">165</span></a>        <span class="n">fields</span><span class="p">[</span><span class="s2">&quot;detail&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">detail</span>
+</span><span id="advance-166"><a href="#advance-166"><span class="linenos">166</span></a>    <span class="n">_update</span><span class="p">(</span><span class="o">**</span><span class="n">fields</span><span class="p">)</span>
 </span></pre></div>
 
 
@@ -280,19 +652,97 @@ translate=False (prefetch: OCR + cleaning only) leaves the translation step out 
 <div class="attr function">
             
         <span class="def">def</span>
-        <span class="name">note</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span></span><span class="return-annotation">) -> <span class="kc">None</span>:</span></span>
+        <span class="name">note</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span>, </span><span class="param"><span class="n">code</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>, </span><span class="param"><span class="o">**</span><span class="n">args</span></span><span class="return-annotation">) -> <span class="kc">None</span>:</span></span>
 
                 <label class="view-source-button" for="note-view-source"><span>View Source</span></label>
 
     </div>
     <a class="headerlink" href="#note"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="note-76"><a href="#note-76"><span class="linenos">76</span></a><span class="k">def</span><span class="w"> </span><span class="nf">note</span><span class="p">(</span><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="note-77"><a href="#note-77"><span class="linenos">77</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;A line about what the step waits for right now (a key resting after its limit, a retry) - shown under it.&quot;&quot;&quot;</span>
-</span><span id="note-78"><a href="#note-78"><span class="linenos">78</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">)</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="note-169"><a href="#note-169"><span class="linenos">169</span></a><span class="k">def</span><span class="w"> </span><span class="nf">note</span><span class="p">(</span><span class="n">detail</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">code</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">args</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="note-170"><a href="#note-170"><span class="linenos">170</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;A line about what the step waits for right now (a key resting after its limit, a retry) - shown under it.</span>
+</span><span id="note-171"><a href="#note-171"><span class="linenos">171</span></a><span class="sd">    code + args: see step(). The snapshot&#39;s detail_elapsed counts from here (how long this key is waited for).&quot;&quot;&quot;</span>
+</span><span id="note-172"><a href="#note-172"><span class="linenos">172</span></a>    <span class="n">_update</span><span class="p">(</span><span class="n">detail</span><span class="o">=</span><span class="n">detail</span><span class="p">,</span> <span class="n">detail_code</span><span class="o">=</span><span class="n">code</span><span class="p">,</span> <span class="n">detail_args</span><span class="o">=</span><span class="n">args</span><span class="p">,</span> <span class="n">detail_started</span><span class="o">=</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">())</span>
 </span></pre></div>
 
 
-            <div class="docstring"><p>A line about what the step waits for right now (a key resting after its limit, a retry) - shown under it.</p>
+            <div class="docstring"><p>A line about what the step waits for right now (a key resting after its limit, a retry) - shown under it.
+code + args: see step(). The snapshot's detail_elapsed counts from here (how long this key is waited for).</p>
+</div>
+
+
+                </section>
+                <section id="cancel">
+                            <input id="cancel-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">cancel</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span></span><span class="return-annotation">) -> <span class="nb">bool</span>:</span></span>
+
+                <label class="view-source-button" for="cancel-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#cancel"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="cancel-175"><a href="#cancel-175"><span class="linenos">175</span></a><span class="k">def</span><span class="w"> </span><span class="nf">cancel</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span id="cancel-176"><a href="#cancel-176"><span class="linenos">176</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Ask the run of `page_id` to stop waiting for its translation. False when no run of that page is going on.&quot;&quot;&quot;</span>
+</span><span id="cancel-177"><a href="#cancel-177"><span class="linenos">177</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="cancel-178"><a href="#cancel-178"><span class="linenos">178</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="cancel-179"><a href="#cancel-179"><span class="linenos">179</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="cancel-180"><a href="#cancel-180"><span class="linenos">180</span></a>            <span class="k">return</span> <span class="kc">False</span>
+</span><span id="cancel-181"><a href="#cancel-181"><span class="linenos">181</span></a>        <span class="n">run</span><span class="p">[</span><span class="s2">&quot;cancel&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+</span><span id="cancel-182"><a href="#cancel-182"><span class="linenos">182</span></a>        <span class="k">return</span> <span class="kc">True</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Ask the run of <code>page_id</code> to stop waiting for its translation. False when no run of that page is going on.</p>
+</div>
+
+
+                </section>
+                <section id="cancelled">
+                            <input id="cancelled-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">cancelled</span><span class="signature pdoc-code condensed">(<span class="return-annotation">) -> <span class="nb">bool</span>:</span></span>
+
+                <label class="view-source-button" for="cancelled-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#cancelled"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="cancelled-185"><a href="#cancelled-185"><span class="linenos">185</span></a><span class="k">def</span><span class="w"> </span><span class="nf">cancelled</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span id="cancelled-186"><a href="#cancelled-186"><span class="linenos">186</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Whether the run of the current thread was asked to stop translating (False outside a tracked run).&quot;&quot;&quot;</span>
+</span><span id="cancelled-187"><a href="#cancelled-187"><span class="linenos">187</span></a>    <span class="n">page_id</span> <span class="o">=</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+</span><span id="cancelled-188"><a href="#cancelled-188"><span class="linenos">188</span></a>    <span class="k">if</span> <span class="n">page_id</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="cancelled-189"><a href="#cancelled-189"><span class="linenos">189</span></a>        <span class="k">return</span> <span class="kc">False</span>
+</span><span id="cancelled-190"><a href="#cancelled-190"><span class="linenos">190</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="cancelled-191"><a href="#cancelled-191"><span class="linenos">191</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="cancelled-192"><a href="#cancelled-192"><span class="linenos">192</span></a>        <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">run</span> <span class="ow">and</span> <span class="n">run</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;cancel&quot;</span><span class="p">))</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Whether the run of the current thread was asked to stop translating (False outside a tracked run).</p>
+</div>
+
+
+                </section>
+                <section id="tracked">
+                            <input id="tracked-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+            
+        <span class="def">def</span>
+        <span class="name">tracked</span><span class="signature pdoc-code condensed">(<span class="return-annotation">) -> <span class="nb">bool</span>:</span></span>
+
+                <label class="view-source-button" for="tracked-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#tracked"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="tracked-195"><a href="#tracked-195"><span class="linenos">195</span></a><span class="k">def</span><span class="w"> </span><span class="nf">tracked</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span id="tracked-196"><a href="#tracked-196"><span class="linenos">196</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Whether the current thread runs a tracked page (only then can the translation be stopped).&quot;&quot;&quot;</span>
+</span><span id="tracked-197"><a href="#tracked-197"><span class="linenos">197</span></a>    <span class="k">return</span> <span class="n">_CURRENT</span><span class="o">.</span><span class="n">get</span><span class="p">()</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Whether the current thread runs a tracked page (only then can the translation be stopped).</p>
 </div>
 
 
@@ -308,17 +758,19 @@ translate=False (prefetch: OCR + cleaning only) leaves the translation step out 
 
     </div>
     <a class="headerlink" href="#snapshot"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="snapshot-81"><a href="#snapshot-81"><span class="linenos">81</span></a><span class="k">def</span><span class="w"> </span><span class="nf">snapshot</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="snapshot-82"><a href="#snapshot-82"><span class="linenos">82</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The running page&#39;s progress for GET /pages/{id}/status, or None when no run of this page is going on.&quot;&quot;&quot;</span>
-</span><span id="snapshot-83"><a href="#snapshot-83"><span class="linenos">83</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
-</span><span id="snapshot-84"><a href="#snapshot-84"><span class="linenos">84</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
-</span><span id="snapshot-85"><a href="#snapshot-85"><span class="linenos">85</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-</span><span id="snapshot-86"><a href="#snapshot-86"><span class="linenos">86</span></a>            <span class="k">return</span> <span class="kc">None</span>
-</span><span id="snapshot-87"><a href="#snapshot-87"><span class="linenos">87</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">run</span><span class="p">)</span>
-</span><span id="snapshot-88"><a href="#snapshot-88"><span class="linenos">88</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
-</span><span id="snapshot-89"><a href="#snapshot-89"><span class="linenos">89</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
-</span><span id="snapshot-90"><a href="#snapshot-90"><span class="linenos">90</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;step_elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;step_started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
-</span><span id="snapshot-91"><a href="#snapshot-91"><span class="linenos">91</span></a>    <span class="k">return</span> <span class="n">run</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="snapshot-200"><a href="#snapshot-200"><span class="linenos">200</span></a><span class="k">def</span><span class="w"> </span><span class="nf">snapshot</span><span class="p">(</span><span class="n">page_id</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="snapshot-201"><a href="#snapshot-201"><span class="linenos">201</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;The running page&#39;s progress for GET /pages/{id}/status, or None when no run of this page is going on.&quot;&quot;&quot;</span>
+</span><span id="snapshot-202"><a href="#snapshot-202"><span class="linenos">202</span></a>    <span class="k">with</span> <span class="n">_LOCK</span><span class="p">:</span>
+</span><span id="snapshot-203"><a href="#snapshot-203"><span class="linenos">203</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="n">_RUNS</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">page_id</span><span class="p">)</span>
+</span><span id="snapshot-204"><a href="#snapshot-204"><span class="linenos">204</span></a>        <span class="k">if</span> <span class="n">run</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+</span><span id="snapshot-205"><a href="#snapshot-205"><span class="linenos">205</span></a>            <span class="k">return</span> <span class="kc">None</span>
+</span><span id="snapshot-206"><a href="#snapshot-206"><span class="linenos">206</span></a>        <span class="n">run</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">run</span><span class="p">)</span>
+</span><span id="snapshot-207"><a href="#snapshot-207"><span class="linenos">207</span></a>    <span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span>
+</span><span id="snapshot-208"><a href="#snapshot-208"><span class="linenos">208</span></a>    <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;outcome&quot;</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+</span><span id="snapshot-209"><a href="#snapshot-209"><span class="linenos">209</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
+</span><span id="snapshot-210"><a href="#snapshot-210"><span class="linenos">210</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;step_elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;step_started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
+</span><span id="snapshot-211"><a href="#snapshot-211"><span class="linenos">211</span></a>    <span class="n">run</span><span class="p">[</span><span class="s2">&quot;detail_elapsed&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">now</span> <span class="o">-</span> <span class="n">run</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">&quot;detail_started&quot;</span><span class="p">),</span> <span class="mi">1</span><span class="p">)</span>
+</span><span id="snapshot-212"><a href="#snapshot-212"><span class="linenos">212</span></a>    <span class="k">return</span> <span class="n">run</span>
 </span></pre></div>
 
 

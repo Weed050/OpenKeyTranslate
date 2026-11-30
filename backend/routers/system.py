@@ -28,6 +28,7 @@ class ExportRequest(BaseModel):
     include_secrets: bool = False     # API keys in settings.json + the .env file - opt-in: a zip gets copied around
     include_models: bool = False      # HuggingFace / PaddleX caches (big, but the new PC then needs no download)
     include_logs: bool = False
+    include_research: bool = False    # <app root>/research (thesis script outputs; the Settings checkbox is on by default)
     # the browser's own preferences (localStorage "okt-*": keyboard shortcuts, appearance, editor switches) - the
     # backend cannot read them, so the page sends them along; None = not wanted
     browser_prefs: dict[str, str] | None = None
@@ -92,6 +93,85 @@ async def ocr_runtime_info():
     loaded = RUNTIME.get("device") is not None
     return {"loaded": loaded, "runtime": dict(RUNTIME) if loaded else None, "paddle": "%s %s" % installed_paddle(),
             "selftest": report}
+
+
+@router.post("/desktop-shortcut")
+def desktop_shortcut():
+    """Settings > About > Create desktop shortcut: an OpenKeyTranslate shortcut on the Windows desktop pointing at the
+    program as it runs now (services/shortcut_service.py)."""
+    from services.shortcut_service import create_desktop_shortcut
+    try:
+        return {"path": create_desktop_shortcut()}
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=f"The shortcut could not be created: {e}")
+
+
+@router.get("/ocr")
+async def ocr_status():
+    """The background load of the OCR model (services/ocr_pipeline.PageOCR): state idle / loading / ready / error,
+    seconds so far, the usual load time, whether the model files are being downloaded (first start). The frontend
+    shows it in a corner and locks the OCR buttons until "ready"."""
+    from services.ocr_pipeline import ocr
+    return ocr.status()
+
+
+@router.post("/ocr/retry")
+def ocr_retry():
+    """Load the OCR model again after a failed load (a first start without internet, connected now)."""
+    from services.ocr_pipeline import ocr
+    ocr.start()
+    return ocr.status()
+
+
+def translation_keys() -> dict:
+    """Translation switched on + how many keys of the pool can be used (the same rule as the health check)."""
+    from core.config import get_setting
+    from services.providers import pool_entries, unusable_reason
+    usable = [e for e in pool_entries() if not unusable_reason(e)]
+    return {"on": bool(get_setting("translation_on", True)), "usable_keys": len(usable),
+            "local": sum(1 for e in usable if e.get("provider") == "openai_compat"
+                         and any(h in (e.get("base_url") or "") for h in ("localhost", "127.0.0.1")))}
+
+
+@router.get("/setup")
+async def setup_status():
+    """
+    Everything the first start needs, in one answer (js/ocr-status.js = the download notice + locked buttons,
+    js/getting-started.js = the "Getting started" steps): the OCR model (load + our download of its files: bytes,
+    model i of n, speed, paused / error), the memory model (switched on?, load, download) and the translation keys.
+    """
+    from core.config import get_setting
+    from services.ocr_pipeline import ocr
+    from services.memory_service import embedder_status
+    from services.model_setup import JOBS
+    return {"ocr": ocr.status(),
+            "memory": {**embedder_status(), "on": bool(get_setting("memory_on", True)), "files": JOBS["memory"].info()},
+            "translation": translation_keys()}
+
+
+@router.post("/models/{key}/pause")
+def model_pause(key: str):
+    """Pause the download of a model (what is on disk stays; Resume continues from there)."""
+    from services import model_setup
+    if key not in model_setup.KEYS:
+        raise HTTPException(status_code=404, detail="Unknown model")
+    return model_setup.pause(key)
+
+
+@router.post("/models/{key}/resume")
+def model_resume(key: str):
+    """Resume (or retry) the download of a model - the owner loads it again, which continues the download."""
+    from services import model_setup
+    if key not in model_setup.KEYS:
+        raise HTTPException(status_code=404, detail="Unknown model")
+    model_setup.clear_pause(key)
+    if key == "ocr":
+        from services.ocr_pipeline import ocr
+        ocr.start()
+    else:
+        from services.memory_service import warm_up_embedder_async
+        warm_up_embedder_async()
+    return model_setup.JOBS[key].info()
 
 
 @router.get("/health")
@@ -252,10 +332,86 @@ def export_all(payload: ExportRequest):
     from services import backup_service as bs
     try:
         job_id = bs.start_job("export", bs.create_backup, payload.path, payload.include_secrets,
-                              payload.include_models, payload.include_logs, payload.browser_prefs)
+                              payload.include_models, payload.include_logs, payload.browser_prefs,
+                              include_research=payload.include_research)
     except bs.BackupError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return {"job_id": job_id}
+
+
+@router.get("/research")
+def research_runs():
+    """Study results page (research.html): the run folders of <app root>/research and their files (names, sizes)."""
+    from services.research_service import list_runs
+    return list_runs()
+
+
+@router.get("/research/{folder}/{name}")
+def research_file(folder: str, name: str):
+    """One file of a run folder (replay bubbles.jsonl etc.) - full manga texts, served to local pages only (CORS)."""
+    from fastapi.responses import FileResponse
+    from services.research_service import file_path
+    try:
+        path = file_path(folder, name)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return FileResponse(path, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------- interface languages (services/lang_service.py)
+
+class LangCreateRequest(BaseModel):
+    code: str
+    language: str
+    locale: str | None = None
+
+
+@router.get("/lang")
+def languages():
+    """Settings > Appearance > Language: built-in and the user's language files, with how many texts each has."""
+    from services.lang_service import list_languages
+    return list_languages()
+
+
+@router.post("/lang")
+def language_create(payload: LangCreateRequest):
+    """New <app root>/lang/<code>.json from the list of texts (empty values to translate). Never overwrites."""
+    from services.lang_service import LangError, create
+    try:
+        return create(payload.code, payload.language, payload.locale)
+    except LangError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/lang/open-folder")
+async def language_folder():
+    """Open <app root>/lang in the file explorer (created first when it is not there yet)."""
+    from services.lang_service import open_folder_path
+    return await open_path(OpenPathRequest(path=open_folder_path()))
+
+
+@router.get("/lang/{code}")
+def language(code: str):
+    """One language for js/i18n.js: built-in strings with the user's file on top ({code, language, locale, strings})."""
+    from services.lang_service import LangError, load
+    try:
+        return load(code)
+    except LangError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.post("/lang/{code}/fill")
+def language_fill(code: str):
+    """Add the texts the user's file does not have yet (empty values) - e.g. after an update translated more pages."""
+    from services.lang_service import LangError, fill_missing
+    try:
+        return fill_missing(code)
+    except LangError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.post("/import/inspect")

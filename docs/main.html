@@ -39,6 +39,9 @@
                     <a class="variable" href="#app">app</a>
             </li>
             <li>
+                    <a class="function" href="#revalidate_frontend">revalidate_frontend</a>
+            </li>
+            <li>
                     <a class="function" href="#home">home</a>
             </li>
     </ul>
@@ -151,70 +154,87 @@ of this file).</p>
 </span><span id="L-79"><a href="#L-79"><span class="linenos"> 79</span></a>    <span class="k">finally</span><span class="p">:</span>
 </span><span id="L-80"><a href="#L-80"><span class="linenos"> 80</span></a>        <span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
 </span><span id="L-81"><a href="#L-81"><span class="linenos"> 81</span></a>
-</span><span id="L-82"><a href="#L-82"><span class="linenos"> 82</span></a>    <span class="n">warm_up_embedder_async</span><span class="p">()</span>   <span class="c1"># background thread: correction memory is not needed until the first translation / save</span>
-</span><span id="L-83"><a href="#L-83"><span class="linenos"> 83</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Embedding model loading in the background; the app is ready.&quot;</span><span class="p">)</span>
-</span><span id="L-84"><a href="#L-84"><span class="linenos"> 84</span></a>    <span class="n">_quiet_connection_resets</span><span class="p">()</span>
-</span><span id="L-85"><a href="#L-85"><span class="linenos"> 85</span></a>
-</span><span id="L-86"><a href="#L-86"><span class="linenos"> 86</span></a>    <span class="k">yield</span>
-</span><span id="L-87"><a href="#L-87"><span class="linenos"> 87</span></a>
-</span><span id="L-88"><a href="#L-88"><span class="linenos"> 88</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Closing active application sessions and cleaning up...&quot;</span><span class="p">)</span>
-</span><span id="L-89"><a href="#L-89"><span class="linenos"> 89</span></a>
-</span><span id="L-90"><a href="#L-90"><span class="linenos"> 90</span></a><span class="n">app</span> <span class="o">=</span> <span class="n">FastAPI</span><span class="p">(</span><span class="n">lifespan</span><span class="o">=</span><span class="n">lifespan</span><span class="p">)</span>
-</span><span id="L-91"><a href="#L-91"><span class="linenos"> 91</span></a>
-</span><span id="L-92"><a href="#L-92"><span class="linenos"> 92</span></a><span class="c1"># CORS (Cross-Origin Resource Sharing) Middleware Configuration.</span>
-</span><span id="L-93"><a href="#L-93"><span class="linenos"> 93</span></a><span class="c1"># Enables communication between the frontend client and this backend API.</span>
-</span><span id="L-94"><a href="#L-94"><span class="linenos"> 94</span></a><span class="c1">#</span>
-</span><span id="L-95"><a href="#L-95"><span class="linenos"> 95</span></a><span class="c1"># NOTE: This application is architected primarily as a local tool (running on localhost),</span>
-</span><span id="L-96"><a href="#L-96"><span class="linenos"> 96</span></a><span class="c1"># making the wildcard [&quot;*&quot;] perfectly safe for its intended use case.</span>
-</span><span id="L-97"><a href="#L-97"><span class="linenos"> 97</span></a><span class="c1"># If a future developer decides to deploy this backend as a public-facing web service,</span>
-</span><span id="L-98"><a href="#L-98"><span class="linenos"> 98</span></a><span class="c1"># they MUST explicitly restrict &#39;allow_origins&#39; to the exact frontend domain for security.</span>
-</span><span id="L-99"><a href="#L-99"><span class="linenos"> 99</span></a><span class="c1"># Only pages served from this machine (Live Server :5500, the future desktop shell, ...) may call the API.</span>
-</span><span id="L-100"><a href="#L-100"><span class="linenos">100</span></a><span class="c1"># &quot;*&quot; let ANY website the user opens read responses from this server (e.g. API keys, see routers/settings.py)</span>
-</span><span id="L-101"><a href="#L-101"><span class="linenos">101</span></a><span class="c1"># and call DELETE /projects/{id}, POST /settings/ (migrate = rmtree) ... A local server is NOT safe by default.</span>
-</span><span id="L-102"><a href="#L-102"><span class="linenos">102</span></a><span class="n">app</span><span class="o">.</span><span class="n">add_middleware</span><span class="p">(</span>
-</span><span id="L-103"><a href="#L-103"><span class="linenos">103</span></a>    <span class="n">CORSMiddleware</span><span class="p">,</span>
-</span><span id="L-104"><a href="#L-104"><span class="linenos">104</span></a>    <span class="n">allow_origin_regex</span><span class="o">=</span><span class="sa">r</span><span class="s2">&quot;^https?://(127\.0\.0\.1|localhost)(:\d+)?$&quot;</span><span class="p">,</span>
-</span><span id="L-105"><a href="#L-105"><span class="linenos">105</span></a>    <span class="n">allow_methods</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;*&quot;</span><span class="p">],</span>
-</span><span id="L-106"><a href="#L-106"><span class="linenos">106</span></a>    <span class="n">allow_headers</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;*&quot;</span><span class="p">],</span>
-</span><span id="L-107"><a href="#L-107"><span class="linenos">107</span></a><span class="p">)</span>
-</span><span id="L-108"><a href="#L-108"><span class="linenos">108</span></a>
-</span><span id="L-109"><a href="#L-109"><span class="linenos">109</span></a><span class="c1"># API Routes Mount Points</span>
-</span><span id="L-110"><a href="#L-110"><span class="linenos">110</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">projects</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-111"><a href="#L-111"><span class="linenos">111</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">chapters</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-112"><a href="#L-112"><span class="linenos">112</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">corrections</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-113"><a href="#L-113"><span class="linenos">113</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">pages</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-114"><a href="#L-114"><span class="linenos">114</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">logs</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-115"><a href="#L-115"><span class="linenos">115</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">settings</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-116"><a href="#L-116"><span class="linenos">116</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">system</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-117"><a href="#L-117"><span class="linenos">117</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">glossary</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-118"><a href="#L-118"><span class="linenos">118</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">fonts</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
-</span><span id="L-119"><a href="#L-119"><span class="linenos">119</span></a>
-</span><span id="L-120"><a href="#L-120"><span class="linenos">120</span></a><span class="c1"># The frontend from this server at /app (http://127.0.0.1:8000/app/): the packaged app needs no second web server, and</span>
-</span><span id="L-121"><a href="#L-121"><span class="linenos">121</span></a><span class="c1"># from the source it replaces VS Code Live Server. Pages served from here call the API on their own origin</span>
-</span><span id="L-122"><a href="#L-122"><span class="linenos">122</span></a><span class="c1"># (frontend/js/api.js), so launcher.py may pick another port when 8000 is taken. Static files only - path traversal</span>
-</span><span id="L-123"><a href="#L-123"><span class="linenos">123</span></a><span class="c1"># outside frontend/ is refused by StaticFiles. Live Server (:5500) keeps working as before.</span>
-</span><span id="L-124"><a href="#L-124"><span class="linenos">124</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">core.config</span><span class="w"> </span><span class="kn">import</span> <span class="n">FRONTEND_DIR</span>
-</span><span id="L-125"><a href="#L-125"><span class="linenos">125</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">fastapi.responses</span><span class="w"> </span><span class="kn">import</span> <span class="n">RedirectResponse</span>
-</span><span id="L-126"><a href="#L-126"><span class="linenos">126</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">fastapi.staticfiles</span><span class="w"> </span><span class="kn">import</span> <span class="n">StaticFiles</span>
-</span><span id="L-127"><a href="#L-127"><span class="linenos">127</span></a>
-</span><span id="L-128"><a href="#L-128"><span class="linenos">128</span></a><span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">FRONTEND_DIR</span><span class="p">):</span>
-</span><span id="L-129"><a href="#L-129"><span class="linenos">129</span></a>    <span class="n">app</span><span class="o">.</span><span class="n">mount</span><span class="p">(</span><span class="s2">&quot;/app&quot;</span><span class="p">,</span> <span class="n">StaticFiles</span><span class="p">(</span><span class="n">directory</span><span class="o">=</span><span class="n">FRONTEND_DIR</span><span class="p">,</span> <span class="n">html</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;frontend&quot;</span><span class="p">)</span>
-</span><span id="L-130"><a href="#L-130"><span class="linenos">130</span></a>
-</span><span id="L-131"><a href="#L-131"><span class="linenos">131</span></a>    <span class="nd">@app</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;/&quot;</span><span class="p">,</span> <span class="n">include_in_schema</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-</span><span id="L-132"><a href="#L-132"><span class="linenos">132</span></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">home</span><span class="p">():</span>
-</span><span id="L-133"><a href="#L-133"><span class="linenos">133</span></a>        <span class="k">return</span> <span class="n">RedirectResponse</span><span class="p">(</span><span class="s2">&quot;/app/&quot;</span><span class="p">)</span>
+</span><span id="L-82"><a href="#L-82"><span class="linenos"> 82</span></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">core.config</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_setting</span>
+</span><span id="L-83"><a href="#L-83"><span class="linenos"> 83</span></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">services</span><span class="w"> </span><span class="kn">import</span> <span class="n">model_setup</span>
+</span><span id="L-84"><a href="#L-84"><span class="linenos"> 84</span></a>    <span class="k">if</span> <span class="n">get_setting</span><span class="p">(</span><span class="s2">&quot;memory_on&quot;</span><span class="p">,</span> <span class="kc">True</span><span class="p">):</span>
+</span><span id="L-85"><a href="#L-85"><span class="linenos"> 85</span></a>        <span class="n">warm_up_embedder_async</span><span class="p">()</span>   <span class="c1"># background thread: correction memory is not needed until the first translation / save</span>
+</span><span id="L-86"><a href="#L-86"><span class="linenos"> 86</span></a>    <span class="k">else</span><span class="p">:</span>
+</span><span id="L-87"><a href="#L-87"><span class="linenos"> 87</span></a>        <span class="n">model_setup</span><span class="o">.</span><span class="n">set_off</span><span class="p">(</span><span class="s2">&quot;memory&quot;</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>     <span class="c1"># switched off in Settings: nothing to download or load</span>
+</span><span id="L-88"><a href="#L-88"><span class="linenos"> 88</span></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">services.ocr_pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">ocr</span>
+</span><span id="L-89"><a href="#L-89"><span class="linenos"> 89</span></a>    <span class="n">ocr</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>                <span class="c1"># background thread too: the app answers at once, OCR calls wait for it (PageOCR)</span>
+</span><span id="L-90"><a href="#L-90"><span class="linenos"> 90</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] OCR and embedding models loading in the background; the app is ready.&quot;</span><span class="p">)</span>
+</span><span id="L-91"><a href="#L-91"><span class="linenos"> 91</span></a>    <span class="n">_quiet_connection_resets</span><span class="p">()</span>
+</span><span id="L-92"><a href="#L-92"><span class="linenos"> 92</span></a>
+</span><span id="L-93"><a href="#L-93"><span class="linenos"> 93</span></a>    <span class="k">yield</span>
+</span><span id="L-94"><a href="#L-94"><span class="linenos"> 94</span></a>
+</span><span id="L-95"><a href="#L-95"><span class="linenos"> 95</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Closing active application sessions and cleaning up...&quot;</span><span class="p">)</span>
+</span><span id="L-96"><a href="#L-96"><span class="linenos"> 96</span></a>
+</span><span id="L-97"><a href="#L-97"><span class="linenos"> 97</span></a><span class="n">app</span> <span class="o">=</span> <span class="n">FastAPI</span><span class="p">(</span><span class="n">lifespan</span><span class="o">=</span><span class="n">lifespan</span><span class="p">)</span>
+</span><span id="L-98"><a href="#L-98"><span class="linenos"> 98</span></a>
+</span><span id="L-99"><a href="#L-99"><span class="linenos"> 99</span></a><span class="c1"># CORS (Cross-Origin Resource Sharing) Middleware Configuration.</span>
+</span><span id="L-100"><a href="#L-100"><span class="linenos">100</span></a><span class="c1"># Enables communication between the frontend client and this backend API.</span>
+</span><span id="L-101"><a href="#L-101"><span class="linenos">101</span></a><span class="c1">#</span>
+</span><span id="L-102"><a href="#L-102"><span class="linenos">102</span></a><span class="c1"># NOTE: This application is architected primarily as a local tool (running on localhost),</span>
+</span><span id="L-103"><a href="#L-103"><span class="linenos">103</span></a><span class="c1"># making the wildcard [&quot;*&quot;] perfectly safe for its intended use case.</span>
+</span><span id="L-104"><a href="#L-104"><span class="linenos">104</span></a><span class="c1"># If a future developer decides to deploy this backend as a public-facing web service,</span>
+</span><span id="L-105"><a href="#L-105"><span class="linenos">105</span></a><span class="c1"># they MUST explicitly restrict &#39;allow_origins&#39; to the exact frontend domain for security.</span>
+</span><span id="L-106"><a href="#L-106"><span class="linenos">106</span></a><span class="c1"># Only pages served from this machine (Live Server :5500, the future desktop shell, ...) may call the API.</span>
+</span><span id="L-107"><a href="#L-107"><span class="linenos">107</span></a><span class="c1"># &quot;*&quot; let ANY website the user opens read responses from this server (e.g. API keys, see routers/settings.py)</span>
+</span><span id="L-108"><a href="#L-108"><span class="linenos">108</span></a><span class="c1"># and call DELETE /projects/{id}, POST /settings/ (migrate = rmtree) ... A local server is NOT safe by default.</span>
+</span><span id="L-109"><a href="#L-109"><span class="linenos">109</span></a><span class="n">app</span><span class="o">.</span><span class="n">add_middleware</span><span class="p">(</span>
+</span><span id="L-110"><a href="#L-110"><span class="linenos">110</span></a>    <span class="n">CORSMiddleware</span><span class="p">,</span>
+</span><span id="L-111"><a href="#L-111"><span class="linenos">111</span></a>    <span class="n">allow_origin_regex</span><span class="o">=</span><span class="sa">r</span><span class="s2">&quot;^https?://(127\.0\.0\.1|localhost)(:\d+)?$&quot;</span><span class="p">,</span>
+</span><span id="L-112"><a href="#L-112"><span class="linenos">112</span></a>    <span class="n">allow_methods</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;*&quot;</span><span class="p">],</span>
+</span><span id="L-113"><a href="#L-113"><span class="linenos">113</span></a>    <span class="n">allow_headers</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;*&quot;</span><span class="p">],</span>
+</span><span id="L-114"><a href="#L-114"><span class="linenos">114</span></a><span class="p">)</span>
+</span><span id="L-115"><a href="#L-115"><span class="linenos">115</span></a>
+</span><span id="L-116"><a href="#L-116"><span class="linenos">116</span></a><span class="c1"># API Routes Mount Points</span>
+</span><span id="L-117"><a href="#L-117"><span class="linenos">117</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">projects</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-118"><a href="#L-118"><span class="linenos">118</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">chapters</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-119"><a href="#L-119"><span class="linenos">119</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">corrections</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-120"><a href="#L-120"><span class="linenos">120</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">pages</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-121"><a href="#L-121"><span class="linenos">121</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">logs</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-122"><a href="#L-122"><span class="linenos">122</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">settings</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-123"><a href="#L-123"><span class="linenos">123</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">system</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-124"><a href="#L-124"><span class="linenos">124</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">glossary</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-125"><a href="#L-125"><span class="linenos">125</span></a><span class="n">app</span><span class="o">.</span><span class="n">include_router</span><span class="p">(</span><span class="n">fonts</span><span class="o">.</span><span class="n">router</span><span class="p">)</span>
+</span><span id="L-126"><a href="#L-126"><span class="linenos">126</span></a>
+</span><span id="L-127"><a href="#L-127"><span class="linenos">127</span></a><span class="c1"># The frontend from this server at /app (http://127.0.0.1:8000/app/): the packaged app needs no second web server, and</span>
+</span><span id="L-128"><a href="#L-128"><span class="linenos">128</span></a><span class="c1"># from the source it replaces VS Code Live Server. Pages served from here call the API on their own origin</span>
+</span><span id="L-129"><a href="#L-129"><span class="linenos">129</span></a><span class="c1"># (frontend/js/api.js), so launcher.py may pick another port when 8000 is taken. Static files only - path traversal</span>
+</span><span id="L-130"><a href="#L-130"><span class="linenos">130</span></a><span class="c1"># outside frontend/ is refused by StaticFiles. Live Server (:5500) keeps working as before.</span>
+</span><span id="L-131"><a href="#L-131"><span class="linenos">131</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">core.config</span><span class="w"> </span><span class="kn">import</span> <span class="n">FRONTEND_DIR</span>
+</span><span id="L-132"><a href="#L-132"><span class="linenos">132</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">fastapi.responses</span><span class="w"> </span><span class="kn">import</span> <span class="n">RedirectResponse</span>
+</span><span id="L-133"><a href="#L-133"><span class="linenos">133</span></a><span class="kn">from</span><span class="w"> </span><span class="nn">fastapi.staticfiles</span><span class="w"> </span><span class="kn">import</span> <span class="n">StaticFiles</span>
 </span><span id="L-134"><a href="#L-134"><span class="linenos">134</span></a>
-</span><span id="L-135"><a href="#L-135"><span class="linenos">135</span></a><span class="c1"># NOTE: PaddleOCR is no longer instantiated here directly. Importing</span>
-</span><span id="L-136"><a href="#L-136"><span class="linenos">136</span></a><span class="c1"># routers.pages (above) already pulls in services/ocr_pipeline.py, whose</span>
-</span><span id="L-137"><a href="#L-137"><span class="linenos">137</span></a><span class="c1"># module-level `ocr = PaddleOCR(...)` instance loads and pre-warms the GPU</span>
-</span><span id="L-138"><a href="#L-138"><span class="linenos">138</span></a><span class="c1"># model as a side effect of that import - the same effect this file used to</span>
-</span><span id="L-139"><a href="#L-139"><span class="linenos">139</span></a><span class="c1"># achieve by instantiating a second, separate PaddleOCR instance here.</span>
-</span><span id="L-140"><a href="#L-140"><span class="linenos">140</span></a><span class="c1"># Keeping both meant loading the model twice for no benefit.</span>
-</span><span id="L-141"><a href="#L-141"><span class="linenos">141</span></a>
-</span><span id="L-142"><a href="#L-142"><span class="linenos">142</span></a><span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s1">&#39;__main__&#39;</span><span class="p">:</span>
-</span><span id="L-143"><a href="#L-143"><span class="linenos">143</span></a>    <span class="c1"># Local development server entry point (launcher.py = the same plus the browser, port choice and the exe&#39;s extras)</span>
-</span><span id="L-144"><a href="#L-144"><span class="linenos">144</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Pages: http://127.0.0.1:8000/app/&quot;</span><span class="p">)</span>
-</span><span id="L-145"><a href="#L-145"><span class="linenos">145</span></a>    <span class="n">uvicorn</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">app</span><span class="p">,</span> <span class="n">host</span><span class="o">=</span><span class="s2">&quot;127.0.0.1&quot;</span><span class="p">,</span> <span class="n">port</span><span class="o">=</span><span class="mi">8000</span><span class="p">)</span>
+</span><span id="L-135"><a href="#L-135"><span class="linenos">135</span></a><span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">FRONTEND_DIR</span><span class="p">):</span>
+</span><span id="L-136"><a href="#L-136"><span class="linenos">136</span></a>    <span class="n">app</span><span class="o">.</span><span class="n">mount</span><span class="p">(</span><span class="s2">&quot;/app&quot;</span><span class="p">,</span> <span class="n">StaticFiles</span><span class="p">(</span><span class="n">directory</span><span class="o">=</span><span class="n">FRONTEND_DIR</span><span class="p">,</span> <span class="n">html</span><span class="o">=</span><span class="kc">True</span><span class="p">),</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;frontend&quot;</span><span class="p">)</span>
+</span><span id="L-137"><a href="#L-137"><span class="linenos">137</span></a>
+</span><span id="L-138"><a href="#L-138"><span class="linenos">138</span></a>    <span class="nd">@app</span><span class="o">.</span><span class="n">middleware</span><span class="p">(</span><span class="s2">&quot;http&quot;</span><span class="p">)</span>
+</span><span id="L-139"><a href="#L-139"><span class="linenos">139</span></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">revalidate_frontend</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">call_next</span><span class="p">):</span>
+</span><span id="L-140"><a href="#L-140"><span class="linenos">140</span></a><span class="w">        </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="L-141"><a href="#L-141"><span class="linenos">141</span></a><span class="sd">        Pages, scripts and styles under /app/ carry `Cache-Control: no-cache`: the browser (and the app window&#39;s</span>
+</span><span id="L-142"><a href="#L-142"><span class="linenos">142</span></a><span class="sd">        WebView2) asks every time and gets a 304 from the ETag when nothing changed. Without it Chromium guessed how</span>
+</span><span id="L-143"><a href="#L-143"><span class="linenos">143</span></a><span class="sd">        long a file stays fresh from its Last-Modified - days for a file untouched for weeks - and after an update kept</span>
+</span><span id="L-144"><a href="#L-144"><span class="linenos">144</span></a><span class="sd">        an OLD stylesheet next to the new scripts (seen 22.11.2026: the new back-to-top button had no style).</span>
+</span><span id="L-145"><a href="#L-145"><span class="linenos">145</span></a><span class="sd">        &quot;&quot;&quot;</span>
+</span><span id="L-146"><a href="#L-146"><span class="linenos">146</span></a>        <span class="n">response</span> <span class="o">=</span> <span class="k">await</span> <span class="n">call_next</span><span class="p">(</span><span class="n">request</span><span class="p">)</span>
+</span><span id="L-147"><a href="#L-147"><span class="linenos">147</span></a>        <span class="k">if</span> <span class="n">request</span><span class="o">.</span><span class="n">url</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">&quot;/app/&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="n">request</span><span class="o">.</span><span class="n">url</span><span class="o">.</span><span class="n">path</span> <span class="o">==</span> <span class="s2">&quot;/app&quot;</span><span class="p">:</span>
+</span><span id="L-148"><a href="#L-148"><span class="linenos">148</span></a>            <span class="n">response</span><span class="o">.</span><span class="n">headers</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">&quot;Cache-Control&quot;</span><span class="p">,</span> <span class="s2">&quot;no-cache&quot;</span><span class="p">)</span>
+</span><span id="L-149"><a href="#L-149"><span class="linenos">149</span></a>        <span class="k">return</span> <span class="n">response</span>
+</span><span id="L-150"><a href="#L-150"><span class="linenos">150</span></a>
+</span><span id="L-151"><a href="#L-151"><span class="linenos">151</span></a>    <span class="nd">@app</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;/&quot;</span><span class="p">,</span> <span class="n">include_in_schema</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</span><span id="L-152"><a href="#L-152"><span class="linenos">152</span></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">home</span><span class="p">():</span>
+</span><span id="L-153"><a href="#L-153"><span class="linenos">153</span></a>        <span class="k">return</span> <span class="n">RedirectResponse</span><span class="p">(</span><span class="s2">&quot;/app/&quot;</span><span class="p">)</span>
+</span><span id="L-154"><a href="#L-154"><span class="linenos">154</span></a>
+</span><span id="L-155"><a href="#L-155"><span class="linenos">155</span></a><span class="c1"># NOTE: the PaddleOCR model is loaded by services/ocr_pipeline.py&#39;s `ocr` (PageOCR) in a background thread started in</span>
+</span><span id="L-156"><a href="#L-156"><span class="linenos">156</span></a><span class="c1"># lifespan() above - until 2026-11-22 it was built while routers.pages was imported, so the server answered only after</span>
+</span><span id="L-157"><a href="#L-157"><span class="linenos">157</span></a><span class="c1"># the model had loaded (and not at all when a first start could not download it).</span>
+</span><span id="L-158"><a href="#L-158"><span class="linenos">158</span></a>
+</span><span id="L-159"><a href="#L-159"><span class="linenos">159</span></a><span class="k">if</span> <span class="vm">__name__</span> <span class="o">==</span> <span class="s1">&#39;__main__&#39;</span><span class="p">:</span>
+</span><span id="L-160"><a href="#L-160"><span class="linenos">160</span></a>    <span class="c1"># Local development server entry point (launcher.py = the same plus the browser, port choice and the exe&#39;s extras)</span>
+</span><span id="L-161"><a href="#L-161"><span class="linenos">161</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Pages: http://127.0.0.1:8000/app/&quot;</span><span class="p">)</span>
+</span><span id="L-162"><a href="#L-162"><span class="linenos">162</span></a>    <span class="n">uvicorn</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">app</span><span class="p">,</span> <span class="n">host</span><span class="o">=</span><span class="s2">&quot;127.0.0.1&quot;</span><span class="p">,</span> <span class="n">port</span><span class="o">=</span><span class="mi">8000</span><span class="p">)</span>
 </span></pre></div>
 
 
@@ -255,13 +275,20 @@ of this file).</p>
 </span><span id="lifespan-81"><a href="#lifespan-81"><span class="linenos">81</span></a>    <span class="k">finally</span><span class="p">:</span>
 </span><span id="lifespan-82"><a href="#lifespan-82"><span class="linenos">82</span></a>        <span class="n">db</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
 </span><span id="lifespan-83"><a href="#lifespan-83"><span class="linenos">83</span></a>
-</span><span id="lifespan-84"><a href="#lifespan-84"><span class="linenos">84</span></a>    <span class="n">warm_up_embedder_async</span><span class="p">()</span>   <span class="c1"># background thread: correction memory is not needed until the first translation / save</span>
-</span><span id="lifespan-85"><a href="#lifespan-85"><span class="linenos">85</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Embedding model loading in the background; the app is ready.&quot;</span><span class="p">)</span>
-</span><span id="lifespan-86"><a href="#lifespan-86"><span class="linenos">86</span></a>    <span class="n">_quiet_connection_resets</span><span class="p">()</span>
-</span><span id="lifespan-87"><a href="#lifespan-87"><span class="linenos">87</span></a>
-</span><span id="lifespan-88"><a href="#lifespan-88"><span class="linenos">88</span></a>    <span class="k">yield</span>
-</span><span id="lifespan-89"><a href="#lifespan-89"><span class="linenos">89</span></a>
-</span><span id="lifespan-90"><a href="#lifespan-90"><span class="linenos">90</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Closing active application sessions and cleaning up...&quot;</span><span class="p">)</span>
+</span><span id="lifespan-84"><a href="#lifespan-84"><span class="linenos">84</span></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">core.config</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_setting</span>
+</span><span id="lifespan-85"><a href="#lifespan-85"><span class="linenos">85</span></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">services</span><span class="w"> </span><span class="kn">import</span> <span class="n">model_setup</span>
+</span><span id="lifespan-86"><a href="#lifespan-86"><span class="linenos">86</span></a>    <span class="k">if</span> <span class="n">get_setting</span><span class="p">(</span><span class="s2">&quot;memory_on&quot;</span><span class="p">,</span> <span class="kc">True</span><span class="p">):</span>
+</span><span id="lifespan-87"><a href="#lifespan-87"><span class="linenos">87</span></a>        <span class="n">warm_up_embedder_async</span><span class="p">()</span>   <span class="c1"># background thread: correction memory is not needed until the first translation / save</span>
+</span><span id="lifespan-88"><a href="#lifespan-88"><span class="linenos">88</span></a>    <span class="k">else</span><span class="p">:</span>
+</span><span id="lifespan-89"><a href="#lifespan-89"><span class="linenos">89</span></a>        <span class="n">model_setup</span><span class="o">.</span><span class="n">set_off</span><span class="p">(</span><span class="s2">&quot;memory&quot;</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>     <span class="c1"># switched off in Settings: nothing to download or load</span>
+</span><span id="lifespan-90"><a href="#lifespan-90"><span class="linenos">90</span></a>    <span class="kn">from</span><span class="w"> </span><span class="nn">services.ocr_pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">ocr</span>
+</span><span id="lifespan-91"><a href="#lifespan-91"><span class="linenos">91</span></a>    <span class="n">ocr</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>                <span class="c1"># background thread too: the app answers at once, OCR calls wait for it (PageOCR)</span>
+</span><span id="lifespan-92"><a href="#lifespan-92"><span class="linenos">92</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] OCR and embedding models loading in the background; the app is ready.&quot;</span><span class="p">)</span>
+</span><span id="lifespan-93"><a href="#lifespan-93"><span class="linenos">93</span></a>    <span class="n">_quiet_connection_resets</span><span class="p">()</span>
+</span><span id="lifespan-94"><a href="#lifespan-94"><span class="linenos">94</span></a>
+</span><span id="lifespan-95"><a href="#lifespan-95"><span class="linenos">95</span></a>    <span class="k">yield</span>
+</span><span id="lifespan-96"><a href="#lifespan-96"><span class="linenos">96</span></a>
+</span><span id="lifespan-97"><a href="#lifespan-97"><span class="linenos">97</span></a>    <span class="nb">print</span><span class="p">(</span><span class="s2">&quot;[LIFECYCLE] Closing active application sessions and cleaning up...&quot;</span><span class="p">)</span>
 </span></pre></div>
 
 
@@ -285,6 +312,41 @@ and post-shutdown cleanup operations cleanly.</p>
     
 
                 </section>
+                <section id="revalidate_frontend">
+                            <input id="revalidate_frontend-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
+<div class="attr function">
+                    <div class="decorator decorator-app.middleware">@app.middleware(&#39;http&#39;)</div>
+
+        <span class="def">async def</span>
+        <span class="name">revalidate_frontend</span><span class="signature pdoc-code condensed">(<span class="param"><span class="n">request</span>, </span><span class="param"><span class="n">call_next</span></span><span class="return-annotation">):</span></span>
+
+                <label class="view-source-button" for="revalidate_frontend-view-source"><span>View Source</span></label>
+
+    </div>
+    <a class="headerlink" href="#revalidate_frontend"></a>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="revalidate_frontend-140"><a href="#revalidate_frontend-140"><span class="linenos">140</span></a>    <span class="nd">@app</span><span class="o">.</span><span class="n">middleware</span><span class="p">(</span><span class="s2">&quot;http&quot;</span><span class="p">)</span>
+</span><span id="revalidate_frontend-141"><a href="#revalidate_frontend-141"><span class="linenos">141</span></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">revalidate_frontend</span><span class="p">(</span><span class="n">request</span><span class="p">,</span> <span class="n">call_next</span><span class="p">):</span>
+</span><span id="revalidate_frontend-142"><a href="#revalidate_frontend-142"><span class="linenos">142</span></a><span class="w">        </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="revalidate_frontend-143"><a href="#revalidate_frontend-143"><span class="linenos">143</span></a><span class="sd">        Pages, scripts and styles under /app/ carry `Cache-Control: no-cache`: the browser (and the app window&#39;s</span>
+</span><span id="revalidate_frontend-144"><a href="#revalidate_frontend-144"><span class="linenos">144</span></a><span class="sd">        WebView2) asks every time and gets a 304 from the ETag when nothing changed. Without it Chromium guessed how</span>
+</span><span id="revalidate_frontend-145"><a href="#revalidate_frontend-145"><span class="linenos">145</span></a><span class="sd">        long a file stays fresh from its Last-Modified - days for a file untouched for weeks - and after an update kept</span>
+</span><span id="revalidate_frontend-146"><a href="#revalidate_frontend-146"><span class="linenos">146</span></a><span class="sd">        an OLD stylesheet next to the new scripts (seen 22.11.2026: the new back-to-top button had no style).</span>
+</span><span id="revalidate_frontend-147"><a href="#revalidate_frontend-147"><span class="linenos">147</span></a><span class="sd">        &quot;&quot;&quot;</span>
+</span><span id="revalidate_frontend-148"><a href="#revalidate_frontend-148"><span class="linenos">148</span></a>        <span class="n">response</span> <span class="o">=</span> <span class="k">await</span> <span class="n">call_next</span><span class="p">(</span><span class="n">request</span><span class="p">)</span>
+</span><span id="revalidate_frontend-149"><a href="#revalidate_frontend-149"><span class="linenos">149</span></a>        <span class="k">if</span> <span class="n">request</span><span class="o">.</span><span class="n">url</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">&quot;/app/&quot;</span><span class="p">)</span> <span class="ow">or</span> <span class="n">request</span><span class="o">.</span><span class="n">url</span><span class="o">.</span><span class="n">path</span> <span class="o">==</span> <span class="s2">&quot;/app&quot;</span><span class="p">:</span>
+</span><span id="revalidate_frontend-150"><a href="#revalidate_frontend-150"><span class="linenos">150</span></a>            <span class="n">response</span><span class="o">.</span><span class="n">headers</span><span class="o">.</span><span class="n">setdefault</span><span class="p">(</span><span class="s2">&quot;Cache-Control&quot;</span><span class="p">,</span> <span class="s2">&quot;no-cache&quot;</span><span class="p">)</span>
+</span><span id="revalidate_frontend-151"><a href="#revalidate_frontend-151"><span class="linenos">151</span></a>        <span class="k">return</span> <span class="n">response</span>
+</span></pre></div>
+
+
+            <div class="docstring"><p>Pages, scripts and styles under /app/ carry <code>Cache-Control: no-cache</code>: the browser (and the app window's
+WebView2) asks every time and gets a 304 from the ETag when nothing changed. Without it Chromium guessed how
+long a file stays fresh from its Last-Modified - days for a file untouched for weeks - and after an update kept
+an OLD stylesheet next to the new scripts (seen 22.11.2026: the new back-to-top button had no style).</p>
+</div>
+
+
+                </section>
                 <section id="home">
                             <input id="home-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
 <div class="attr function">
@@ -297,9 +359,9 @@ and post-shutdown cleanup operations cleanly.</p>
 
     </div>
     <a class="headerlink" href="#home"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="home-133"><a href="#home-133"><span class="linenos">133</span></a>    <span class="nd">@app</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;/&quot;</span><span class="p">,</span> <span class="n">include_in_schema</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
-</span><span id="home-134"><a href="#home-134"><span class="linenos">134</span></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">home</span><span class="p">():</span>
-</span><span id="home-135"><a href="#home-135"><span class="linenos">135</span></a>        <span class="k">return</span> <span class="n">RedirectResponse</span><span class="p">(</span><span class="s2">&quot;/app/&quot;</span><span class="p">)</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="home-153"><a href="#home-153"><span class="linenos">153</span></a>    <span class="nd">@app</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;/&quot;</span><span class="p">,</span> <span class="n">include_in_schema</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</span><span id="home-154"><a href="#home-154"><span class="linenos">154</span></a>    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">home</span><span class="p">():</span>
+</span><span id="home-155"><a href="#home-155"><span class="linenos">155</span></a>        <span class="k">return</span> <span class="n">RedirectResponse</span><span class="p">(</span><span class="s2">&quot;/app/&quot;</span><span class="p">)</span>
 </span></pre></div>
 
 

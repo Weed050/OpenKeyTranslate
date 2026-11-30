@@ -12,13 +12,25 @@
  * - an action that also works while typing in a text field needs Ctrl or Alt (it must not eat a typed letter);
  *   Alt alone + letter is fine - Polish AltGr letters (Ctrl+Alt+L = "ł") are a different combo
  * - browser / system combos (RESERVED) and the fixed keys (Escape, Tab, Enter, Space) cannot be taken
+ *
+ * Texts: the action labels and scope names are marked N_('…') and translated where they are shown (tr() of
+ * js/lang.js); the error messages go through window.oktI18n when a page has it. This module does not import
+ * js/lang.js - it waits for a fetch at import time, and the tests run it in QuickJS without a browser.
  */
 
+const N_ = (text) => text;
+const fill = (text, params) => (params
+    ? text.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(params, k) ? String(params[k]) : m))
+    : text);
+const tr = (text, params) => (typeof window !== "undefined" && window.oktI18n ? window.oktI18n.t(text, params) : fill(text, params));
+// "_" takes a literal (backend/scripts/check_lang.py collects it), tr a text held in a variable
+const _ = tr;
+
 export const SCOPES = {
-    global: "Everywhere",
-    editor: "Editor (both modes)",
-    translate: "Editor: Translate",
-    lettering: "Editor: Lettering",
+    global: N_("Everywhere"),
+    editor: N_("Editor (both modes)"),
+    translate: N_("Editor: Translate"),
+    lettering: N_("Editor: Lettering"),
 };
 
 /** Can actions of scope a and scope b fire on the same key press? */
@@ -29,24 +41,24 @@ export function scopeOverlap(a, b) {
 }
 
 export const ACTIONS = [
-    { id: "help", label: "Open Help", scope: "global", keys: "?" },
-    { id: "prevBubble", label: "Previous bubble", scope: "editor", keys: "ArrowLeft" },
-    { id: "nextBubble", label: "Next bubble", scope: "editor", keys: "ArrowRight" },
-    { id: "prevPage", label: "Previous page", scope: "editor", keys: "Ctrl+ArrowLeft" },
-    { id: "nextPage", label: "Next page", scope: "editor", keys: "Ctrl+ArrowRight" },
-    { id: "nextToReview", label: "Next page to review", scope: "editor", keys: "Ctrl+Shift+ArrowRight" },
-    { id: "toggleMode", label: "Switch Translate / Lettering", scope: "editor", keys: "Alt+L", whileTyping: true },
-    { id: "cleanArea", label: "Clean area (draw)", scope: "editor", keys: "C" },
-    { id: "toggleOriginal", label: "Show the original page / back", scope: "editor", keys: "O" },
-    { id: "exportPage", label: "Export this page", scope: "editor", keys: "Alt+E", whileTyping: true },
-    { id: "save", label: "Save the translation", scope: "translate", keys: "Ctrl+Enter", whileTyping: true },
-    { id: "addBubble", label: "Add bubble (draw)", scope: "translate", keys: "A" },
-    { id: "splitBubble", label: "Split the bubble", scope: "translate", keys: "S" },
-    { id: "fontBigger", label: "Lettering: bigger text", scope: "lettering", keys: "]" },
-    { id: "fontSmaller", label: "Lettering: smaller text", scope: "lettering", keys: "[" },
-    { id: "rotateRight", label: "Lettering: rotate +5°", scope: "lettering", keys: "." },
-    { id: "rotateLeft", label: "Lettering: rotate -5°", scope: "lettering", keys: "," },
-    { id: "resetLayout", label: "Lettering: back to automatic", scope: "lettering", keys: "R" },
+    { id: "help", label: N_("Open Help"), scope: "global", keys: "?" },
+    { id: "prevBubble", label: N_("Previous bubble"), scope: "editor", keys: "ArrowLeft" },
+    { id: "nextBubble", label: N_("Next bubble"), scope: "editor", keys: "ArrowRight" },
+    { id: "prevPage", label: N_("Previous page"), scope: "editor", keys: "Ctrl+ArrowLeft" },
+    { id: "nextPage", label: N_("Next page"), scope: "editor", keys: "Ctrl+ArrowRight" },
+    { id: "nextToReview", label: N_("Next page to review"), scope: "editor", keys: "Ctrl+Shift+ArrowRight" },
+    { id: "toggleMode", label: N_("Switch Translate / Lettering"), scope: "editor", keys: "Alt+L", whileTyping: true },
+    { id: "cleanArea", label: N_("Clean area (draw)"), scope: "editor", keys: "C" },
+    { id: "toggleOriginal", label: N_("Show the original page / back"), scope: "editor", keys: "O" },
+    { id: "exportPage", label: N_("Export this page"), scope: "editor", keys: "Alt+E", whileTyping: true },
+    { id: "save", label: N_("Save the translation"), scope: "translate", keys: "Ctrl+Enter", whileTyping: true },
+    { id: "addBubble", label: N_("Add bubble (draw)"), scope: "translate", keys: "A" },
+    { id: "splitBubble", label: N_("Split the bubble"), scope: "translate", keys: "S" },
+    { id: "fontBigger", label: N_("Lettering: larger font"), scope: "lettering", keys: "]" },
+    { id: "fontSmaller", label: N_("Lettering: smaller font"), scope: "lettering", keys: "[" },
+    { id: "rotateRight", label: N_("Lettering: rotate +5°"), scope: "lettering", keys: "." },
+    { id: "rotateLeft", label: N_("Lettering: rotate -5°"), scope: "lettering", keys: "," },
+    { id: "resetLayout", label: N_("Lettering: reset the bubble's layout (all automatic)"), scope: "lettering", keys: "R" },
 ];
 
 /** Keys that are never bindable: the browser / OS keeps them, or the app uses them fixed (Escape = cancel). */
@@ -159,16 +171,16 @@ export function findConflicts(bindings = currentBindings()) {
 /** Can `combo` be given to action `id`? {ok: true} or {ok: false, error}. "" (no key) is always allowed. */
 export function validateBinding(id, combo, bindings = currentBindings()) {
     const action = actionById(id);
-    if (!action) return { ok: false, error: "Unknown action" };
+    if (!action) return { ok: false, error: _("Unknown action") };
     const c = normalizeCombo(combo);
     if (!c) return { ok: true };
-    if (isReserved(c)) return { ok: false, error: `${formatCombo(c)} is kept by the browser or the app - choose another key` };
+    if (isReserved(c)) return { ok: false, error: _("{key} is kept by the browser or the app - choose another key", { key: formatCombo(c) }) };
     if (action.whileTyping && !hasCommandModifier(c)) {
-        return { ok: false, error: "This action also works while typing - it needs Ctrl or Alt, otherwise it would eat a typed letter" };
+        return { ok: false, error: _("This action also works while typing - it needs Ctrl or Alt, otherwise it would eat a typed letter") };
     }
     for (const other of ACTIONS) {
         if (other.id !== id && bindings[other.id] === c && scopeOverlap(action.scope, other.scope)) {
-            return { ok: false, error: `${formatCombo(c)} is already "${other.label}"` };
+            return { ok: false, error: _("{key} is already \"{action}\"", { key: formatCombo(c), action: tr(other.label) }) };
         }
     }
     return { ok: true };

@@ -5,6 +5,8 @@
  * the same source need a visual diff instead of two flat strings.
  */
 
+import { _h } from "./lang.js";
+
 export function wordDiff(a, b) {
     const aw = a.split(/(\s+)/);
     const bw = b.split(/(\s+)/);
@@ -28,7 +30,7 @@ export function wordDiff(a, b) {
 }
 
 export function diffHtml(a, b, escapeHtml) {
-    if (a.trim() === b.trim()) return `<span class="text-muted">identical</span>`;
+    if (a.trim() === b.trim()) return `<span class="text-muted">${_h("identical")}</span>`;
     return wordDiff(a, b)
         .map((p) => {
             if (p.type === "same") return escapeHtml(p.t);

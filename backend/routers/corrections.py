@@ -56,6 +56,16 @@ async def confirm_bubble_correction(
     paths = page_paths(page)
     update_bubble_translation(paths["json"], bubble_id, payload.final_translation)
 
+    if not (payload.source_text or "").strip():
+        # an own text / translator's note (no English original): nothing the memory could ever match
+        return {"message": "Saved (own text - not added to memory)", "correction_id": None, "kind": None,
+                "glossary_suggestions": []}
+
+    if not get_setting("memory_on", True):
+        # memory switched off (Settings > Correction memory): the page keeps the text, the memory learns nothing
+        return {"message": "Saved (correction memory is off - not added to memory)", "correction_id": None,
+                "kind": None, "glossary_suggestions": [], "memory_off": True}
+
     correction = save_correction(
         db=db,
         project_id=project_id,

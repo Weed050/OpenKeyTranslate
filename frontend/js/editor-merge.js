@@ -9,8 +9,9 @@
 
 import { api } from "./api.js";
 import { pageId, state, escapeHtml, showToast } from "./editor-shared.js";
-
 import { notify } from "./dialogs.js";
+import { _, _n, _h } from "./lang.js";
+
 /** Callbacks from editor.js: save(), reload(selectId), retranslate(silent), select(index), rerender(). */
 let hooks = {};
 
@@ -70,10 +71,10 @@ export function renderMergeBar() {
     bar.id = "mergeBar";
     bar.className = "merge-bar";
     bar.innerHTML = `
-        <span>Merge bubbles <b>${nums.join(", ")}</b> <span class="text-muted">(Shift+click adds or removes, Esc cancels)</span></span>
+        <span>${_h("Merge bubbles {numbers}", { numbers: `<b>${nums.join(", ")}</b>` })} <span class="text-muted">${_h("(Shift+click adds or removes, Esc cancels)")}</span></span>
         <span class="merge-bar-actions">
-            <button class="primary" data-act="merge">Merge...</button>
-            <button data-act="cancel">Cancel</button>
+            <button class="primary" data-act="merge">${_h("Merge...")}</button>
+            <button data-act="cancel">${_h("Cancel")}</button>
         </span>`;
     bar.querySelector('[data-act="merge"]').addEventListener("click", () => openMergeDialog(state.mergePicks.slice()));
     bar.querySelector('[data-act="cancel"]').addEventListener("click", clearMergePicks);
@@ -89,7 +90,7 @@ export async function openMergeDialog(otherIds) {
     try {
         preview = await api.pages.mergePreview(pageId, base.bubble_id, otherIds);
     } catch (e) {
-        notify(`Merge preview failed: ${e.message}`);
+        notify(_("Merge preview failed: {error}", { error: e.message }));
         return;
     }
     let order = preview.order.slice();
@@ -104,8 +105,8 @@ export async function openMergeDialog(otherIds) {
     const render = () => {
         const covered = (preview.covered || []).map(numberOf).filter((n) => n > 0);
         dlg.innerHTML = `
-            <h2 style="margin:0;">Merge ${order.length} bubbles</h2>
-            <p class="text-muted" style="margin:0;">Texts are joined in this order (from the reading-order setting). Use the arrows if the pieces should be read differently.</p>
+            <h2 style="margin:0;">${escapeHtml(_n(order.length, "Merge {n} bubble", "Merge {n} bubbles"))}</h2>
+            <p class="text-muted" style="margin:0;">${_h("Texts are joined in this order (from the reading-order setting). Use the arrows if the pieces should be read differently.")}</p>
             <div class="merge-pieces">
                 ${order.map((id, i) => {
                     const b = byId.get(id) || {};
@@ -114,23 +115,26 @@ export async function openMergeDialog(otherIds) {
                         <span class="merge-piece-text">${escapeHtml(b.text || "")}
                             ${(b.translation || "").trim() ? `<br><span class="text-muted">${escapeHtml(b.translation)}</span>` : ""}</span>
                         <span class="merge-piece-move">
-                            <button data-up="${i}" ${i === 0 ? "disabled" : ""} title="Earlier">&uarr;</button>
-                            <button data-down="${i}" ${i === order.length - 1 ? "disabled" : ""} title="Later">&darr;</button>
+                            <button data-up="${i}" ${i === 0 ? "disabled" : ""} title="${_h("Earlier")}">&uarr;</button>
+                            <button data-down="${i}" ${i === order.length - 1 ? "disabled" : ""} title="${_h("Later")}">&darr;</button>
                         </span>
                     </div>`;
                 }).join("")}
             </div>
             <div class="merge-result">
-                <div><span class="text-muted">Source text:</span> ${escapeHtml(preview.text || "")}</div>
-                ${(preview.translation || "").trim() ? `<div><span class="text-muted">Joined translation:</span> ${escapeHtml(preview.translation)}</div>` : ""}
+                <div><span class="text-muted">${_h("Source text:")}</span> ${escapeHtml(preview.text || "")}</div>
+                ${(preview.translation || "").trim() ? `<div><span class="text-muted">${_h("Joined translation:")}</span> ${escapeHtml(preview.translation)}</div>` : ""}
             </div>
-            ${covered.length ? `<p class="import-error">The merged box also covers bubble${covered.length > 1 ? "s" : ""} ${covered.join(", ")} (not merged) - the translation would be typeset over ${covered.length > 1 ? "them" : "it"}. Merge only pieces of ONE speech bubble.</p>` : ""}
-            <label class="checkbox-label" title="One request to the translator for the whole merged bubble (when the joined translation of the pieces reads badly). Ticked or not by default: Settings > Editor.">
-                <input type="checkbox" id="mergeRetranslate" ${anyTranslation && retranslateByDefault() ? "checked" : ""}> Translate the merged bubble again
+            ${covered.length ? `<p class="import-error">${escapeHtml(_n(covered.length,
+                "The merged box also covers bubble {numbers} (not merged) - the translation would be typeset over it. Merge only pieces of ONE speech bubble.",
+                "The merged box also covers bubbles {numbers} (not merged) - the translation would be typeset over them. Merge only pieces of ONE speech bubble.",
+                { numbers: covered.join(", ") }))}</p>` : ""}
+            <label class="checkbox-label" title="${_h("One request to the translator for the whole merged bubble (when the joined translation of the pieces reads badly). Ticked or not by default: Settings > Editor.")}">
+                <input type="checkbox" id="mergeRetranslate" ${anyTranslation && retranslateByDefault() ? "checked" : ""}> ${_h("Translate the merged bubble again")}
             </label>
             <div class="import-footer">
-                <button data-act="cancel">Cancel</button>
-                <button class="primary" data-act="ok">Merge</button>
+                <button data-act="cancel">${_h("Cancel")}</button>
+                <button class="primary" data-act="ok">${_h("Merge")}</button>
             </div>`;
         dlg.querySelectorAll("[data-up],[data-down]").forEach((btn) => btn.addEventListener("click", async () => {
             const i = Number(btn.dataset.up ?? btn.dataset.down);
@@ -139,7 +143,7 @@ export async function openMergeDialog(otherIds) {
             try {
                 preview = await api.pages.mergePreview(pageId, base.bubble_id, otherIds, order);
             } catch (e) {
-                showToast(`Preview failed: ${e.message}`, 4000);
+                showToast(_("Preview failed: {error}", { error: e.message }), 4000);
             }
             render();
         }));
@@ -152,12 +156,12 @@ export async function openMergeDialog(otherIds) {
                 dlg.close();
                 state.mergePicks = [];
                 await hooks.reload(base.bubble_id);
-                showToast(`Merged ${order.length} bubbles`);
-                if (result.reinpainted === false) showToast("Merged, but this older page can't rebuild the image - run Re-OCR to update it.", 6000);
+                showToast(_n(order.length, "Merged {n} bubble", "Merged {n} bubbles"));
+                if (result.reinpainted === false) showToast(_("Merged, but this older page can't rebuild the image - run Re-OCR to update it."), 6000);
                 if (retranslate) await hooks.retranslate(true);
             } catch (e) {
                 ev.target.disabled = false;
-                notify(`Merge failed: ${e.message}`);
+                notify(_("Merge failed: {error}", { error: e.message }));
             }
         });
     };

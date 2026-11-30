@@ -65,3 +65,7 @@
 .text-change > div{ padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-well); overflow-wrap: anywhere; }
 .text-change del{ color: var(--danger); background: var(--danger-soft); text-decoration: line-through; border-radius: 2px; }
 .text-change ins{ color: var(--success); background: var(--success-soft); text-decoration: none; border-radius: 2px; }
+/* editor "Add bubble" with nothing read: what each answer button does */
+.typed-kinds{ display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 0; font-size: 12.5px; }
+.typed-kinds dt{ font-weight: 600; }
+.typed-kinds dd{ margin: 0; color: var(--text-secondary, var(--text-muted)); }

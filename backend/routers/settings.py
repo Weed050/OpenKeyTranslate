@@ -162,12 +162,21 @@ async def update_memory_settings(payload: dict):
         current_settings["memory_lexical_min"] = min(100, max(0, int(payload["memory_lexical_min"])))
     if "memory_ab_sample_rate" in payload:
         current_settings["memory_ab_sample_rate"] = min(1.0, max(0.0, float(payload["memory_ab_sample_rate"])))
+    was_on = current_settings.get("memory_on", True)
     for flag in ("memory_ab_test_logging", "memory_store_approved", "glossary_postedit",
-                 "glossary_suggest_on_save", "translation_match_case"):
+                 "glossary_suggest_on_save", "translation_match_case", "memory_on"):
         if flag in payload:
             current_settings[flag] = bool(payload[flag])
 
     save_settings(current_settings)
+
+    # memory switched on again: download / load its model now (not on the first translation); off: nothing to download
+    from services import model_setup
+    now_on = current_settings.get("memory_on", True)
+    model_setup.set_off("memory", not now_on)
+    if now_on and not was_on:
+        from services.memory_service import warm_up_embedder_async
+        warm_up_embedder_async()
 
     # NEVER return current_settings here: it contains the unmasked API keys (GET /settings/ masks them).
     return {"message": "Memory settings saved and applied."}
@@ -215,7 +224,8 @@ def _masked_pool() -> list[dict]:
 async def update_translation_settings(payload: dict):
     """
     BYOK settings from the UI: translation on/off, the key pool, default model per provider (+ default server address
-    of the OpenAI-compatible provider), temperature, max output tokens, Gemini thinking budget. Applied LIVE - the
+    of the OpenAI-compatible provider), temperature, max output tokens, Gemini thinking budget (2.5) and thinking
+    level (3 and later). Applied LIVE - the
     pool is rebuilt on the next translation.
 
     payload["pool"] = the keys IN ORDER OF USE: {provider, label, api_key, model, base_url, enabled, from_provider,
@@ -241,6 +251,13 @@ async def update_translation_settings(payload: dict):
         current["translation_temperature"] = t
     if "gemini_thinking_budget" in payload:
         current["gemini_thinking_budget"] = max(-1, int(payload["gemini_thinking_budget"]))
+    if "gemini_thinking_level" in payload:
+        from services.providers.gemini_provider import THINKING_LEVELS
+        level = str(payload["gemini_thinking_level"] or "").strip().lower()
+        if level and level not in THINKING_LEVELS:
+            raise HTTPException(status_code=400, detail=f"Thinking level must be one of {', '.join(THINKING_LEVELS)} "
+                                                        f"or empty (model default)")
+        current["gemini_thinking_level"] = level
     if "translation_max_tokens" in payload:
         n = int(payload["translation_max_tokens"])
         if not 256 <= n <= 65536:

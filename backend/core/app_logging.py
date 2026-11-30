@@ -47,6 +47,8 @@ _FATAL_MARKERS = ("access violation", "stack overflow", "illegal instruction", "
 _ANSI = re.compile(r"\x1b\[([0-9;]*)m")
 # uvicorn writes its own level in front ("INFO:     127.0.0.1 ...") - to stderr, like every library below
 _PREFIX_LEVEL = re.compile(r"^(DEBUG|INFO|WARNING|ERROR|CRITICAL):\s+")
+# a library's own logging format: "[2026-11-22 12:10:24,249] [ WARNING] models.py:6247 - Direct use of ..." (google-genai)
+_BRACKET_LEVEL = re.compile(r"^\[[^\]]*\]\s*\[\s*(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s*\]\s*")
 # Python warnings ("...py:113: RequestsDependencyWarning: ...") and progress bars ("Loading weights: 100%|###| 103/103")
 _WARNING = re.compile(r"\b\w*Warning: ")
 _PROGRESS = re.compile(r"\d+%\|.*\|")
@@ -65,6 +67,9 @@ def _classify(message: str, default: int) -> tuple[int, str]:
     prefix = _PREFIX_LEVEL.match(text)
     if prefix:
         return logging.getLevelName(prefix.group(1)), text[prefix.end():]
+    bracket = _BRACKET_LEVEL.match(text)
+    if bracket:
+        return logging.getLevelName(bracket.group(1)), text
     if default <= logging.INFO:
         return default, text
     if _WARNING.search(text):

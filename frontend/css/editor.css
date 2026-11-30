@@ -415,7 +415,8 @@ button.danger-quiet:hover{ color: var(--danger); border-color: var(--danger); ba
 .run-count{ color: var(--text-secondary); font-weight: 400; margin-left: 4px; }
 .run-detail{ font-size: 12px; font-weight: 400; color: var(--text-secondary); margin-top: 1px; overflow-wrap: anywhere; }
 .run-time{ font-size: 12px; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.run-foot{ font-size: 12px; }
+.run-foot{ font-size: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.run-skip{ margin-left: auto; font-size: 12px; padding: 3px 10px; }   /* "Skip translation" while a key keeps it waiting */
 @media (prefers-reduced-motion: reduce){
   .run-bar > span, .run-steps li.now .run-dot{ animation: none; }
 }
@@ -469,6 +470,7 @@ button.danger-quiet:hover{ color: var(--danger); border-color: var(--danger); ba
 
 .source-head{ display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
 .source-head label{ margin: 0; }
+.copy-btn.icon-copy{ min-width: 0; display: inline-flex; align-items: center; justify-content: center; padding: 3px 7px; }
 .source-raw{ font-size: 11px; color: var(--text-muted); margin-top: 4px; word-break: break-word; }
 /* "the source changed after this translation" (js/editor.js askAfterSourceChange -> Keep the translation) */
 .source-changed-note{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; padding: 5px 8px;
@@ -545,6 +547,10 @@ button.danger-quiet:hover{ color: var(--danger); border-color: var(--danger); ba
 }
 .glossary-suggest-actions{ display: flex; gap: 6px; flex-shrink: 0; }
 .glossary-suggest-actions button{ padding: 2px 8px; font-size: 12px; }
+.glossary-suggest-row{ flex-wrap: wrap; }
+.glossary-suggest-pair{ display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+/* the Polish term, editable before Add (as wide as its text, js/editor.js offerGlossarySuggestions) */
+.glossary-suggest-input{ width: 12ch; min-width: 8ch; padding: 2px 6px; font-size: 12px; font-weight: 600; }
 
 /* "Used from memory" panel under the translation (editor.js loadMemoryUsed) */
 .memory-used { margin-top: 4px; }
@@ -641,7 +647,36 @@ button.danger-quiet:hover{ color: var(--danger); border-color: var(--danger); ba
 .cleanup-menu button.danger { margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0; }
 .cleanup-mark { position: absolute; z-index: 5; pointer-events: none; outline: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 18%, transparent); }
 
+/* "Crop page" (js/editor-trim.js): the part cut off the page, shaded over the image (same dark in both themes - it lies
+   on the picture, not on the panel), the line under the pointer while choosing, and the "Take back" note at the cut */
+.trim-shade { position: absolute; left: 0; right: 0; z-index: 3; pointer-events: none;
+  background: repeating-linear-gradient(135deg, rgba(0, 0, 0, .62) 0 12px, rgba(0, 0, 0, .48) 12px 24px); }
+.trim-shade.above { border-bottom: 2px dashed var(--warn); }
+.trim-shade.below { border-top: 2px dashed var(--warn); }
+.trim-shade.preview { z-index: 4; background: color-mix(in srgb, var(--danger) 30%, rgba(0, 0, 0, .45)); }
+.trim-note { position: absolute; left: 50%; transform: translateX(-50%); pointer-events: auto; display: flex; gap: 8px;
+  align-items: center; white-space: nowrap; padding: 4px 6px 4px 10px; font-size: 12px; color: var(--text);
+  background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 4px 14px var(--shadow); }
+.trim-shade.above .trim-note { bottom: 8px; }
+.trim-shade.below .trim-note { top: 8px; }
+.image-canvas.trim-mode { cursor: crosshair; }
+.trim-guide { position: absolute; left: 0; right: 0; height: 0; z-index: 6; pointer-events: none;
+  border-top: 2px dashed var(--accent); box-shadow: 0 0 0 1px var(--overlay-halo); }
+.trim-guide-label { position: absolute; left: 4px; top: -11px; font-size: 14px; line-height: 20px; padding: 0 4px;
+  color: var(--text); background: var(--bg-panel); border: 1px solid var(--accent); border-radius: var(--radius-sm); }
+.trim-menu button { font-size: 13px; }
+.trim-menu .cleanup-menu-head { max-width: 280px; }
+.trim-menu button.trim-exact { margin-top: 2px; border-top: 1px solid var(--border); border-radius: 0; font-size: 12px; }
+/* the clicked row while the line shows where the cut moved to (a plain gap close by) */
+.trim-click-mark { position: absolute; left: 0; right: 0; height: 0; z-index: 6; pointer-events: none;
+  border-top: 1px dotted var(--accent); box-shadow: 0 0 0 1px var(--overlay-halo); opacity: .8; }
+
 /* clean tools: one button (the last chosen tool) + an arrow that lists the others - like a tool group in GIMP */
+/* a button whose label changes (clean tool, Undo clean (n)): all labels in one grid cell, only .on visible - the
+   button is as wide as the longest one, so the toolbar always wraps at the same button (js/editor.js renderCleanTool) */
+.label-stack { display: inline-grid; }
+.label-stack > span { grid-area: 1 / 1; white-space: nowrap; text-align: center; visibility: hidden; }
+.label-stack > span.on { visibility: visible; }
 .tool-split { display: inline-flex; align-items: stretch; }
 .tool-split > #cleanAreaBtn, .tool-split > #exportPageBtn { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .tool-split > .tool-split-arrow { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px;
@@ -786,6 +821,8 @@ body.lettering-mode .bubble-outline { display: none; }
 .import-error [data-act="boxToText"] { margin-left: 6px; padding: 2px 9px; }
 .lettering-size input { width: 64px; padding: 3px 6px; }
 .lettering-size button { padding: 2px 9px; }
+.lettering-opacity input[type="range"] { width: 110px; padding: 0; accent-color: var(--accent); }
+.lettering-opacity #letterOpacityVal { min-width: 3.5em; font-size: 12px; }
 
 /* arrows on an unprocessed page (process prompt) */
 
@@ -871,3 +908,76 @@ body.lettering-mode .bubble-outline { display: none; }
 .clean-tool-menu .clean-shape-row .segmented button { display: inline-block; padding: 3px 10px; text-align: center; }
 .clean-tool-menu .clean-shape-row .segmented button.selected { color: var(--accent-text); background: var(--accent); }
 .draw-rect.ellipse, .cleanup-mark.ellipse { border-radius: 50%; }
+/* polygon clean area: the corners being clicked (js/editor.js polygonClick) and a stored one pointed at in Undo clean */
+.draw-polygon { position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; overflow: visible; }
+.draw-polygon polygon { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; stroke-linejoin: round; }
+.draw-polygon circle { fill: var(--accent); }
+.draw-polygon circle.first { fill: var(--bg-panel); stroke: var(--accent); stroke-width: 2; }
+.cleanup-mark.polygon { outline: none; background: none; }
+.cleanup-mark.polygon svg { display: block; overflow: visible; }
+.cleanup-mark.polygon polygon { fill: color-mix(in srgb, var(--warn) 18%, transparent); stroke: var(--warn); stroke-width: 2; stroke-linejoin: round; }
+
+/* ---------- a translation of this page: the wait + Stop / why it failed (js/editor-runbar.js) ---------- */
+.page-run-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px var(--space-md);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+}
+.page-run-bar[hidden] { display: none; }
+.page-run-bar.failed { background: var(--danger-soft); color: var(--text-primary); border-bottom-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+.page-run-bar.note { background: var(--bg-panel); }
+.run-bar-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.run-bar-title { color: var(--text-primary); font-weight: 600; }
+.run-bar-time { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.run-bar-hint { display: block; font-size: 11.5px; color: var(--text-muted); }
+.run-bar-icon { flex-shrink: 0; width: 16px; height: 16px; }
+.page-run-bar.running .run-bar-icon {
+  border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: run-bar-spin 0.9s linear infinite;
+}
+.page-run-bar.failed .run-bar-icon {
+  display: grid; place-items: center; border-radius: 50%;
+  background: var(--danger); color: #fff; font-size: 11px; font-weight: 700;
+}
+.page-run-bar.note .run-bar-icon { display: none; }
+.run-bar-btn { flex-shrink: 0; padding: 4px 12px; font-size: 12px; }
+.run-bar-btn[hidden] { display: none; }
+.run-bar-close { flex-shrink: 0; }
+@keyframes run-bar-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .page-run-bar.running .run-bar-icon { animation-duration: 3s; } }
+/* toolbar buttons waiting for a run of the page to end (js/editor.js lockTools) */
+.image-toolbar button[data-run-locked] { cursor: not-allowed; }
+/* other pages of the project translating in the background, and how such a run ended (js/editor-otherruns.js) */
+.other-runs-bar {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+.other-runs-bar[hidden] { display: none; }
+.other-run { display: flex; align-items: center; gap: 8px; padding: 4px var(--space-md); }
+.other-run + .other-run { border-top: 1px solid var(--border); }
+.other-run.failed { background: var(--danger-soft); color: var(--text-primary); }
+.other-run-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.other-run-text a { color: var(--accent); }
+.other-run-btn { flex-shrink: 0; padding: 2px 10px; font-size: 11.5px; }
+.other-run-spin {
+  flex-shrink: 0; width: 11px; height: 11px;
+  border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: run-bar-spin 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .other-run-spin { animation-duration: 3s; } }

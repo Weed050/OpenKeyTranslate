@@ -13,10 +13,17 @@ BUNDLE (one .zip):
   workspace/<project>/raw|processed/...   all page images, OCR json, cleaned images
   fonts/...                      the user's font files (<app root>/fonts) - Lettering styles name them (since 0.4.1;
                                  older bundles have none)
+  lang/...                       the user's language files of the interface (<app root>/lang, after 0.6.1; older
+                                 bundles have none) - imported like the fonts: a file of the same name stays
   models/<cache>/...             optional: HuggingFace + PaddleX caches (so the new PC needs no download) and the
                                  optional add-on models of <app root>/models (big-LaMa, label "app_models")
   logs/...                       optional
-  browser/prefs.json             optional (since 0.4.1): the preferences the BROWSER keeps (localStorage "okt-*":
+  research/<run>/...             optional (added after 0.6.1, ticked by default; older bundles have none): outputs of the thesis scripts
+                                 (<app root>/research: replay_* with the full manga texts, work_*). Imported next to
+                                 what is already there; a run folder of the same name is kept and the imported one
+                                 lands beside it as <name>_imported_<time> - two runs are never mixed in one folder
+                                 (the replay script appends to its files and resumes from them).
+  browser/prefs.json            optional (since 0.4.1): the preferences the BROWSER keeps (localStorage "okt-*":
                                  keyboard shortcuts, appearance, editor switches, History columns). The backend cannot
                                  read them, so Settings sends them with the export request; on import they come back in
                                  the job result and the page writes them into the new browser.
@@ -47,6 +54,9 @@ from datetime import datetime, timezone
 from core.config import APP_ROOT_DIR, APP_VERSION, DATABASE_PATH, WORKSPACE_DIR, load_settings, save_settings
 from core.ocr_runtime import cache_dirs
 from utils.chapter_labels import IMG_EXTENSIONS
+from utils.paths import is_inside
+from services.research_service import research_dir
+from services.lang_service import user_dir as lang_dir
 
 FORMAT_VERSION = 1
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -59,6 +69,8 @@ P_WORKSPACE = "workspace/"
 P_MODELS = "models/"
 P_LOGS = "logs/"
 P_FONTS = "fonts/"
+P_LANG = "lang/"
+P_RESEARCH = "research/"
 M_BROWSER = "browser/prefs.json"
 BROWSER_PREFS_MAX_KEYS = 300           # sanity limits: these are small switches, not data
 BROWSER_PREFS_MAX_CHARS = 200_000
@@ -203,15 +215,15 @@ def _busy_pages() -> int:
 # ------------------------------------------------------------------ export
 
 def create_backup(job: dict, dest_path: str, include_secrets: bool = False, include_models: bool = False,
-                  include_logs: bool = False, browser_prefs: dict | None = None) -> dict:
+                  include_logs: bool = False, browser_prefs: dict | None = None,
+                  include_research: bool = False) -> dict:
     dest_path = os.path.abspath(dest_path)
     if not dest_path.lower().endswith(".zip"):
         dest_path += ".zip"
     folder = os.path.dirname(dest_path)
     if not os.path.isdir(folder):
         raise BackupError(f"Destination folder does not exist: {folder}")
-    ws = os.path.abspath(WORKSPACE_DIR)
-    if os.path.commonpath([os.path.abspath(dest_path), ws]) == ws:
+    if is_inside(dest_path, WORKSPACE_DIR):                     # another drive = fine (commonpath used to raise)
         raise BackupError("Choose a destination OUTSIDE the workspace folder (the backup would contain itself).")
 
     tmpdir = tempfile.mkdtemp(prefix="okt_export_")
@@ -243,6 +255,8 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
             plan += [(p, P_WORKSPACE + os.path.relpath(p, WORKSPACE_DIR).replace(os.sep, "/")) for p in _walk_files(WORKSPACE_DIR)]
         if os.path.isdir(_fonts_dir()):
             plan += [(p, P_FONTS + os.path.relpath(p, _fonts_dir()).replace(os.sep, "/")) for p in _walk_files(_fonts_dir())]
+        if os.path.isdir(lang_dir()):
+            plan += [(p, P_LANG + os.path.relpath(p, lang_dir()).replace(os.sep, "/")) for p in _walk_files(lang_dir())]
         if include_models:
             folders = dict(cache_dirs())
             own = os.path.normcase(os.path.abspath(_app_models_dir()))
@@ -256,7 +270,11 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
         logs_dir = os.path.join(APP_ROOT_DIR, "logs")
         if include_logs and os.path.isdir(logs_dir):
             plan += [(p, P_LOGS + os.path.relpath(p, logs_dir).replace(os.sep, "/")) for p in _walk_files(logs_dir)]
-        prefs = _clean_browser_prefs(browser_prefs) if browser_prefs is not None else {}
+        has_research = include_research and os.path.isdir(research_dir()) and any(_walk_files(research_dir()))
+        if has_research:
+            plan += [(p, P_RESEARCH + os.path.relpath(p, research_dir()).replace(os.sep, "/"))
+                     for p in _walk_files(research_dir())]
+        prefs =_clean_browser_prefs(browser_prefs) if browser_prefs is not None else {}
         if prefs:
             prefs_path = os.path.join(tmpdir, "browser_prefs.json")
             with open(prefs_path, "w", encoding="utf-8") as f:
@@ -268,7 +286,7 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
             "format_version": FORMAT_VERSION, "app_version": APP_VERSION,
             "created_at": datetime.now(timezone.utc).isoformat(), "source_platform": platform.system(),
             "has_secrets": bool(include_secrets), "has_env": bool(env_file), "has_models": bool(include_models),
-            "has_logs": bool(include_logs), "has_browser_prefs": bool(prefs),
+            "has_logs": bool(include_logs), "has_browser_prefs": bool(prefs), "has_research": bool(has_research),
             "file_count": len(plan), "total_bytes": job["total_bytes"],
             "projects": projects,
         }
@@ -326,7 +344,7 @@ def _safe_extract(zf: zipfile.ZipFile, staging: str, job: dict) -> None:
     job["total_bytes"] = sum(m.file_size for m in members)
     for m in members:
         target = os.path.realpath(os.path.join(staging, m.filename))
-        if os.path.commonpath([target, root]) != root:           # zip-slip: "../../x" or absolute names
+        if not is_inside(target, root):                         # zip-slip: "../../x" or absolute names (any drive)
             raise BackupError(f"Unsafe path in archive: {m.filename}")
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with zf.open(m) as src, open(target, "wb") as out:
@@ -407,18 +425,23 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
                 shutil.copytree(src, target, dirs_exist_ok=True)
 
         notes = []
-        # fonts: added next to the fonts already here; a file with the same name stays as it is
-        staged_fonts = os.path.join(staging, "fonts")
-        if os.path.isdir(staged_fonts):
+        # fonts and language files: added next to those already here; a file with the same name stays as it is
+        for part, target, what in (("fonts", _fonts_dir(), "font file(s) added to the app's font folder"),
+                                   ("lang", lang_dir(), "language file(s) added to the app's lang folder")):
+            staged_part = os.path.join(staging, part)
+            if not os.path.isdir(staged_part):
+                continue
             added = 0
-            for src in _walk_files(staged_fonts):
-                dest = os.path.join(_fonts_dir(), os.path.relpath(src, staged_fonts))
+            for src in _walk_files(staged_part):
+                dest = os.path.join(target, os.path.relpath(src, staged_part))
                 if not os.path.exists(dest):
                     os.makedirs(os.path.dirname(dest), exist_ok=True)
                     shutil.copy2(src, dest)
                     added += 1
             if added:
-                notes.append(f"{added} font file(s) added to the app's font folder")
+                notes.append(f"{added} {what}")
+
+        notes += _restore_research(os.path.join(staging, "research"), stamp)
 
         # settings: imported values, but THIS machine's workspace root stays; keys only if the bundle carried them
         staged_settings = os.path.join(staging, *M_SETTINGS.split("/"))
@@ -481,6 +504,35 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
         msg += f" The previous data was moved to {aside}."
     return {"message": msg, "notes": notes, "reconcile": report, "aside": aside if moved else None,
             "browser_prefs": browser_prefs}
+
+
+def _restore_research(staged: str, stamp: str) -> list[str]:
+    """
+    Research run folders of the bundle -> <app root>/research. A folder that is not here yet is moved in; one that is
+    (the same run, maybe further along on this computer) stays untouched and the imported copy goes next to it as
+    <name>_imported_<stamp> - the replay script resumes from its files, so two runs must never be mixed.
+    Loose files at the top of research/ follow the same rule.
+    """
+    if not os.path.isdir(staged):
+        return []
+    target_root = research_dir()
+    os.makedirs(target_root, exist_ok=True)
+    added, beside = [], []
+    for name in sorted(os.listdir(staged)):
+        src, dest = os.path.join(staged, name), os.path.join(target_root, name)
+        if os.path.exists(dest):
+            stem, ext = os.path.splitext(name) if os.path.isfile(src) else (name, "")
+            dest = os.path.join(target_root, f"{stem}_imported_{stamp}{ext}")
+            beside.append(os.path.basename(dest))
+        else:
+            added.append(name)
+        shutil.move(src, dest)
+    notes = []
+    if added:
+        notes.append(f"research results restored: {', '.join(added)}")
+    if beside:
+        notes.append(f"research results already here were kept; the imported copies are next to them: {', '.join(beside)}")
+    return notes
 
 
 def _post_import_reconcile() -> dict:

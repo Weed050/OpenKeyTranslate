@@ -359,57 +359,110 @@ def smart_deduplicate_by_lines(
     return result
 
 
+FRAGMENT_MATCH = 90      # a reading is a piece of a longer one from another slice: its text is in it (partial ratio) ...
+FRAGMENT_INSIDE = 0.8    # ... and this share of its box lies inside the longer box
+FRAGMENT_MORE_CHARS = 2  # ... and the longer text has at least this many more characters
+FRAGMENT_PENALTY = 0.5   # a group of readings goes to the slice that read more: chars x score, minus this per extra piece
+
+
+def _compact(text: str) -> str:
+    """Lower case without spaces - punctuation kept ('&', '!'): what a reading has more than another one."""
+    return re.sub(r"\s+", "", (text or "").lower())
+
+
+def _fragment_of(short: dict, long: dict) -> bool:
+    """`short` is a piece of `long`, the same line read whole by another slice ("BANGHOON" of "BY KIM BANGHOON")."""
+    s, lng = _compact(short["text"]), _compact(long["text"])
+    if not s or len(lng) < len(s) + FRAGMENT_MORE_CHARS:
+        return False
+    if fuzz.partial_ratio(s, lng) < FRAGMENT_MATCH:
+        return False
+    _, inside = boxes_overlap(short["box"], long["box"], min_area=0)    # relative to the smaller box = short
+    return inside >= FRAGMENT_INSIDE
+
+
+def _reading_worth(readings: list[dict]) -> float:
+    """
+    How much one slice read of a place: the characters it read times its confidence, minus FRAGMENT_PENALTY for every
+    piece after the first. Characters alone tied "TO SURVIVE A DAY..." (one reading) with "TO" + "SURVIVE A I" +
+    "DAY.." (Eternally Regressing Knight Chapter_4/page_008) and the summed score then favoured the pieces; the score
+    alone lost "KIM" of "BY KIM BANGHOON" to "BY" + "BANGHOON" (higher scores, fewer letters).
+    """
+    return (sum(len(_compact(r["text"])) * float(r["score"]) for r in readings)
+            - FRAGMENT_PENALTY * (len(readings) - 1))
+
+
 def remove_slice_boundary_duplicates(items: list[dict], max_y_jitter: int = 160) -> list[dict]:
     """
-    Remove boundary duplicates utilizing a TRIPLE validation mechanism:
+    Text in the overlap of two slices is read by both. Two readings from different slices are the same text when
+    their boxes overlap (> 0.3 of the smaller) and their texts are >= 60% similar (fuzzy, OCR typos: BUG'S vs BUO'5)
+    or one is a piece of the other (_fragment_of).
 
-    1. Geometry: Bounding boxes must overlap significantly.
-    2. Text: Fuzzy match similarity must exceed 60% to catch OCR typos (e.g., BUG'S vs BUO'5).
-    3. Score: Retains the variant with the highest model confidence.
+    Since 2026-11-29 such readings are grouped (a line one slice read as "BY KIM BANGHOON" and the other as "BY" +
+    "BANGHOON" is ONE group) and the whole group is taken from ONE slice - the one that read more there
+    (_reading_worth: characters x confidence, a little less per extra piece). Before, every pair was decided on its
+    own by score: the credits "WRITTEN &
+    ILLUSTRATED / BY KIM BANGHOON" (Should I Make You a Nuclear Weapon, Chapter_1/page_001) kept "WRITTEN" and
+    "BANGHOON" of one slice and "ILLUSTRATED" of the other - "&" and "KIM" were lost, and the gap where "KIM" had been
+    split the credits into two columns = two wrong bubbles. A plain pair (one reading from each slice) is decided as
+    before - the higher score stays - unless one reading is a piece of the other: then the longer one stays.
     """
-    to_remove = set()
     print('\n')
+    n = len(items)
+    parent = list(range(n))
 
-    for i in range(len(items)):
-        if i in to_remove:
+    def root(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    norm = [normalize(it["text"]) for it in items]
+    for i in range(n):
+        for j in range(i + 1, n):
+            if items[i].get("slice_id", -1) == items[j].get("slice_id", -1):
+                continue                         # the same slice: smart_deduplicate_by_lines handles those
+            _, overlap = boxes_overlap(items[i]["box"], items[j]["box"], min_area=0)
+            if overlap <= 0.3:
+                continue
+            similar = fuzz.ratio(norm[i], norm[j]) / 100.0 >= 0.60
+            if similar or _fragment_of(items[i], items[j]) or _fragment_of(items[j], items[i]):
+                parent[root(j)] = root(i)
+
+    groups: dict = {}
+    for i in range(n):
+        groups.setdefault(root(i), []).append(i)
+
+    to_remove = set()
+    for members in groups.values():
+        if len(members) < 2:
             continue
-
-        item_i = items[i]
-        slice_i = item_i.get("slice_id", -1)
-        text_i = normalize(item_i["text"])
-
-        for j in range(i + 1, len(items)):
-            if j in to_remove:
+        if len(members) == 2:
+            i, j = members
+            a, b = items[i], items[j]
+            if _fragment_of(b, a):
+                drop, keep = j, i
+            elif _fragment_of(a, b):
+                drop, keep = i, j
+            else:
+                drop, keep = (j, i) if a["score"] >= b["score"] else (i, j)
+            to_remove.add(drop)
+            print(f"[BOUNDARY DEDUP] Dropped S{items[drop].get('slice_id')}: '{items[drop]['text']}' "
+                  f"(score: {items[drop]['score']:.2f}) -> duplicate of S{items[keep].get('slice_id')}: "
+                  f"'{items[keep]['text']}' (score: {items[keep]['score']:.2f})")
+            continue
+        by_slice: dict = {}
+        for k in members:
+            by_slice.setdefault(items[k].get("slice_id", -1), []).append(k)
+        best = max(by_slice, key=lambda s: _reading_worth([items[k] for k in by_slice[s]]))
+        kept_text = " | ".join(items[k]["text"] for k in by_slice[best])
+        for s, ks in by_slice.items():
+            if s == best:
                 continue
-
-            item_j = items[j]
-            slice_j = item_j.get("slice_id", -1)
-
-            # 1. CONSTRAINT: SLICE ORIGIN (Ignore duplicates from the same slice; smart_deduplicate handles these)
-            if slice_i == slice_j:
-                continue
-
-            # 2. CONSTRAINT: GEOMETRY (Position Overlap)
-            _, overlap = boxes_overlap(item_i["box"], item_j["box"], min_area=0)
-            if overlap > 0.3:
-
-                # 3. CONSTRAINT: TEXT SIMILARITY
-                text_j = normalize(item_j["text"])
-                similarity = fuzz.ratio(text_i, text_j) / 100.0
-
-                # Check if texts are at least 60% similar
-                if similarity >= 0.60:
-
-                    # 4. CONSTRAINT: SCORE (Determine which item is retained)
-                    if item_i["score"] >= item_j["score"]:
-                        print(f"[BOUNDARY DEDUP] Dropped S{slice_j}: '{item_j['text']}' (score: {item_j['score']:.2f}) "
-                              f"-> duplicate of S{slice_i}: '{item_i['text']}' (score: {item_i['score']:.2f}) (similarity: {similarity:.2f})")
-                        to_remove.add(j)
-                    else:
-                        print(f"[BOUNDARY DEDUP] Dropped S{slice_i}: '{item_i['text']}' (score: {item_i['score']:.2f}) "
-                              f"-> duplicate of S{slice_j}: '{item_j['text']}' (score: {item_j['score']:.2f}) (similarity: {similarity:.2f})")
-                        to_remove.add(i)
-                        break  # item_i was removed, break to proceed to the next 'i'
+            for k in ks:
+                to_remove.add(k)
+                print(f"[BOUNDARY DEDUP] Dropped S{s}: '{items[k]['text']}' (score: {items[k]['score']:.2f}) "
+                      f"-> the same text read by S{best}: '{kept_text}'")
 
     final_items = [item for idx, item in enumerate(items) if idx not in to_remove]
     print(f"[BOUNDARY DEDUP] Removed {len(to_remove)} hard duplicates from slice boundaries (Geo + Text + Score).")

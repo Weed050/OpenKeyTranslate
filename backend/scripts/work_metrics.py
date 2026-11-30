@@ -60,13 +60,15 @@ sys.path.insert(0, BACKEND_DIR)
 # listed here - it is still counted.
 OP_GROUPS = {
     "merge": "bubbles", "split": "bubbles", "move_lines": "bubbles", "add_bubble": "bubbles",
-    "add_bubble_manual": "bubbles", "delete_bubble": "bubbles", "skip": "bubbles", "unskip": "bubbles",
+    "add_bubble_manual": "bubbles", "add_note": "bubbles", "add_own_text": "bubbles", "delete_bubble": "bubbles", "skip": "bubbles", "unskip": "bubbles",
     "reorder": "bubbles",
     "reocr_bubble": "ocr_text", "reocr_undo": "ocr_text", "edit_source": "ocr_text", "reocr_page": "ocr_text",
     "retranslate_bubble": "translation",
     "cleanup_add": "cleaning", "cleanup_undo": "cleaning", "cleanup_clear": "cleaning", "erase_off": "cleaning",
     "erase_on": "cleaning",
     "layout": "lettering", "layout_reset": "lettering", "layout_bulk": "lettering",
+    # "Crop page" (since 2026-11-28): a part of the page that is not the comic left out - neither bubbles nor cleaning
+    "trim": "other", "trim_clear": "other",
 }
 GROUPS = ["bubbles", "ocr_text", "translation", "cleaning", "lettering", "other"]
 DEFAULT_OPS_SINCE = "2026-11-08"

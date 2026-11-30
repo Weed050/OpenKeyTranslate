@@ -38,10 +38,20 @@ Key Architectural Features:
        Since 2026-11-07 also "temperature" (shown and counterfactual rows alike): the sampling temperature of the
        call. Older logs were filled in with 0.4 afterwards (scripts/backfill_log_temperature.py, marked
        "temperature_backfilled").
+       Since 2026-11-21 Gemini rows (shown and counterfactual) also carry what the request set for thinking:
+       "thinking_level" (minimal / low / medium / high sent to Gemini 3+, None = no level sent - a 2.5 budget or the
+       model default) and "thinking_budget" (only when a 2.5 budget was sent); plus "temperature_ignored": true when
+       the model that answered ignores temperature (Gemini 3.6 Flash, 3.5 Flash-Lite and later) - "temperature" of
+       such a row is the setting, it had no effect. Rows without these keys: older rows or other providers.
        Since 2026-11-11 "retry" on a bubble the first answer left empty: "alone" (asked once more without the other
        bubbles, same key) or "other_id" (the only answer carried another id). Before, such a bubble stayed empty.
     8. Optional DB Context: project_id/page_id/db are optional. Without them translation still runs, just without
        memory, glossary or logging (e.g. test_main.py's test_ocr_from_path()).
+    9. The same text twice on a page (since 2026-11-22, asked by the user): bubbles of one call whose source is
+       identical (whitespace collapsed, case kept) are sent ONCE - the first of them; the others get its translation
+       (their own case rule applied). They have no TranslationLog row of their own (the model never saw them) - the
+       first bubble's row lists them in injection_json["same_text_bubbles"] - no memory lookup and no reuse count.
+       batch_size counts the bubbles actually sent. Before, "HAH" x 6 on a page was six entries of one request.
 """
 
 import json
@@ -67,10 +77,21 @@ def is_caps_line(text: str) -> bool:
     return upper / len(letters) >= 0.9
 
 
+_KEEP_CASE = {"µ", "μ"}      # micro sign / Greek mu: a unit prefix ("92 μg/dL"), never a letter of the text
+
+
+def caps(text: str) -> str:
+    """
+    upper() of a Polish text for an ALL-CAPS line (ą->Ą, ż->Ż...) - except the micro sign: "μ".upper() is the Greek
+    capital "Μ", which reads as a Latin M ("92 ΜG/DL" in a medical caption, Black Jack test project, 22.11.2026).
+    """
+    return "".join(c if c in _KEEP_CASE else c.upper() for c in text)
+
+
 def match_case(source: str, translation: str) -> str:
-    """Upper-case the translation of an ALL-CAPS source line (Python's upper() handles ą->Ą, ż->Ż...)."""
-    if translation and is_caps_line(source) and translation != translation.upper():
-        return translation.upper()
+    """Upper-case the translation of an ALL-CAPS source line (see caps())."""
+    if translation and is_caps_line(source) and translation != caps(translation):
+        return caps(translation)
     return translation
 
 
@@ -80,11 +101,11 @@ def _example(correction: Correction, score: float) -> dict:
     pl = correction.final_translation
     kind = entry_kind(correction)
     if is_caps_line(en):
-        pl = pl.upper()
+        pl = caps(pl)
     ex = {"en": en, "pl": pl, "similarity": round(float(score), 2), "kind": kind}
     rejected = (correction.ai_translation or "").strip()
     if kind == "corrected" and rejected and rejected.lower() != correction.final_translation.strip().lower():
-        ex["rejected"] = rejected.upper() if is_caps_line(en) else rejected
+        ex["rejected"] = caps(rejected) if is_caps_line(en) else rejected
     return ex
 
 
@@ -98,7 +119,7 @@ def _memory_payload_fields(bubble: dict, found: list[tuple] | None) -> dict:
         return {}
     if is_short_phrase(bubble["text"]):
         exact = found[0][0].final_translation
-        return {"exact": exact.upper() if is_caps_line(bubble["text"]) else exact}
+        return {"exact": caps(exact) if is_caps_line(bubble["text"]) else exact}
     return {"examples": [_example(c, s) for c, s in found]}
 
 
@@ -145,6 +166,21 @@ def translate_bubbles(
     if not bubbles:
         return all_bubbles
 
+    # The same text in several bubbles of this call: only the first is sent, the rest copy it (module docstring, 9).
+    same_text: dict[str, list[dict]] = {}          # first bubble_id -> the later bubbles with the same source
+    if len(bubbles) > 1:
+        first_by_text: dict[str, dict] = {}
+        sent = []
+        for b in bubbles:
+            key = " ".join(b["text"].split())
+            first = first_by_text.get(key)
+            if first is None:
+                first_by_text[key] = b
+                sent.append(b)
+            else:
+                same_text.setdefault(first["bubble_id"], []).append(b)
+        bubbles = sent
+
     MEMORY_TOP_K = get_setting("memory_top_k", 3)
     MEMORY_SIMILARITY_THRESHOLD = get_setting("memory_similarity_threshold", 0.67)
     MEMORY_AB_TEST_LOGGING = get_setting("memory_ab_test_logging", False)
@@ -165,6 +201,9 @@ def translate_bubbles(
     probes: dict[str, dict] = {}
     glossary_by_bubble: dict[str, list[dict]] = {}
     memory_failed = False
+    # Settings > Correction memory > "Use the correction memory" off (memory_on, since 23.11.2026): no lookup, no
+    # hints; the glossary still applies. Logged as memory_probe {"off": true} - such rows are not "no match" rows.
+    memory_on = bool(get_setting("memory_on", True))
     if memory_enabled:
         run_progress.note("looking for similar lines in your corrections and glossary")   # editor progress panel
         glossary_terms = load_glossary(project_id, db)
@@ -173,7 +212,10 @@ def translate_bubbles(
             text = b["text"].strip()
             probe = {}
             try:
-                top = find_top_matches(text, project_id, db, top_k=MEMORY_TOP_K, corrections=tm_entries, probe=probe)
+                if memory_on:
+                    top = find_top_matches(text, project_id, db, top_k=MEMORY_TOP_K, corrections=tm_entries, probe=probe)
+                else:
+                    top, probe = [], {"off": True}
                 probes[b["bubble_id"]] = probe
             except Exception as e:
                 # embedder failed to load (offline first run, broken cache...): translate WITHOUT memory hints instead
@@ -211,6 +253,9 @@ def translate_bubbles(
     # key asks for); this one shows a silent re-route, e.g. gemini-2.5-flash -> its successor after the shutdown
     shown_served = getattr(provider, "current_served_model", None)
     temperature = getattr(provider, "temperature", None)          # same pool = same temperature for the A/B pair
+    # provider-specific settings of THIS call (since 2026-11-21, Gemini: thinking_level / thinking_budget /
+    # temperature_ignored) - read now, the retry / post-edit calls below overwrite the pool's current_* fields
+    shown_call = dict(getattr(provider, "current_call_settings", None) or {})
 
     # 2b. Bubbles the model answered nothing for. Seen 2026-11-11 (gemini-2.5-flash): one bubble sent with four
     #     context_only neighbours came back without its entry four times in a row, while the same sentence had been
@@ -284,6 +329,7 @@ def translate_bubbles(
     zero_shot_key_label = None
     zero_shot_model = None
     zero_shot_served = None
+    zero_shot_call: dict = {}
     ab_sampled = MEMORY_AB_TEST_LOGGING and logging_enabled and bool(matches) and random.random() < AB_SAMPLE_RATE
     if ab_sampled:
         counterfactual_payload = context_items + [
@@ -300,6 +346,7 @@ def translate_bubbles(
             zero_shot_key_label = provider.current_key_label
             zero_shot_model = provider.current_model or ACTIVE_MODEL_NAME   # != shown_model = pair not comparable
             zero_shot_served = getattr(provider, "current_served_model", None)
+            zero_shot_call = dict(getattr(provider, "current_call_settings", None) or {})
         except Exception as e:
             # the shown translation is already paid for - a failed experiment call must not fail the page
             print(f"[TRANSLATION] A/B counterfactual failed, skipped: {type(e).__name__}: {e}")
@@ -313,6 +360,8 @@ def translate_bubbles(
         translation = final_text.get(bid, "")
         cased = match_case(b["text"], translation) if MATCH_CASE else translation
         b["translation"] = cased
+        for twin in same_text.get(bid, []):
+            twin["translation"] = match_case(twin["text"], translation) if MATCH_CASE else translation
 
         found = matches.get(bid)
         if found and memory_enabled:
@@ -333,11 +382,15 @@ def translate_bubbles(
             "model_output": raw,
             "case_normalized": cased != translation,
             "temperature": temperature,
+            **shown_call,
         }
         if shown_served:
             injection["served_model"] = shown_served
         if bid in terms_info:
             injection["terms"] = terms_info[bid]
+        if bid in same_text:
+            # these bubbles had the same text and got this translation without being sent (module docstring, 9)
+            injection["same_text_bubbles"] = [t["bubble_id"] for t in same_text[bid]]
         if bid in retried:
             # the first answer had nothing for this bubble: "alone" = asked again without the other bubbles (so
             # batch_size / context_bubbles describe the FIRST call only), "other_id" = answered under another id
@@ -377,7 +430,7 @@ def translate_bubbles(
                     injection_json=json.dumps({"lane": None, "counterfactual_of": lane,
                                                "glossary": glossary_by_bubble.get(bid, []),
                                                "batch_size": len(bubbles), "context_bubbles": len(context_items),
-                                               "model_output": zs_raw, "temperature": temperature,
+                                               "model_output": zs_raw, "temperature": temperature, **zero_shot_call,
                                                **({"served_model": zero_shot_served} if zero_shot_served else {})},
                                               ensure_ascii=False),
                 ))

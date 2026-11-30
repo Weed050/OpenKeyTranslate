@@ -9,6 +9,8 @@ import { api } from "./api.js";
 import { state, showToast, escapeHtml } from "./editor-shared.js";
 
 import { notify } from "./dialogs.js";
+import { _, _n, _h } from "./lang.js";
+
 export async function openImportDialog(onImported) {
     const data = await api.projects.selectFolder();
     if (!data.path) return;
@@ -20,13 +22,13 @@ async function loadImportPreview(path, orderMode, onImported) {
     try {
         preview = await api.projects.previewChapters(state.projectId, path, orderMode);
     } catch (e) {
-        notify(`Scan failed: ${e.message}`);
+        notify(_("Scan failed: {error}", { error: e.message }));
         return;
     }
 
     if (!preview.chapters.length) {
         const skipped = preview.skipped_folders.map((s) => `- ${s.folder}: ${s.extensions_found.join(", ")}`).join("\n");
-        notify("No supported images found in that folder." + (skipped ? `\n\nSkipped (unsupported format):\n${skipped}` : ""));
+        notify(_("No supported images found in that folder.") + (skipped ? `\n\n${_("Skipped (unsupported format):")}\n${skipped}` : ""));
         return;
     }
     showImportDialog(preview, path, orderMode, onImported);
@@ -39,19 +41,19 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
     dlg.className = "import-dialog";
 
     const statusText = (c) => {
-        if (c.status === "duplicate") return `same content as ${c.conflict_with}`;
-        if (c.status === "label_conflict") return `label in use (${c.conflict_with}) - rename`;
-        return "new";
+        if (c.status === "duplicate") return _("same content as {chapter}", { chapter: c.conflict_with });
+        if (c.status === "label_conflict") return _("label in use ({chapter}) - rename", { chapter: c.conflict_with });
+        return _("new");
     };
 
     const head = document.createElement("div");
-    head.innerHTML = `<h2>Add chapters</h2>
-        <p class="text-muted">Labels come from the folder names - edit them if needed. Duplicates and taken labels are unchecked.</p>
-        <label style="display:flex; align-items:center; gap:8px;">Page order
+    head.innerHTML = `<h2>${_h("Add chapters")}</h2>
+        <p class="text-muted">${_h("Labels come from the folder names - edit them if needed. Duplicates and taken labels are unchecked.")}</p>
+        <label style="display:flex; align-items:center; gap:8px;">${_h("Page order")}
             <select id="orderModeSelect" style="width:auto;">
-                <option value="auto">Auto (file name when names are numbered, else file date)</option>
-                <option value="name">Always by file name</option>
-                <option value="mtime">Always by file date</option>
+                <option value="auto">${_h("Auto (file name when names are numbered, else file date)")}</option>
+                <option value="name">${_h("Always by file name")}</option>
+                <option value="mtime">${_h("Always by file date")}</option>
             </select>
         </label>`;
     head.querySelector("#orderModeSelect").value = orderMode;
@@ -59,7 +61,7 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
 
     const table = document.createElement("table");
     table.className = "import-table";
-    table.innerHTML = `<thead><tr><th></th><th>Source folder</th><th>Label</th><th>Pages</th><th>Order</th><th>Status</th></tr></thead>`;
+    table.innerHTML = `<thead><tr><th></th><th>${_h("Source folder")}</th><th>${_h("Label")}</th><th>${_h("Pages")}</th><th>${_h("Order")}</th><th>${_h("Status")}</th></tr></thead>`;
     const tbody = document.createElement("tbody");
     const rows = preview.chapters.map((c) => {
         const tr = document.createElement("tr");
@@ -86,20 +88,23 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
             const warn = document.createElement("span");
             warn.className = "badge";
             warn.style.cssText = "margin-left:6px; color:var(--warn);";
-            warn.textContent = `+${c.ignored_files.length} ignored`;
-            warn.title = `Not imported (unsupported format): ${c.ignored_files.join(", ")}`;
+            warn.textContent = _n(c.ignored_files.length, "+{n} ignored", "+{n} ignored");
+            warn.title = _("Not imported (unsupported format): {files}", { files: c.ignored_files.join(", ") });
             tdPages.appendChild(warn);
         }
 
         const tdOrder = document.createElement("td");
-        tdOrder.textContent = c.order_method === "name" ? "by name" : "by date";
-        tdOrder.title = `First pages: ${(c.first_pages || []).join(", ")}`;
+        tdOrder.textContent = c.order_method === "name" ? _("by name") : _("by date");
+        tdOrder.title = _("First pages: {files}", { files: (c.first_pages || []).join(", ") });
         if (c.order_disagree > 0) {
             const warn = document.createElement("span");
             warn.className = "badge";
             warn.style.cssText = "margin-left:6px; color:var(--warn);";
-            warn.textContent = `${c.order_disagree} differ`;
-            warn.title = `File-name order and file-date order disagree in ${c.order_disagree} position(s). Check the first pages (${(c.first_pages || []).join(", ")}) and change "Page order" above if they look wrong.`;
+            warn.textContent = _n(c.order_disagree, "{n} differs", "{n} differ");
+            warn.title = _n(c.order_disagree,
+                "File-name order and file-date order disagree in {n} position. Check the first pages ({files}) and change \"Page order\" above if they look wrong.",
+                "File-name order and file-date order disagree in {n} positions. Check the first pages ({files}) and change \"Page order\" above if they look wrong.",
+                { files: (c.first_pages || []).join(", ") });
             tdOrder.appendChild(warn);
         }
 
@@ -123,11 +128,11 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
     allowDup.type = "checkbox";
     const allowLabel = document.createElement("label");
     allowLabel.style.cssText = "display:flex; align-items:center; gap:4px; margin:0;";
-    allowLabel.append(allowDup, "allow duplicates");
+    allowLabel.append(allowDup, _("allow duplicates"));
     tools.append(
-        mkBtn("Select new only", () => rows.forEach((r) => { r.check.checked = r.c.status === "new"; refresh(); })),
-        mkBtn("Select all", () => rows.forEach((r) => { r.check.checked = true; refresh(); })),
-        mkBtn("Select none", () => rows.forEach((r) => { r.check.checked = false; refresh(); })),
+        mkBtn(_("Select new only"), () => rows.forEach((r) => { r.check.checked = r.c.status === "new"; refresh(); })),
+        mkBtn(_("Select all"), () => rows.forEach((r) => { r.check.checked = true; refresh(); })),
+        mkBtn(_("Select none"), () => rows.forEach((r) => { r.check.checked = false; refresh(); })),
         allowLabel,
     );
 
@@ -136,14 +141,14 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
 
     const footer = document.createElement("div");
     footer.className = "import-footer";
-    const cancelBtn = mkBtn("Cancel", () => dlg.close());
+    const cancelBtn = mkBtn(_("Cancel"), () => dlg.close());
     const importBtn = document.createElement("button");
     importBtn.className = "primary";
     footer.append(cancelBtn, importBtn);
 
     function refresh() {
         const n = rows.filter((r) => r.check.checked).length;
-        importBtn.textContent = `Import selected (${n})`;
+        importBtn.textContent = _("Import selected ({n})", { n });
         importBtn.disabled = n === 0;
     }
     rows.forEach((r) => r.check.addEventListener("change", refresh));
@@ -153,12 +158,12 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
         const chapters = rows.filter((r) => r.check.checked)
             .map((r) => ({ folder: r.c.folder, label: r.labelInput.value.trim() }));
         if (chapters.some((c) => !c.label)) {
-            error.textContent = "Every selected chapter needs a label.";
+            error.textContent = _("Every selected chapter needs a label.");
             error.classList.remove("hidden");
             return;
         }
         importBtn.disabled = true;
-        importBtn.textContent = "Importing...";
+        importBtn.textContent = _("Importing...");
         try {
             const result = await api.projects.importChapterSelection(state.projectId, {
                 chapters, allow_duplicates: allowDup.checked, order_mode: orderMode,
@@ -174,7 +179,7 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
     });
 
     const skipped = preview.skipped_folders.length
-        ? `<p class="text-muted">Skipped (unsupported format): ${preview.skipped_folders.map((s) => escapeHtml(`${s.folder} [${s.extensions_found.join(", ")}]`)).join("; ")}</p>`
+        ? `<p class="text-muted">${_h("Skipped (unsupported format):")} ${preview.skipped_folders.map((s) => escapeHtml(`${s.folder} [${s.extensions_found.join(", ")}]`)).join("; ")}</p>`
         : "";
     const skippedEl = document.createElement("div");
     skippedEl.innerHTML = skipped;

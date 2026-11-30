@@ -14,6 +14,11 @@ model caches (downloaded again on the next start), old copies of the settings fi
 work - database, projects, the settings file, the user's fonts - is NEVER deleted here (path + "Open" only; deleting
 it is a manual step after closing the app, described in the uninstall steps). Paths are always computed here, never
 taken from the request: the API is reachable from any web page the browser opens (CORS, main.py).
+
+The texts of the items ("title", "what", "keep", "extra_label", "missing", "note", "shared_note") are interface texts:
+they are sent in English and the page shows them in the chosen language (js/settings.js, tr()). They must stay plain
+string literals - backend/scripts/check_lang.py collects them from this file into frontend/lang/en.json, and a changed
+text needs that script run (and its translation in the language files) like a text of a page.
 """
 
 import glob
@@ -22,6 +27,8 @@ import shutil
 import time
 
 from core.config import APP_ROOT_DIR, DATABASE_PATH, ROOT_DIR, SETTINGS_FILE, WORKSPACE_DIR, get_setting
+from services.research_service import research_dir
+from services.lang_service import user_dir as lang_dir
 
 WALK_BUDGET_SECONDS = 6.0        # a huge folder (the program's .venv: tens of thousands of files) is counted only so long
 
@@ -108,6 +115,15 @@ def _items() -> list[dict]:
          "what": "Font files you added in Text on the page & fonts.",
          "paths": [os.path.join(APP_ROOT_DIR, "fonts")], "folder": os.path.join(APP_ROOT_DIR, "fonts"),
          "deletable": False, "missing": "none added", "keep": "Remove single fonts by hand in that folder."},
+        {"id": "lang", "group": "work", "title": "Your language files",
+         "what": "Translations of the interface you added (Settings > Appearance > Language). In the Backup zip.",
+         "paths": [lang_dir()], "folder": lang_dir(), "deletable": False, "missing": "none added",
+         "keep": "Remove a language by deleting its file in that folder."},
+        {"id": "research", "group": "work", "title": "Study results (research)",
+         "what": "Outputs of the thesis scripts: replay of examples (replay_*, with the full texts of the pages - "
+                 "never publish them) and work metrics (work_*). Shown on the Study results page; in the Backup zip.",
+         "paths": [research_dir()], "folder": research_dir(), "deletable": False, "missing": "none yet",
+         "keep": "Only by hand - a replay run costs days of API requests to repeat."},
         {"id": "models_paddle", "group": "cache", "title": "OCR models (PaddleOCR)",
          "what": "Text detection / recognition models. Downloaded again on the next start of the backend (needs internet).",
          "paths": [paddle_target], "folder": paddle_target, "deletable": True, "missing": "not downloaded yet",
@@ -122,7 +138,7 @@ def _items() -> list[dict]:
                  "Add-ons; NOT downloaded again by itself - deleting it removes the tool until you install it again.",
          "paths": [lama_dir], "folder": lama_dir, "deletable": True, "missing": "not installed"},
         {"id": "logs", "group": "cache", "title": "Logs",
-         "what": "Application and error logs, crash traces, the OCR self-test report.",
+         "what": "The program's own record of what it did and which errors it hit (application and error logs), crash traces, the OCR self-test report - only needed to find the cause of a problem.",
          "paths": [os.path.join(APP_ROOT_DIR, "logs")], "folder": os.path.join(APP_ROOT_DIR, "logs"), "deletable": True,
          "missing": "none yet", "note": "Today's log files are open while the backend runs and stay."},
         {"id": "settings_backups", "group": "cache", "title": "Old copies of the settings file",

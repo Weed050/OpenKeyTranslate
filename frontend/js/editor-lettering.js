@@ -20,8 +20,9 @@
 
 import { api, API_BASE } from "./api.js";
 import { pageId, state, el, escapeHtml, showToast } from "./editor-shared.js";
-
 import { askOk } from "./dialogs.js";
+import { _, _n, _h, escHtml } from "./lang.js";
+
 const MODE_KEY = "okt-editor-mode";
 const EXPORT_KEY = "okt-export-options";
 
@@ -47,14 +48,16 @@ export function isLettering() {
  * Lettering places the final text, so an unreviewed bubble would be typeset with a draft (or with nothing).
  */
 export function letteringBlocker() {
-    if (document.getElementById("editorLayout")?.classList.contains("hidden")) return { message: "This page is not processed yet." };
+    if (document.getElementById("editorLayout")?.classList.contains("hidden")) return { message: _("This page is not processed yet.") };
     const open = state.bubbles.filter((b) => !b.skip && !hooks.status(b));
     if (!open.length) return null;
     const untranslated = open.filter((b) => !(b.translation || "").trim()).length;
     const n = open.length;
     const current = state.selectedIndex === null ? null : state.bubbles[state.selectedIndex];
+    const without = untranslated ? _("({n} without a translation)", { n: untranslated }) : "";
     return {
-        message: `${n} bubble${n > 1 ? "s" : ""} not reviewed yet${untranslated ? ` (${untranslated} without a translation)` : ""} - accept or edit ${n > 1 ? "them" : "it"} first.`,
+        message: (_n(n, "{n} bubble not reviewed yet {without} - accept or edit it first.",
+                     "{n} bubbles not reviewed yet {without} - accept or edit them first.", { without })).replace(/\s+/g, " "),
         first: state.bubbles.indexOf(open[0]),
         // only the bubble that is open in the panel is left (the user read it and switches - like moving on with ->)
         onlyOpen: n === 1 && open[0] === current && !!(current.translation || "").trim(),
@@ -73,15 +76,15 @@ export async function setMode(mode, { quiet = false } = {}) {
             if (await hooks.acceptOpen()) {
                 blocked = letteringBlocker();
                 if (!blocked) {
-                    showToast(`Bubble ${n} accepted - Lettering`, 2200);
+                    showToast(_("Bubble {n} accepted - Lettering", { n }), 2200);
                     quiet = true;
                 }
             }
         }
         if (blocked) {
             // stay in Translate (the view does not change); offer a jump to the first bubble that needs the review
-            showToast(`Lettering: ${blocked.message}`, 5000, blocked.first >= 0 && blocked.first !== undefined
-                ? { label: "Show it", run: () => hooks.select(blocked.first) } : null);
+            showToast(_("Lettering: {message}", { message: blocked.message }), 5000, blocked.first >= 0 && blocked.first !== undefined
+                ? { label: _("Show it"), run: () => hooks.select(blocked.first) } : null);
             renderModeBar();
             return;
         }
@@ -89,7 +92,7 @@ export async function setMode(mode, { quiet = false } = {}) {
     state.mode = mode;
     try { localStorage.setItem(MODE_KEY, mode); } catch { /* this page only */ }
     await enterCurrentMode();
-    if (!quiet) showToast(mode === "lettering" ? "Lettering: drag the text boxes on the page" : "Translate: review and edit the text", 2200);
+    if (!quiet) showToast(mode === "lettering" ? _("Lettering: drag the text boxes on the page") : _("Translate: review and edit the text"), 2200);
 }
 
 export function toggleMode() {
@@ -122,7 +125,7 @@ export async function checkReviewedOnLoad() {
         state.mode = "translate";
         try { localStorage.setItem(MODE_KEY, "translate"); } catch { /* ignore */ }
         await enterCurrentMode();
-        showToast(`Switched to Translate: ${blocked.message}`, 5000);
+        showToast(_("Switched to Translate: {message}", { message: blocked.message }), 5000);
         return;
     }
     await enterCurrentMode();
@@ -140,7 +143,7 @@ async function loadLayout() {
         state.layout = Object.fromEntries(bubbles.map((p) => [p.bubble_id, p]));
     } catch (e) {
         state.layout = {};
-        if (state.bubbles.some((b) => !b.skip && (b.translation || "").trim())) showToast(`Text areas: ${e.message}`, 4000);
+        if (state.bubbles.some((b) => !b.skip && (b.translation || "").trim())) showToast(_("Text areas: {error}", { error: e.message }), 4000);
     }
 }
 
@@ -158,19 +161,21 @@ export function renderModeBar() {
     const bar = document.getElementById("modeBar");
     if (!bar) return;
     const opts = exportOptions();
-    const what = { translated: "with text", clean: "clean", both: "with text + clean" }[opts.content] || "with text";
+    const what = { translated: _("with text"), clean: _("clean"), both: _("with text + clean") }[opts.content] || _("with text");
     const toggleKey = hooks.shortcutLabel("toggleMode");
     const exportKey = hooks.shortcutLabel("exportPage");
+    const exportTip = _("Write this page into the project's exported folder ({what}, {format}) - the options are those of the last export on the project page.", { what, format: opts.format.toUpperCase() })
+        + (exportKey ? ` (${exportKey})` : "") + " " + _("The arrow: another folder.");
     // the switch is used most: on the right, next to the side panel it changes; rarely used things on the left
     bar.innerHTML = `
-        <span class="tool-split"><button type="button" id="exportPageBtn" title="Write this page into the project's exported folder (${what}, ${opts.format.toUpperCase()}) - the options are those of the last export on the project page${exportKey ? ` (${exportKey})` : ""}. The arrow: another folder.">Export page</button><button type="button" id="exportPageMenuBtn" class="tool-split-arrow" title="Export this page into another folder" aria-haspopup="menu">&#9662;</button></span>
-        <button type="button" class="link-btn" id="viewExportBtn" title="Open the last exported image of this page in a new tab">View export</button>
+        <span class="tool-split"><button type="button" id="exportPageBtn" title="${escHtml(exportTip)}">${_h("Export page")}</button><button type="button" id="exportPageMenuBtn" class="tool-split-arrow" title="${_h("Export this page into another folder")}" aria-haspopup="menu">&#9662;</button></span>
+        <button type="button" class="link-btn" id="viewExportBtn" title="${_h("Open the last exported image of this page in a new tab")}">${_h("View export")}</button>
         <span class="review-slot" id="reviewSlot"></span>
         <span class="mode-bar-spacer"></span>
-        ${toggleKey ? `<span class="text-muted mode-hint"><kbd>${escapeHtml(toggleKey)}</kbd> switches</span>` : ""}
-        <div class="segmented mode-switch" role="radiogroup" aria-label="Editor mode" title="Switch the editor mode${toggleKey ? ` (${toggleKey})` : ""}">
-            <button type="button" data-mode="translate" class="${isLettering() ? "" : "selected"}" role="radio" aria-checked="${!isLettering()}">Translate</button>
-            <button type="button" data-mode="lettering" class="${isLettering() ? "selected" : ""}" role="radio" aria-checked="${isLettering()}">Lettering</button>
+        ${toggleKey ? `<span class="text-muted mode-hint">${_h("{key} switches", { key: `<kbd>${escapeHtml(toggleKey)}</kbd>` })}</span>` : ""}
+        <div class="segmented mode-switch" role="radiogroup" aria-label="${_h("Editor mode")}" title="${_h("Switch the editor mode")}${toggleKey ? ` (${escapeHtml(toggleKey)})` : ""}">
+            <button type="button" data-mode="translate" class="${isLettering() ? "" : "selected"}" role="radio" aria-checked="${!isLettering()}">${_h("Translate")}</button>
+            <button type="button" data-mode="lettering" class="${isLettering() ? "selected" : ""}" role="radio" aria-checked="${isLettering()}">${_h("Lettering")}</button>
         </div>`;
     bar.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
     bar.querySelector("#exportPageBtn").addEventListener("click", () => exportPage());
@@ -188,17 +193,17 @@ async function viewExport() {
     try {
         const r = await fetch(url, { cache: "no-store" });
         if (r.status === 404) {
-            showToast("This page has not been exported yet - Export page writes it (into the project's exported folder)", 5000,
-                { label: "Export now", run: exportPage });
+            showToast(_("This page has not been exported yet - Export page writes it (into the project's exported folder)"), 5000,
+                { label: _("Export now"), run: exportPage });
             return;
         }
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const w = window.open(`${url}?t=${Date.now()}`, "_blank");
         // in the app window (window.pywebview is there) the second window is opened by the program and window.open
         // returns null although nothing was blocked
-        if (!w && !window.pywebview) showToast("The browser blocked the new tab - allow pop-ups for this page", 5000);
+        if (!w && !window.pywebview) showToast(_("The browser blocked the new tab - allow pop-ups for this page"), 5000);
     } catch (e) {
-        showToast(`View export: ${e.message}`, 5000);
+        showToast(_("View export: {error}", { error: e.message }), 5000);
     }
 }
 
@@ -216,10 +221,10 @@ function openExportMenu(anchor) {
     menu.id = "exportPageMenu";
     menu.className = "cleanup-menu";
     menu.setAttribute("role", "menu");
-    menu.innerHTML = `<div class="cleanup-menu-head">Export this page into</div>
-        <button type="button" role="menuitem" data-where="project">Project folder &rsaquo; exported <span class="text-muted">(the button)</span></button>
-        ${last ? `<button type="button" role="menuitem" data-where="last" title="${escapeHtml(last)}">${escapeHtml(last)} <span class="text-muted">&rsaquo; project &rsaquo; chapter</span></button>` : ""}
-        <button type="button" role="menuitem" data-where="pick">Another folder...</button>`;
+    menu.innerHTML = `<div class="cleanup-menu-head">${_h("Export this page into")}</div>
+        <button type="button" role="menuitem" data-where="project">${_h("Project folder")} &rsaquo; exported <span class="text-muted">${_h("(the button)")}</span></button>
+        ${last ? `<button type="button" role="menuitem" data-where="last" title="${escHtml(last)}">${escapeHtml(last)} <span class="text-muted">&rsaquo; ${_h("project")} &rsaquo; ${_h("chapter")}</span></button>` : ""}
+        <button type="button" role="menuitem" data-where="pick">${_h("Another folder...")}</button>`;
     document.body.appendChild(menu);
     const r = anchor.getBoundingClientRect();
     Object.assign(menu.style, { left: `${r.left}px`, top: `${Math.max(4, r.top - menu.offsetHeight - 4)}px` });  // the bar is at the bottom
@@ -233,7 +238,7 @@ function openExportMenu(anchor) {
         try {
             folder = (await api.projects.selectFolder()).path || "";
         } catch (e) {
-            showToast(`Couldn't open the folder dialog: ${e.message}`, 5000);
+            showToast(_("Couldn't open the folder dialog: {error}", { error: e.message }), 5000);
             return;
         }
         if (!folder) return;                                    // dialog cancelled
@@ -250,11 +255,11 @@ export async function exportPage(folder = "") {
     try {
         const r = await api.pages.exportPage(pageId, opts);
         // the file is selected in Explorer: the exported folder lives in the project folder (AppData by default)
-        showToast(`Exported: ${(r.files || []).map((f) => f.split(/[\\/]/).pop()).join(", ")}`, 7000,
-                  r.files?.length ? { label: "Show file", run: () => api.system.openPath(r.files[0]).catch((e) => showToast(e.message, 4000)) } : null);
+        showToast(_("Exported: {files}", { files: (r.files || []).map((f) => f.split(/[\\/]/).pop()).join(", ") }), 7000,
+                  r.files?.length ? { label: _("Show file"), run: () => api.system.openPath(r.files[0]).catch((e) => showToast(e.message, 4000)) } : null);
         renderModeBar();
     } catch (e) {
-        showToast(`Export failed: ${e.message}`, 6000);
+        showToast(_("Export failed: {error}", { error: e.message }), 6000);
     }
 }
 
@@ -272,13 +277,14 @@ export function renderLetteringOverlay(scale) {
         const box = document.createElement("div");
         box.className = "letter-area" + (selected ? " selected" : "") + (p.overflow ? " overflow" : "") + (p.manual_box ? " manual" : "");
         placeBox(box, p.box, p.angle, scale);
-        box.title = `Bubble ${index + 1}${p.overflow ? " - the text does not fit" : ""}`;
+        box.title = p.overflow ? _("Bubble {n} - the text does not fit", { n: index + 1 }) : _("Bubble {n}", { n: index + 1 });
         box.innerHTML = `<span class="letter-index">${index + 1}</span>`;
         if (selected) {
             // corners: both sides at once; edges (the whole side can be grabbed): that side only
-            box.insertAdjacentHTML("beforeend", ["n", "s", "e", "w"].map((h) => `<i class="le le-${h}" data-h="${h}" title="Drag: move this side (Alt: both opposite sides)"></i>`).join("")
+            const sideTip = _h("Drag: move this side (Alt: both opposite sides)");
+            box.insertAdjacentHTML("beforeend", ["n", "s", "e", "w"].map((h) => `<i class="le le-${h}" data-h="${h}" title="${sideTip}"></i>`).join("")
                 + ["nw", "ne", "sw", "se"].map((h) => `<i class="lh lh-${h}" data-h="${h}"></i>`).join("")
-                + '<i class="lrot" data-h="rotate" title="Turn (Shift: free, otherwise snaps to 5°)"></i>');
+                + `<i class="lrot" data-h="rotate" title="${_h("Turn (Shift: free, otherwise snaps to 5°)")}"></i>`);
             box.addEventListener("mousedown", (e) => startDrag(e, bubble.bubble_id, box, scale));
         } else {
             box.addEventListener("click", () => hooks.select(index));
@@ -372,8 +378,9 @@ function styleOfPlacement(p) {
 }
 
 function describeStyle(st) {
-    const parts = [st.font || "Settings font", st.bold && "bold", st.italic && "italic",
-                   st.color === "white" && "white letters", st.stroke && st.stroke !== "none" && `${st.stroke} outline`];
+    const outline = { thin: _("thin outline"), thick: _("thick outline") };
+    const parts = [st.font || _("Settings font"), st.bold && _("bold"), st.italic && _("italic"),
+                   st.color === "white" && _("white letters"), st.stroke && st.stroke !== "none" && (outline[st.stroke] || st.stroke)];
     return parts.filter(Boolean).join(", ");
 }
 
@@ -385,7 +392,9 @@ async function styleToProject(b) {
     const st = styleOfPlacement(p);
     if (p.auto_color) st.color = "black";       // white only because THIS area is dark - not a project choice
     const what = describeStyle(st);
-    if (!(await askOk(`Project style: ${what}\n\nUsed by every bubble of the project that has no style of its own - also on pages processed later and in exports. Bubbles you styled yourself keep their style (Reset bubble = project style).`, { ok: "Use in whole project" }))) return;
+    if (!(await askOk(_("Project style: {style}", { style: what }) + "\n\n"
+        + _("Used by every bubble of the project that has no style of its own - also on pages processed later and in exports. Bubbles with a style of their own keep it (Reset bubble = project style)."),
+        { ok: _("Use in whole project") }))) return;
     try {
         const prefs = await api.projects.setPrefs(state.projectId, { lettering_style: isDefaultStyle(st) ? null : st });
         state.projectStyle = prefs.lettering_style || {};
@@ -400,22 +409,22 @@ async function styleToProject(b) {
             }
         }
         await loadLayout();
-        showToast(`Project style: ${what}`, 3000);
+        showToast(_("Project style: {style}", { style: what }), 3000);
     } catch (e) {
-        showToast(`Project style: ${e.message}`, 5000);
+        showToast(_("Project style: {style}", { style: e.message }), 5000);
     }
     hooks.refreshImage();
     hooks.rerender();
 }
 
 async function clearProjectStyle() {
-    if (!(await askOk("Remove the project style? Bubbles without a style of their own go back to the Settings font and plain black letters.", { ok: "Remove", danger: true }))) return;
+    if (!(await askOk(_("Remove the project style? Bubbles without a style of their own go back to the Settings font and plain black letters."), { ok: _("Remove"), danger: true }))) return;
     try {
         state.projectStyle = (await api.projects.setPrefs(state.projectId, { lettering_style: null })).lettering_style || {};
         await loadLayout();
-        showToast("Project style removed", 2500);
+        showToast(_("Project style removed"), 2500);
     } catch (e) {
-        showToast(`Project style: ${e.message}`, 5000);
+        showToast(_("Project style: {style}", { style: e.message }), 5000);
     }
     hooks.refreshImage();
     hooks.rerender();
@@ -432,9 +441,9 @@ async function styleToPage(b) {
             if (Object.keys(r.layout).length) x.layout = r.layout; else delete x.layout;
             if (r.placement) state.layout[x.bubble_id] = r.placement;
         }
-        showToast(`Style used on ${others.length} more bubble${others.length > 1 ? "s" : ""}`, 2500);
+        showToast(_n(others.length, "Style used on {n} more bubble", "Style used on {n} more bubbles"), 2500);
     } catch (e) {
-        showToast(`Lettering: ${e.message}`, 5000);
+        showToast(_("Lettering: {message}", { message: e.message }), 5000);
     }
     hooks.refreshImage();
     hooks.rerender();
@@ -452,7 +461,7 @@ export async function patchLayout(bubbleId, changes) {
         hooks.refreshImage();
         hooks.rerender();
     } catch (e) {
-        showToast(`Lettering: ${e.message}`, 5000);
+        showToast(_("Lettering: {message}", { message: e.message }), 5000);
         hooks.rerender();
     }
 }
@@ -504,10 +513,10 @@ function fontGroups() {
     const known = new Set(fonts.map((f) => f.family));
     const recent = recentFonts().filter((r) => known.has(r)).map((r) => fonts.find((f) => f.family === r));
     return [
-        ["Recently used", recent],
-        ["Your fonts", fonts.filter((f) => f.source === "user")],
-        ["System fonts with Polish letters", fonts.filter((f) => f.source === "system" && f.polish)],
-        ["Other system fonts (no Polish letters)", fonts.filter((f) => f.source === "system" && !f.polish)],
+        [_("Recently used"), recent],
+        [_("Your fonts"), fonts.filter((f) => f.source === "user")],
+        [_("System fonts with Polish letters"), fonts.filter((f) => f.source === "system" && f.polish)],
+        [_("Other system fonts (no Polish letters)"), fonts.filter((f) => f.source === "system" && !f.polish)],
     ].filter(([, list]) => list.length);
 }
 
@@ -521,7 +530,7 @@ function openFontPicker(anchor, current, onPick) {
     const pop = document.createElement("div");
     pop.id = "fontPicker";
     pop.className = "font-picker-pop";
-    pop.innerHTML = `<input type="search" class="font-picker-search" placeholder="Search fonts..." spellcheck="false" aria-label="Search fonts">
+    pop.innerHTML = `<input type="search" class="font-picker-search" placeholder="${_h("Search fonts...")}" spellcheck="false" aria-label="${_h("Search fonts")}">
         <div class="font-picker-list" role="listbox"></div>`;
     document.body.appendChild(pop);
     const r = anchor.getBoundingClientRect();
@@ -546,15 +555,16 @@ function openFontPicker(anchor, current, onPick) {
     const render = () => {
         const q = input.value.trim().toLowerCase();
         const opt = (f) => `<div class="font-opt${f.family === current ? " current" : ""}" role="option" data-family="${escapeHtml(f.family)}"
-            ${f.source === "system" ? `style="font-family:'${escapeHtml(f.family.replace(/'/g, ""))}', sans-serif"` : ""}>${escapeHtml(f.family)}${f.polish ? "" : ' <span class="text-muted">(no Polish!)</span>'}</div>`;
-        let html = q && !"default (settings)".includes(q) ? "" : `<div class="font-opt${current ? "" : " current"}" role="option" data-family="">Default (Settings)</div>`;
+            ${f.source === "system" ? `style="font-family:'${escapeHtml(f.family.replace(/'/g, ""))}', sans-serif"` : ""}>${escapeHtml(f.family)}${f.polish ? "" : ` <span class="text-muted">${_h("(no Polish!)")}</span>`}</div>`;
+        const defaultName = _("Default (Settings)");
+        let html = q && !defaultName.toLowerCase().includes(q) ? "" : `<div class="font-opt${current ? "" : " current"}" role="option" data-family="">${escapeHtml(defaultName)}</div>`;
         const seen = new Set();
         for (const [label, fonts] of fontGroups()) {
             const hits = fonts.filter((f) => (!q || f.family.toLowerCase().includes(q)) && !(q && seen.has(f.family)));
             hits.forEach((f) => seen.add(f.family));
             if (hits.length) html += `<div class="font-group">${escapeHtml(label)}</div>${hits.map(opt).join("")}`;
         }
-        list.innerHTML = html || '<div class="font-empty text-muted">No font with that name - add fonts in Settings &gt; Text &amp; fonts</div>';
+        list.innerHTML = html || `<div class="font-empty text-muted">${_h("No font with that name - add fonts in Settings > Text & fonts")}</div>`;
         mark(q ? 0 : Math.max(0, options().findIndex((o) => o.classList.contains("current"))));
     };
     const close = () => {
@@ -583,7 +593,7 @@ export function renderLetteringPanel() {
     panel.classList.remove("hidden");
     const b = selected();
     if (!b) {
-        panel.innerHTML = `<p class="text-muted detail-empty">Pick a bubble in the list or a text box on the page.</p>
+        panel.innerHTML = `<p class="text-muted detail-empty">${_h("Pick a bubble in the list or a text box on the page.")}</p>
             <div class="detail-actions detail-bottom">${navButtons()}</div>`;
         wireNav(panel);
         return;
@@ -593,8 +603,8 @@ export function renderLetteringPanel() {
     const p = state.layout[b.bubble_id];
     const nav = navButtons();
     if (!p) {
-        const why = b.skip ? "This bubble is skipped - nothing is drawn." : "No translation yet - nothing is drawn. Translate it first.";
-        panel.innerHTML = `<div class="lettering-panel"><div class="field-label">Bubble ${index + 1}</div><p class="text-muted">${why}</p>
+        const why = b.skip ? _h("This bubble is skipped - nothing is drawn.") : _h("No translation yet - nothing is drawn. Translate it first.");
+        panel.innerHTML = `<div class="lettering-panel"><div class="field-label">${_h("Bubble {n}", { n: index + 1 })}</div><p class="text-muted">${why}</p>
             <div class="detail-actions detail-bottom">${nav}</div></div>`;
         wireNav(panel);
         return;
@@ -604,63 +614,71 @@ export function renderLetteringPanel() {
     const drawn = (p.line_texts || []).join("\n");
     const linesText = squash(drawn) === squash(b.translation) ? drawn : (b.translation || "");
     const seg = (name, options, current) => `<div class="segmented" data-field="${name}">${options.map(([v, label, title]) =>
-        `<button type="button" data-value="${v}" class="${String(v) === String(current) ? "selected" : ""}" title="${title || label}">${label}</button>`).join("")}</div>`;
+        `<button type="button" data-value="${v}" class="${String(v) === String(current) ? "selected" : ""}" title="${escHtml(title || label)}">${escapeHtml(label)}</button>`).join("")}</div>`;
+    const auto = (tip) => `<span class="text-muted"${tip ? ` title="${tip}"` : ""}>${_h("auto")}</span>`;
     panel.innerHTML = `
         <div class="lettering-panel">
-            <div class="field-label">Bubble ${index + 1}</div>
+            <div class="field-label">${_h("Bubble {n}", { n: index + 1 })}</div>
             <div class="lettering-text">${escapeHtml(b.translation || "")}</div>
-            <p class="text-muted lettering-note">Edit the words in Translate - here only where and how they are drawn. On the page: drag the box to move it, corners and sides resize (Alt: evenly from the centre), the knob above turns it.</p>
-            <div class="lettering-row lettering-lines-row"><span>Lines</span>
+            <p class="text-muted lettering-note">${_h("Edit the words in Translate - here only where and how they are drawn. On the page: drag the box to move it, corners and sides resize (Alt: evenly from the centre), the knob above turns it.")}</p>
+            <div class="lettering-row lettering-lines-row"><span>${_h("Lines")}</span>
                 <span class="lettering-lines">
                     <textarea id="letterLines" rows="${Math.min(8, Math.max(2, linesText.split("\n").length))}" spellcheck="false"
-                        title="The text as it is drawn, line by line. Enter = your own line break (also inside a word: a sound effect one letter per line). Only the breaks can change here.">${escapeHtml(linesText)}</textarea>
+                        title="${_h("The text as it is drawn, line by line. Enter = your own line break (also inside a word: a sound effect one letter per line). Only the breaks can change here.")}">${escapeHtml(linesText)}</textarea>
                     <span class="lettering-lines-btns">
-                        <button type="button" data-act="linesVertical" title="One letter per line, an empty line between words - for a tall narrow bubble or a sound effect written downwards">Vertical</button>
-                        ${p.manual_lines ? '<button type="button" data-act="linesAuto" title="Your line breaks off - the automatic wrap again">Reset</button>' : '<span class="text-muted" title="Line breaks chosen automatically">auto</span>'}
+                        <button type="button" data-act="linesVertical" title="${_h("One letter per line, an empty line between words - for a tall narrow bubble or a sound effect written downwards")}">${_h("Vertical")}</button>
+                        ${p.manual_lines ? `<button type="button" data-act="linesAuto" title="${_h("Your line breaks off - the automatic wrap again")}">${_h("Reset")}</button>` : auto(_h("Line breaks chosen automatically"))}
                     </span>
                 </span></div>
-            ${p.overflow ? `<p class="import-error">The text does not fit this area - make the box bigger or the font smaller.
-                ${p.text_size ? '<button type="button" data-act="boxToText" title="Make the box as big as the text needs at this font size (the middle stays; within the page)">Box to the text</button>' : ""}</p>` : ""}
-            <div class="lettering-row"><span>Area</span>
-                <span>${p.manual_box ? "drawn by you" : "automatic (bubble inside)"}</span>
-                ${p.manual_box ? '<button type="button" data-act="areaAuto" title="Back to the automatic area">Automatic</button>' : ""}</div>
-            <div class="lettering-row"><span>Font size</span>
+            ${p.overflow ? `<p class="import-error">${_h("The text does not fit this area - make the box bigger or the font smaller.")}
+                ${p.text_size ? `<button type="button" data-act="boxToText" title="${_h("Make the box as big as the text needs at this font size (the middle stays; within the page)")}">${_h("Box to the text")}</button>` : ""}</p>` : ""}
+            <div class="lettering-row"><span>${_h("Area")}</span>
+                <span>${p.manual_box ? _h("drawn by hand") : _h("automatic (bubble inside)")}</span>
+                ${p.manual_box ? `<button type="button" data-act="areaAuto" title="${_h("Back to the automatic area")}">${_h("Automatic")}</button>` : ""}</div>
+            <div class="lettering-row"><span>${_h("Font size")}</span>
                 <span class="lettering-size">
-                    <button type="button" data-act="smaller" title="Smaller (fixed size)">&minus;</button>
-                    <input type="number" id="letterSize" min="6" max="300" value="${p.font_size}" title="Font size in px">
-                    <button type="button" data-act="bigger" title="Bigger (fixed size)">+</button>
-                    ${p.manual_size ? '<button type="button" data-act="sizeAuto" title="Largest size that fits">Auto</button>' : '<span class="text-muted">auto</span>'}
+                    <button type="button" data-act="smaller" title="${_h("Smaller (fixed size)")}">&minus;</button>
+                    <input type="number" id="letterSize" min="6" max="300" value="${p.font_size}" title="${_h("Font size in px")}">
+                    <button type="button" data-act="bigger" title="${_h("Bigger (fixed size)")}">+</button>
+                    ${p.manual_size ? `<button type="button" data-act="sizeAuto" title="${_h("Largest size that fits")}">${_h("Auto")}</button>` : auto("")}
                 </span></div>
-            <div class="lettering-row"><span>Font</span>
+            <div class="lettering-row"><span>${_h("Font")}</span>
                 <span class="lettering-font">
-                    <button type="button" id="letterFont" class="font-picker-btn" title="Font of this bubble - click and type to search (fonts: Settings > Text &amp; fonts)"
-                        ${p.font ? `style="font-family:'${escapeHtml(p.font.replace(/'/g, ""))}', inherit"` : ""}>${escapeHtml(p.font || "Default (Settings)")}<span class="chev">&#9662;</span></button>
-                    <button type="button" data-act="bold" class="${p.bold ? "selected" : ""}" title="Bold (imitated when the font has no bold file)"><b>B</b></button>
-                    <button type="button" data-act="italic" class="${p.italic ? "selected" : ""}" title="Italic (imitated when the font has no italic file)"><i>I</i></button>
+                    <button type="button" id="letterFont" class="font-picker-btn" title="${_h("Font of this bubble - click and type to search (fonts: Settings > Text & fonts)")}"
+                        ${p.font ? `style="font-family:'${escapeHtml(p.font.replace(/'/g, ""))}', inherit"` : ""}>${escapeHtml(p.font || _("Default (Settings)"))}<span class="chev">&#9662;</span></button>
+                    <button type="button" data-act="bold" class="${p.bold ? "selected" : ""}" title="${_h("Bold (imitated when the font has no bold file)")}"><b>B</b></button>
+                    <button type="button" data-act="italic" class="${p.italic ? "selected" : ""}" title="${_h("Italic (imitated when the font has no italic file)")}"><i>I</i></button>
                 </span></div>
-            <div class="lettering-row"><span>Align</span>${seg("align", [["left", "Left"], ["center", "Center"], ["right", "Right"]], p.align)}</div>
-            <div class="lettering-row"><span>Vertical</span>${seg("valign", [["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]], p.valign || "middle")}</div>
-            <div class="lettering-row"><span>Rotation</span>
+            <div class="lettering-row"><span>${_h("Align")}</span>${seg("align", [["left", _("Left")], ["center", _("Center")], ["right", _("Right")]], p.align)}</div>
+            <div class="lettering-row"><span>${_h("Vertical")}</span>${seg("valign", [["top", _("Top")], ["middle", _("Middle")], ["bottom", _("Bottom")]], p.valign || "middle")}</div>
+            <div class="lettering-row"><span>${_h("Rotation")}</span>
                 <span class="lettering-size">
                     <button type="button" data-act="rotLeft" title="-5°">&#8634;</button>
-                    <input type="number" id="letterAngle" min="-180" max="180" step="1" value="${Math.round(p.angle || 0)}" title="Degrees, clockwise">
+                    <input type="number" id="letterAngle" min="-180" max="180" step="1" value="${Math.round(p.angle || 0)}" title="${_h("Degrees, clockwise")}">
                     <button type="button" data-act="rotRight" title="+5°">&#8635;</button>
                     ${p.angle ? '<button type="button" data-act="rotZero">0°</button>' : ""}
-                    ${p.angle && !p.manual_angle ? '<span class="text-muted" title="The original text is tilted - the translation follows it">auto</span>' : ""}
+                    ${p.angle && !p.manual_angle ? auto(_h("The original text is tilted - the translation follows it")) : ""}
                 </span></div>
-            <div class="lettering-row"><span>Letters</span>${seg("color", [["black", "Black", "Black letters (outline: white)"], ["white", "White", "White letters (outline: black) - text on dark artwork"]], p.color || "black")}
-                ${p.auto_color ? '<span class="text-muted" title="The text area is dark, so the letters are white unless you choose">auto</span>' : ""}</div>
-            <div class="lettering-row"><span>Outline</span>${seg("stroke", [["none", "None"], ["thin", "Thin", "Thin outline in the other colour"], ["thick", "Thick", "Thick outline in the other colour"]], p.stroke)}</div>
-            ${p.stroke !== "none" && (p.color || "black") === "black" ? '<p class="text-muted lettering-note">The outline is white: in a white bubble it is invisible - it shows where the text lies over artwork.</p>' : ""}
+            <div class="lettering-row"><span>${_h("Letters")}</span>${seg("color", [["black", _("Black"), _("Black letters (outline: white)")], ["white", _("White"), _("White letters (outline: black) - text on dark artwork")]], p.color || "black")}
+                ${p.auto_color ? auto(_h("The text area is dark, so the letters are white unless chosen otherwise")) : ""}</div>
+            <div class="lettering-row"><span>${_h("Outline")}</span>${seg("stroke", [["none", _("None")], ["thin", _("Thin"), _("Thin outline in the other colour")], ["thick", _("Thick"), _("Thick outline in the other colour")]], p.stroke)}</div>
+            ${p.stroke !== "none" && (p.color || "black") === "black" ? `<p class="text-muted lettering-note">${_h("The outline is white: in a white bubble it is invisible - it shows where the text lies over artwork.")}</p>` : ""}
+            <div class="lettering-row"><span>${_h("Opacity")}</span>
+                <span class="lettering-size lettering-opacity">
+                    <input type="range" id="letterOpacity" min="5" max="100" step="5" value="${p.opacity ?? 100}"
+                        title="${_h("How see-through the letters (and the outline) are: 100% = solid, lower = the picture shows through")}">
+                    <span id="letterOpacityVal" class="text-mono">${p.opacity ?? 100}%</span>
+                    ${(p.opacity ?? 100) < 100 ? `<button type="button" data-act="opacityFull" title="${_h("Solid letters again")}">100%</button>` : ""}
+                </span></div>
             <div class="lettering-row lettering-style-row">
-                <button type="button" data-act="styleToProject" title="Font, bold / italic, letters and outline of this bubble for EVERY bubble of the project without a style of its own - also pages processed later and exports">Use in whole project</button>
-                <button type="button" data-act="styleToPage" title="Font, bold / italic, letters and outline of this bubble on every bubble of this page (as their own style)">Use on whole page</button>
+                <button type="button" data-act="styleToProject" title="${_h("Font, bold / italic, letters and outline of this bubble for EVERY bubble of the project without a style of its own - also pages processed later and exports")}">${_h("Use in whole project")}</button>
+                <button type="button" data-act="styleToPage" title="${_h("Font, bold / italic, letters and outline of this bubble on every bubble of this page (as their own style)")}">${_h("Use on whole page")}</button>
             </div>
-            ${Object.keys(state.projectStyle || {}).length ? `<p class="text-muted lettering-note">Project style: ${escapeHtml(describeStyle(state.projectStyle))}
-                <button type="button" class="link-btn" data-act="clearProjectStyle" title="Back to the Settings font and plain black letters for bubbles without their own style">remove</button></p>` : ""}
+            ${Object.keys(state.projectStyle || {}).length ? `<p class="text-muted lettering-note">${_h("Project style: {style}", { style: escapeHtml(describeStyle(state.projectStyle)) })}
+                <button type="button" class="link-btn" data-act="clearProjectStyle" title="${_h("Back to the Settings font and plain black letters for bubbles without their own style")}">${_h("remove")}</button></p>` : ""}
             <div class="detail-actions detail-bottom">
-                <button type="button" data-act="fit" title="Text area = the inside of the bubble, centred both ways, largest size that fits (font, outline and angle stay)">Fit to bubble</button>
-                <button type="button" data-act="reset" title="Everything of this bubble back to automatic">Reset bubble</button>
+                <button type="button" data-act="fit" title="${_h("Text area = the inside of the bubble, centred both ways, largest size that fits (font, outline and angle stay)")}">${_h("Fit to bubble")}</button>
+                <button type="button" data-act="reset" title="${_h("Everything of this bubble back to automatic")}">${_h("Reset bubble")}</button>
                 ${nav}
             </div>
         </div>`;
@@ -702,12 +720,16 @@ export function renderLetteringPanel() {
     panel.querySelector("#letterLines").addEventListener("change", (e) => {
         const typed = e.target.value;
         if (squash(typed) !== squash(b.translation)) {
-            showToast("Only the line breaks can be changed here - edit the words in Translate", 4500);
+            showToast(_("Only the line breaks can be changed here - edit the words in Translate"), 4500);
             e.target.value = linesText;
             return;
         }
         if (typed.trim() !== linesText.trim()) patchLayout(id, { lines: typed.split("\n") });
     });
+    act("opacityFull", () => patchLayout(id, { opacity: null }));
+    const opacity = panel.querySelector("#letterOpacity");
+    opacity.addEventListener("input", () => { panel.querySelector("#letterOpacityVal").textContent = `${opacity.value}%`; });
+    opacity.addEventListener("change", () => patchLayout(id, { opacity: parseInt(opacity.value, 10) }));
     act("bold", () => patchLayout(id, { bold: !p.bold }));
     act("italic", () => patchLayout(id, { italic: !p.italic }));
     act("styleToPage", () => styleToPage(b));
@@ -726,8 +748,8 @@ export function renderLetteringPanel() {
 function navButtons() {
     return `
         <div class="detail-nav-actions" style="margin-left:auto;">
-            <button id="letterPrevBtn" title="Previous bubble">&#8592;</button>
-            <button id="letterNextBtn" title="Next bubble">&#8594;</button>
+            <button id="letterPrevBtn" title="${_h("Previous bubble")}">&#8592;</button>
+            <button id="letterNextBtn" title="${_h("Next bubble")}">&#8594;</button>
         </div>`;
 }
 

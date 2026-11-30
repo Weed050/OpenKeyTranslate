@@ -7,9 +7,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="img/okt-logo.svg" type="image/svg+xml">
     <link rel="alternate icon" href="img/okt.ico">
-    <title>OpenKeyTranslate - Projects</title>
+    <title data-i18n>OpenKeyTranslate - Projects</title>
     <link rel="stylesheet" href="css/tokens.css">
     <script src="js/theme.js"></script>
+    <script src="js/i18n.js"></script>
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/layout.css">
     <link rel="stylesheet" href="css/dashboard.css">
@@ -20,61 +21,66 @@
  
     <div class="app-shell">
         <nav class="sidebar">
-            <a class="sidebar-brand" href="index.html" title="All projects (start page)"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
+            <a class="sidebar-brand" href="index.html" title="All projects (start page)" data-i18n-attr="title"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
  
             <div class="sidebar-section">
-                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)">Projects</a>
+                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)" data-i18n data-i18n-attr="title">Projects</a>
                 <div id="sidebarActive"></div>
             </div>
  
             <div class="sidebar-section hidden" id="sidebarArchivedSection">
-                <div class="sidebar-label">Archived</div>
+                <div class="sidebar-label" data-i18n>Archived</div>
                 <div id="sidebarArchived"></div>
             </div>
  
             <div class="sidebar-footer">
                 <div class="hidden" id="sidebarProjectLinks"></div>
-                <a class="sidebar-link" href="index.html">Projects</a>
-                <a class="sidebar-link" href="settings.html">Settings</a>
+                <a class="sidebar-link" href="index.html" data-i18n>Projects</a>
+                <a class="sidebar-link" href="settings.html" data-i18n>Settings</a>
             </div>
         </nav>
  
         <main class="main-content">
             <div class="dash-column">
                 <div class="page-header">
-                    <h1>Projects</h1>
+                    <h1><a class="page-title-link" href="index.html" title="Reload the project list" data-i18n data-i18n-attr="title">Projects</a></h1>
+                    <a class="btn new-project-link" id="newProjectLink" href="#newProject" title="Go to the form for a new project (it is below the list)" data-i18n data-i18n-attr="title">+ New project</a>
                     <span class="sort-group">
-                        <label for="projectSortSelect" class="sort-label">Sort</label>
-                        <select id="projectSortSelect" class="dash-sort" title="Order of the project cards">
-                            <option value="updated">Last worked on</option>
-                            <option value="name">Name</option>
-                            <option value="progress">Progress</option>
-                            <option value="created">Created</option>
+                        <label for="projectSortSelect" class="sort-label" data-i18n>Sort</label>
+                        <select id="projectSortSelect" class="dash-sort" title="Order of the project cards" data-i18n-attr="title">
+                            <option value="updated" data-i18n>Last worked on</option>
+                            <option value="name" data-i18n>Name</option>
+                            <option value="progress" data-i18n>Progress</option>
+                            <option value="created" data-i18n>Created</option>
                         </select>
-                        <button type="button" id="projectSortDir" class="sort-dir" title="Descending - click to reverse">&darr;</button>
+                        <button type="button" id="projectSortDir" class="sort-dir" title="Descending - click to reverse" data-i18n-attr="title">&darr;</button>
                     </span>
                 </div>
 
+                <!-- first start: the steps of js/getting-started.js (hidden once skipped or done) -->
+                <section class="card getting-started hidden" id="gettingStarted" aria-label="Getting started" data-i18n-attr="aria-label"></section>
                 <div id="projectList"></div>
 
-                <div class="dash-section-title">New project</div>
-                <div class="card create-card">
-                    <h2>Create new project</h2>
-                    <p class="text-muted">Pick the folder with the scans - one sub-folder per chapter (Chapter_1, Chapter_2, …). More chapters can be added later from the project page.</p>
+                <div class="dash-section-title" data-i18n>New project</div>
+                <div class="card create-card" id="newProject">
+                    <h2 data-i18n>Create new project</h2>
+                    <p class="text-muted" data-i18n>Pick the folder with the scans - one sub-folder per chapter (Chapter_1, Chapter_2, …). More chapters can be added later from the project page.</p>
                     <div class="create-fields">
                         <div>
-                            <label for="projectName">Project name</label>
-                            <input type="text" id="projectName" placeholder="e.g. Bleach">
-                        </div>
-                        <div>
-                            <label>Scans folder</label>
+                            <label data-i18n>Scans folder</label>
                             <div style="display:flex; gap:8px; align-items:center;">
-                                <button id="selectFolderBtn">Select folder...</button>
-                                <span id="pathPreview" class="text-muted text-mono">None selected</span>
+                                <button id="selectFolderBtn" data-i18n>Select folder...</button>
+                                <span id="pathPreview" class="text-muted text-mono" data-i18n>None selected</span>
                             </div>
+                            <p id="folderInfo" class="text-muted folder-info hidden" role="status"></p>
                         </div>
                         <div>
-                            <button id="importBtn" class="primary">Create project</button>
+                            <label for="projectName" data-i18n>Project name</label>
+                            <!-- suggestions from the folder names: js/combo.js (dashboard.js) -->
+                            <input type="text" id="projectName" placeholder="e.g. Bleach" data-i18n-attr="placeholder" spellcheck="false">
+                        </div>
+                        <div>
+                            <button id="importBtn" class="primary" data-i18n>Create project</button>
                             <span id="statusMsg" class="text-muted"></span>
                         </div>
                     </div>
@@ -82,7 +88,14 @@
             </div>
         </main>
     </div>
- 
+
+    <!-- back to the top of the project list (css/layout.css, js/dashboard.js) -->
+    <button id="scrollToTopBtn" aria-label="Back to top" title="Back to top" data-i18n-attr="aria-label title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19V5M5 12l7-7 7 7"/>
+        </svg>
+    </button>
+
     <script type="module" src="js/dashboard.js"></script>
 </body>
 </html>

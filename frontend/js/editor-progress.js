@@ -11,20 +11,56 @@
 
 import { api } from "./api.js";
 import { escapeHtml } from "./editor-shared.js";
+import { _, _h, _n } from "./lang.js";
 
 const STEP_LABELS = {
-    load: "Opening the image",
-    ocr: "Reading the text (OCR)",
-    translate: "Translating",
-    clean: "Erasing the original letters",
-    save: "Saving the page",
+    load: _("Opening the image"),
+    ocr: _("Reading the text (OCR)"),
+    translate: _("Translating"),
+    clean: _("Erasing the original letters"),
+    save: _("Saving the page"),
 };
 /** Short form for a button label (Re-OCR) */
-const STEP_SHORT = { load: "opening", ocr: "reading", translate: "translating", clean: "erasing", save: "saving" };
+const STEP_SHORT = { load: _("opening"), ocr: _("reading"), translate: _("translating"), clean: _("erasing"), save: _("saving") };
 /** Share of a typical run each step takes - only for the bar, the list says what really happens */
 const WEIGHT = { load: 2, ocr: 55, translate: 28, clean: 12, save: 3 };
 /** Steps without a counter of their own creep along this time scale (seconds) and never reach their end */
 const CREEP_S = { load: 1, ocr: 12, translate: 8, clean: 4, save: 1 };
+
+/**
+ * The line under the current step in the user's language: the backend sends detail_code + detail_args next to its
+ * English `detail` (services/run_progress.py; the key pool's codes in services/providers/pool.py). Unknown code = the
+ * English text.
+ */
+function detailText(p) {
+    const a = p.detail_args || {};
+    switch (p.detail_code) {
+        case "key_wait": return _("waiting for the answer - key \"{key}\", {model}", a) + waited(p);
+        case "key_wait_after": return _("waiting for the answer - key \"{key}\", {model} (after {after} could not)", a) + waited(p);
+        case "key_retry": return _("key \"{key}\" ({model}): no answer - trying again in {s} s", a);
+        case "key_busy_retry": return _("key \"{key}\" ({model}): the server is overloaded (503) - trying again in {s} s", a);
+        case "bubbles": return _n(a.n || 0, "{n} bubble", "{n} bubbles");
+        case "nothing_new": return _("nothing new to translate");
+        case "ocr_wait": return _("waiting for the OCR to finish another page");
+        case "ocr_loading": return _("waiting for the OCR model to load (the corner notice shows how long)") + waited(p);
+        default: return p.detail || "";
+    }
+}
+
+/**
+ * How long this key has been waited for, against the most its client waits (detail_args.limit - Gemini: 120 s; the
+ * pool's note, services/providers/pool.py): " - 0:43 of max. 2:00". Nothing in the first seconds or without a limit.
+ */
+function waited(p) {
+    const limit = (p.detail_args || {}).limit;
+    if (!limit || (p.detail_elapsed || 0) < 3) return "";
+    return _(" - {time} of max. {limit}", { time: formatElapsed(p.detail_elapsed), limit: formatElapsed(limit) });
+}
+
+/** Whether "Skip translation" / "Stop" makes sense now: the run is translating and was not asked to stop yet. */
+export function canStopTranslation(p) {
+    return !!p && p.step === "translate" && !p.cancel;
+}
 
 export function formatElapsed(seconds) {
     const s = Math.max(0, Math.round(seconds || 0));
@@ -56,22 +92,29 @@ export function progressHtml(p) {
     const counter = p.total && p.step === "ocr" && p.total > 1 ? ` <span class="run-count">${Math.round(100 * p.done / p.total)}%</span>` : "";
     const rows = steps.map((s, i) => {
         const cls = i < at ? "done" : i === at ? "now" : "";
-        const detail = i === at && p.detail ? `<div class="run-detail">${escapeHtml(p.detail)}</div>` : "";
+        const line = p.cancel && s === "translate" ? _("stopping - the page continues without the translation") : detailText(p);
+        const detail = i === at && line ? `<div class="run-detail">${escapeHtml(line)}</div>` : "";
         const time = i === at && (p.step_elapsed || 0) >= 3 ? `<span class="run-time">${formatElapsed(p.step_elapsed)}</span>` : "";
-        return `<li class="${cls}"><span class="run-dot" aria-hidden="true"></span><span class="run-label">${STEP_LABELS[s] || s}${i === at ? counter : ""}${detail}</span>${time}</li>`;
+        return `<li class="${cls}"><span class="run-dot" aria-hidden="true"></span><span class="run-label">${escapeHtml(STEP_LABELS[s] || s)}${i === at ? counter : ""}${detail}</span>${time}</li>`;
     }).join("");
     return `
         <div class="run-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${overallPercent(p)}">
             <span style="width:${overallPercent(p)}%"></span>
         </div>
         <ol class="run-steps">${rows}</ol>
-        <div class="run-foot text-muted">${p.kind === "reocr" ? "Re-OCR" : "Running"} for ${formatElapsed(p.elapsed)}</div>`;
+        <div class="run-foot text-muted">${p.kind === "reocr" ? _h("Re-OCR for {time}", { time: formatElapsed(p.elapsed) }) : _h("Running for {time}", { time: formatElapsed(p.elapsed) })}
+            ${canStopTranslation(p) ? `<button type="button" class="run-skip" data-run-skip title="${_h("Stop waiting for the translation: the page opens with the text read by the OCR, Retranslate translates it later")}">${_h("Skip translation")}</button>` : ""}</div>`;
 }
 
 /** "reading 45%" / "translating" - for a button that shows the run (Re-OCR). */
 export function shortLabel(p) {
     const what = STEP_SHORT[p.step] || p.step;
     return p.step === "ocr" && p.total > 1 ? `${what} ${Math.round(100 * p.done / p.total)}%` : what;
+}
+
+/** The current step's line in the user's language (a button's tooltip). */
+export function progressDetail(p) {
+    return p ? detailText(p) : "";
 }
 
 /**

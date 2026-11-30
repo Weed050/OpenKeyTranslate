@@ -7,9 +7,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="img/okt-logo.svg" type="image/svg+xml">
     <link rel="alternate icon" href="img/okt.ico">
-    <title>OpenKeyTranslate - Editor</title>
+    <title data-i18n>OpenKeyTranslate - Editor</title>
     <link rel="stylesheet" href="css/tokens.css">
     <script src="js/theme.js"></script>
+    <script src="js/i18n.js"></script>
     <link rel="stylesheet" href="css/base.css">
     <link rel="stylesheet" href="css/layout.css">
     <link rel="stylesheet" href="css/help.css">
@@ -22,22 +23,22 @@
  
     <div class="app-shell">
         <nav class="sidebar">
-            <a class="sidebar-brand" href="index.html" title="All projects (start page)"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
+            <a class="sidebar-brand" href="index.html" title="All projects (start page)" data-i18n-attr="title"><img src="img/okt-logo.svg" alt="" class="brand-icon">OpenKeyTranslate</a>
  
             <div class="sidebar-section">
-                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)">Projects</a>
+                <a class="sidebar-label sidebar-label-link" href="index.html" title="All projects (start page)" data-i18n data-i18n-attr="title">Projects</a>
                 <div id="sidebarActive"></div>
             </div>
  
             <div class="sidebar-section hidden" id="sidebarArchivedSection">
-                <div class="sidebar-label">Archived</div>
+                <div class="sidebar-label" data-i18n>Archived</div>
                 <div id="sidebarArchived"></div>
             </div>
  
             <div class="sidebar-footer">
                 <div class="hidden" id="sidebarProjectLinks"></div>
-                <a class="sidebar-link" href="index.html">Projects</a>
-                <a class="sidebar-link" href="settings.html">Settings</a>
+                <a class="sidebar-link" href="index.html" data-i18n>Projects</a>
+                <a class="sidebar-link" href="settings.html" data-i18n>Settings</a>
             </div>
         </nav>
  
@@ -46,73 +47,80 @@
             <div class="editor-layout hidden" id="editorLayout">
                 <div class="image-pane">
                     <div class="image-toolbar">
-                        <button id="prevPageBtn" class="icon-btn" title="Previous page">&larr;</button>
+                        <button id="prevPageBtn" class="icon-btn" title="Previous page" data-i18n-attr="title">&larr;</button>
                         <span id="pageLabel"></span>
-                        <button id="nextPageBtn" class="icon-btn" title="Next page">&rarr;</button>
-                        <button id="nextToReviewBtn" class="icon-btn" title="Next page to review: the first page after this one whose translation is not reviewed yet (with the review mode &quot;accept text + layout&quot;: not fully reviewed). Skips pages that are done.">&raquo;</button>
+                        <button id="nextPageBtn" class="icon-btn" title="Next page" data-i18n-attr="title">&rarr;</button>
+                        <button id="nextToReviewBtn" class="icon-btn" title="Next page to review: the first page after this one whose translation is not reviewed yet (with the review mode &quot;accept text + layout&quot;: not fully reviewed). Skips pages that are done." data-i18n-attr="title">&raquo;</button>
                         <span class="toolbar-sep"></span>
                         <!-- most used first; rare page tools in More (nothing wraps out of sight) -->
-                        <button id="retranslateBtn" class="icon-btn" title="Re-run translation only. Bubbles you edited are kept (Shift+click overwrites them too)">Retranslate</button>
-                        <button id="reocrBtn" class="icon-btn" title="Run OCR + inpainting again on this page. Translations of bubbles whose text did not change are kept">Re-OCR</button>
+                        <button id="retranslateBtn" class="icon-btn" data-needs-keys title="Translate this page again (no OCR) - a window asks what: the bubbles with the AI text, all of them, or only the open bubble" data-i18n data-i18n-attr="title">Retranslate page</button>
+                        <button id="reocrBtn" class="icon-btn" data-needs-ocr title="Run OCR + inpainting again on this page. Translations of bubbles whose text did not change are kept" data-i18n data-i18n-attr="title">Re-OCR</button>
                         <!-- clean tools: the button runs the last chosen one, the arrow opens the list (js/editor.js CLEAN_TOOLS) -->
                         <span class="tool-split" id="cleanToolGroup">
-                            <button id="cleanAreaBtn" class="icon-btn">Clean area</button><button id="cleanToolMenuBtn" class="icon-btn tool-split-arrow" title="Other clean tools" aria-haspopup="menu">&#9662;</button>
+                            <button id="cleanAreaBtn" class="icon-btn">Clean area</button><button id="cleanToolMenuBtn" class="icon-btn tool-split-arrow" title="Other clean tools" aria-haspopup="menu" data-i18n-attr="title">&#9662;</button>
                         </span>
-                        <button id="undoCleanBtn" class="icon-btn hidden" title="Undo a cleaned area of this page: with several, pick which one from the list (Shift+click: remove all of them)">Undo clean</button>
-                        <button id="reinpaintBtn" class="icon-btn" title="Rebuild the clean image from the original (after deleting / skipping bubbles) - no OCR, no translation">Rebuild image</button>
-                        <button id="addBubbleBtn" class="icon-btn" title="Draw a rectangle over text the OCR missed - it is read and added as a new bubble (Esc cancels)">Add bubble</button>
-                        <button id="previewBtn" class="icon-btn" title="Show the page with the translation typeset into the bubbles (the clean page is shown otherwise). Download from the page list: Export translated pages.">Preview text</button>
-                        <button id="originalBtn" class="icon-btn" title="Show the ORIGINAL page as imported (text not erased) - to see what the OCR or the cleaning missed. Click again to go back (shortcut: O).">Original</button>
-                        <button id="ocrDebugBtn" class="icon-btn hidden" title="OCR debug view: every raw OCR reading with its confidence, second-chance readings, readings under the threshold, what later steps removed and the slice cuts. (This button: Settings &gt; Editor.)">OCR debug</button>
+                        <!-- always there, as wide as its longest label (js/editor.js renderCleanupButton): the row must not wrap elsewhere per page -->
+                        <button id="undoCleanBtn" class="icon-btn" disabled title="Undo a cleaned area of this page: with several, pick which one from the list (Shift+click: remove all of them). With one, pointing at the button shows it." data-i18n-attr="title">Undo clean</button>
+                        <button id="reinpaintBtn" class="icon-btn" title="Rebuild the clean image from the original (after deleting / skipping bubbles) - no OCR, no translation" data-i18n data-i18n-attr="title">Rebuild image</button>
+                        <!-- Add bubble: read + translated; when the OCR finds nothing the user types the text and picks what it is -->
+                        <button id="addBubbleBtn" class="icon-btn" data-needs-ocr title="Draw a rectangle over text the OCR missed - it is read, added as a new bubble and translated. Nothing found there (hand lettering, an empty spot)? Type the text and choose: translate it, no translation, Polish text or a translator's note. Esc cancels." data-i18n data-i18n-attr="title">Add bubble</button>
+                        <button id="previewBtn" class="icon-btn" title="Show the page with the translation typeset into the bubbles (the clean page is shown otherwise). Download from the page list: Export translated pages." data-i18n data-i18n-attr="title">Preview text</button>
+                        <button id="originalBtn" class="icon-btn" title="Show the ORIGINAL page as imported (text not erased) - to see what the OCR or the cleaning missed. Click again to go back (shortcut: O)." data-i18n data-i18n-attr="title">Original</button>
+                        <button id="ocrDebugBtn" class="icon-btn hidden" title="OCR debug view: every raw OCR reading with its confidence, second-chance readings, readings under the threshold, what later steps removed and the slice cuts. (This button: Settings &gt; Editor.)" data-i18n data-i18n-attr="title">OCR debug</button>
                         <span class="toolbar-sep"></span>
-                        <button id="zoomOutBtn" class="icon-btn" title="Zoom out (Ctrl + scroll down)">&minus;</button>
-                        <span id="zoomLabel">100%</span>
-                        <button id="zoomInBtn" class="icon-btn" title="Zoom in (Ctrl + scroll up)">+</button>
+                        <button id="zoomOutBtn" class="icon-btn" title="Zoom out (Ctrl + scroll down)" data-i18n-attr="title">&minus;</button>
+                        <span id="zoomLabel" title="Size on screen compared with the image's own pixels (100% = actual size)" data-i18n-attr="title">100%</span>
+                        <button id="zoomInBtn" class="icon-btn" title="Zoom in (Ctrl + scroll up)" data-i18n-attr="title">+</button>
                         <!-- reading order: set once per page or project, so it sits last and is the first to wrap to a 2nd row
                              (an "Undo clean" button showing up must not push Preview text / Original down) -->
                         <span class="toolbar-sep"></span>
-                        <select id="orderSelect" class="toolbar-select" title="Reading order of the bubbles of this page - picking one sorts the page at once (Undo in the message). There is no panel detection - fix single bubbles with Move up / down.">
-                            <option value="ttb">Order: top to bottom</option>
-                            <option value="rtl">Order: right to left</option>
-                            <option value="ltr">Order: left to right</option>
+                        <select id="orderSelect" class="toolbar-select" title="Reading order of the bubbles of this page - picking one sorts the page at once (Undo in the message). There is no panel detection - fix single bubbles with Move bubble up / down the list." data-i18n-attr="title">
+                            <option value="ttb" data-i18n>Order: top to bottom</option>
+                            <option value="rtl" data-i18n>Order: right to left</option>
+                            <option value="ltr" data-i18n>Order: left to right</option>
                             <option disabled>──────────</option>
-                            <option value="chapter">Use this order for the whole chapter…</option>
-                            <option value="project">Use this order for the whole project…</option>
+                            <option value="chapter" data-i18n>Use this order for the whole chapter…</option>
+                            <option value="project" data-i18n>Use this order for the whole project…</option>
                         </select>
                         <span style="margin-left:auto"></span>
                         <details class="toolbar-more" id="toolbarMore">
-                            <summary class="icon-btn" title="View and page tools">More &#9662;</summary>
+                            <summary class="icon-btn" title="View and page tools" data-i18n data-i18n-attr="title">More &#9662;</summary>
                             <div class="toolbar-more-menu">
-                                <button id="zoomFitWidthBtn" class="icon-btn" title="Fit page width to ~80% of the viewport">Fit width</button>
-                                <button id="zoomResetBtn" class="icon-btn" title="Reset zoom to fit the viewport height">Fit height</button>
-                                <button id="resetLayoutBtn" class="icon-btn" title="Reset panel sizes to default">Reset layout</button>
+                                <button id="zoomFitWidthBtn" class="icon-btn" title="Fit page width to ~80% of the viewport" data-i18n data-i18n-attr="title">Fit width</button>
+                                <button id="zoomResetBtn" class="icon-btn" title="Reset zoom to fit the viewport height" data-i18n data-i18n-attr="title">Fit height</button>
+                                <button id="resetLayoutBtn" class="icon-btn" title="Reset panel sizes to default" data-i18n data-i18n-attr="title">Reset layout</button>
                                 <hr>
                                 <span id="pageToolsMenu" class="toolbar-more-group"></span>
                             </div>
                         </details>
                     </div>
+                    <!-- a translation of this page: the wait + Stop while it runs, why it failed afterwards (stays until
+                         closed) - js/editor-runbar.js -->
+                    <div class="page-run-bar" id="pageRunBar" role="status" aria-live="polite" hidden></div>
+                    <!-- other pages of the project still translating in the background (js/editor-otherruns.js) -->
+                    <div class="other-runs-bar" id="otherRunsBar" role="status" aria-live="polite" hidden></div>
                     <div class="image-viewport" id="imageViewport">
                         <div class="image-state hidden" id="imageState"></div>
                         <div class="image-canvas hidden" id="imageCanvas">
-                            <img id="pageImage" alt="Page">
+                            <img id="pageImage" alt="Page" data-i18n-attr="alt">
                         </div>
                     </div>
                     <!-- Translate / Lettering switch + Export page (js/editor-lettering.js renderModeBar) -->
                     <div class="mode-bar" id="modeBar"></div>
                 </div>
 
-                <div class="panel-resizer-x" id="panelResizerX" title="Drag to resize"></div>
+                <div class="panel-resizer-x" id="panelResizerX" title="Drag to resize" data-i18n-attr="title"></div>
 
                 <div class="side-panel" id="sidePanel">
                     <details class="chapter-nav" id="chapterNav">
-                        <summary>Chapters &amp; pages</summary>
+                        <summary data-i18n>Chapters &amp; pages</summary>
                         <div class="chapter-nav-body" id="chapterNavBody"></div>
                     </details>
 
-                    <div class="bubble-list-header" id="bubbleListHeader">Bubbles</div>
+                    <div class="bubble-list-header" id="bubbleListHeader" data-i18n>Bubbles</div>
                     <div class="bubble-list" id="bubbleList"></div>
 
-                    <div class="panel-resizer-y" id="panelResizerY" title="Drag to resize"></div>
+                    <div class="panel-resizer-y" id="panelResizerY" title="Drag to resize" data-i18n-attr="title"></div>
 
                     <div class="bubble-detail hidden" id="bubbleDetail"></div>
                 </div>
@@ -121,76 +129,81 @@
             <!-- a page without an OCR result yet: a card with the page itself, the one main button and, while it runs,
                  what the backend is doing (js/editor-progress.js) -->
             <div class="process-card" id="processPrompt">
-                <div class="process-thumb" id="processThumbBox" title="The page as imported (top part)">
+                <div class="process-thumb" id="processThumbBox" title="The page as imported (top part)" data-i18n-attr="title">
                     <img id="processThumb" alt="">
                 </div>
                 <div class="process-main">
                     <div id="processPromptInfo"></div>
-                    <p id="processPromptMsg" class="process-msg">This page hasn't been processed yet.</p>
-                    <button id="processBtn" class="primary process-run">Run OCR + translation</button>
-                    <p class="text-muted process-hint" id="processHint">Reads the text, translates it with your key and erases the
+                    <p id="processPromptMsg" class="process-msg" data-i18n>This page hasn't been processed yet.</p>
+                    <button id="processBtn" class="primary process-run" data-needs-ocr data-i18n>Run OCR + translation</button>
+                    <p class="text-muted process-hint" id="processHint" data-i18n>Reads the text, translates it with the API key and erases the
                         original letters. On a processor about 10-60 s for a manga page and a few minutes for a long webtoon
                         strip; on a graphics card a few seconds.</p>
+                    <p class="process-nokeys" data-i18n>No translation key yet: the page is read and cleaned now, and translated when you open it after <a href="settings.html#translation">adding a key</a>.</p>
                     <div class="run-progress hidden" id="processProgress" aria-live="polite"></div>
                     <p class="text-muted" id="processStatus"></p>
                     <p class="text-muted text-mono hidden process-error" id="processPromptError"></p>
                     <div class="process-actions">
-                        <button id="showRawBtn" title="Reveal the raw image file in the file explorer">Show file</button>
-                        <button id="excludePromptBtn" class="danger-quiet" title="Remove this page from the list (file stays on disk, 'Show excluded' restores it)">Exclude page</button>
+                        <button id="showRawBtn" title="Reveal the raw image file in the file explorer" data-i18n data-i18n-attr="title">Show file</button>
+                        <button id="excludePromptBtn" class="danger-quiet" title="Remove this page from the list (file stays on disk, 'Show excluded' restores it)" data-i18n data-i18n-attr="title">Exclude page</button>
                     </div>
                 </div>
                 <!-- next to an unprocessed page without a detour through the page list (also Ctrl+arrow keys) -->
                 <div class="process-nav">
-                    <button id="promptPrevBtn" title="Previous page">&larr; Previous page</button>
-                    <a id="backToPagesLink" href="#">Back to page list</a>
-                    <button id="promptNextBtn" title="Next page">Next page &rarr;</button>
+                    <button id="promptPrevBtn" title="Previous page" data-i18n-attr="title">&larr; <span data-i18n>Previous page</span></button>
+                    <a id="backToPagesLink" href="#" data-i18n>Back to page list</a>
+                    <button id="promptNextBtn" title="Next page" data-i18n-attr="title"><span data-i18n>Next page</span> &rarr;</button>
                 </div>
             </div>
  
             <div class="hidden" id="pagePicker">
                 <div class="page-picker-inner">
-                    <a class="page-picker-back" href="index.html" title="Back to the project list">&larr; Projects</a>
-                    <h1>Pages</h1>
+                    <a class="page-picker-back" href="index.html" title="Back to the project list" data-i18n data-i18n-attr="title">&larr; Projects</a>
+                    <div class="page-picker-kicker" data-i18n>Pages</div>
+                    <div class="page-picker-titlerow">
+                        <h1 class="page-picker-title" id="pagePickerTitle"></h1>
+                        <button type="button" class="icon-btn page-picker-more hidden" id="pagePickerMore" title="Rename, archive, delete…" aria-haspopup="menu" data-i18n-attr="title">&#8943;</button>
+                    </div>
                     <div class="hidden page-picker-controls" id="pagePickerControls">
                         <div class="controls-left">
-                            <input type="text" id="pageSearchInput" placeholder="Filter by filename...">
-                            <button id="collapseAllBtn">Collapse all</button>
-                            <button id="expandAllBtn">Expand all</button>
-                            <button id="goToNextUnprocessedBtn">Go to next unprocessed</button>
-                            <button id="chapterViewBtn" title="Switch between a grid of chapter cards and a single column">Layout: grid</button>
+                            <input type="text" id="pageSearchInput" placeholder="Filter by filename..." data-i18n-attr="placeholder">
+                            <button id="collapseAllBtn" data-i18n>Collapse all</button>
+                            <button id="expandAllBtn" data-i18n>Expand all</button>
+                            <button id="goToNextUnprocessedBtn" data-i18n>Go to next unprocessed</button>
+                            <button id="chapterViewBtn" title="Switch between a grid of chapter cards and a single column" data-i18n data-i18n-attr="title">Layout: grid</button>
                         </div>
 
                         <!-- view tools at the right edge: what is shown and in which order (accent outline when not default) -->
                         <div class="page-view-tools" id="pageViewTools">
                             <details class="stage-filter" id="stageFilter">
-                                <summary id="stageFilterBtn" class="stage-filter-btn" title="Show only pages in chosen stages (OCR done, translated by the AI, reviewed...)">
+                                <summary id="stageFilterBtn" class="stage-filter-btn" title="Show only pages in chosen stages (OCR done, translated by the AI, reviewed...)" data-i18n-attr="title">
                                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg>
-                                    Status <span class="filter-count"></span>
+                                    <span data-i18n>Status</span> <span class="filter-count"></span>
                                 </summary>
                                 <div class="stage-filter-menu" id="stageFilterMenu"></div>
                             </details>
                             <span class="sort-group">
-                                <label for="chapterSortSelect" class="sort-label">Sort</label>
-                                <select id="chapterSortSelect" class="chapter-sort" title="Order of the chapter cards">
-                                    <option value="number">Chapter number</option>
-                                    <option value="progress">Progress</option>
-                                    <option value="reviewed">Share reviewed</option>
-                                    <option value="updated">Last worked on</option>
-                                    <option value="name">Name</option>
+                                <label for="chapterSortSelect" class="sort-label" data-i18n>Sort</label>
+                                <select id="chapterSortSelect" class="chapter-sort" title="Order of the chapter cards" data-i18n-attr="title">
+                                    <option value="number" data-i18n>Chapter number</option>
+                                    <option value="progress" data-i18n>Progress</option>
+                                    <option value="reviewed" data-i18n>Share reviewed</option>
+                                    <option value="updated" data-i18n>Last worked on</option>
+                                    <option value="name" data-i18n>Name</option>
                                 </select>
-                                <button type="button" id="chapterSortDir" class="sort-dir" title="Ascending - click to reverse">&uarr;</button>
+                                <button type="button" id="chapterSortDir" class="sort-dir" title="Ascending - click to reverse" data-i18n-attr="title">&uarr;</button>
                             </span>
                         </div>
 
                         <div class="controls-right">
-                            <button id="addChaptersBtn" class="primary">Import new chapters...</button>
-                            <button id="exportPagesBtn" title="Write pages as image files - with the translation, clean or both; PNG or JPG; into the project's exported folder or another one, optionally as one ZIP (selected chapters, or all when none is ticked)">Export pages...</button>
-                            <button id="openExportedBtn" title="Open the project's exported folder (project folder > exported) in the file explorer">Exported files</button>
-                            <button id="replaceTranslationsBtn" title="Find &amp; replace in the translations of every page of the project (e.g. a term you changed your mind about) - preview first">Find &amp; replace...</button>
-                            <button id="rescanBtn" title="Compare the project folders on disk with the database right now (new / missing page files, wrong statuses)">Rescan folders</button>
-                            <button id="deleteSelectedChaptersBtn" class="danger" disabled>Delete selected</button>
+                            <button id="addChaptersBtn" class="primary" data-i18n>Import new chapters...</button>
+                            <button id="exportPagesBtn" title="Write pages as image files - with the translation, clean or both; PNG or JPG; into the project's exported folder or another one, optionally as one ZIP (selected chapters, or all when none is ticked)" data-i18n data-i18n-attr="title">Export pages...</button>
+                            <button id="openExportedBtn" title="Open the project's exported folder (project folder > exported) in the file explorer" data-i18n data-i18n-attr="title">Exported files</button>
+                            <button id="replaceTranslationsBtn" title="Find &amp; replace in the translations of every page of the project (e.g. a term you changed your mind about) - preview first" data-i18n data-i18n-attr="title">Find &amp; replace...</button>
+                            <button id="rescanBtn" title="Compare the project folders on disk with the database right now (new / missing page files, wrong statuses)" data-i18n data-i18n-attr="title">Rescan folders</button>
+                            <button id="deleteSelectedChaptersBtn" class="danger" disabled data-i18n>Delete selected</button>
                             <label class="checkbox-label">
-                                <input type="checkbox" id="showExcludedCheckbox"> Show excluded
+                                <input type="checkbox" id="showExcludedCheckbox"> <span data-i18n>Show excluded</span>
                             </label>
                         </div>
                     </div>
@@ -201,9 +214,9 @@
         </main>
     </div>
  
-    <div class="save-toast" id="saveToast">Saved</div>
+    <div class="save-toast" id="saveToast" data-i18n>Saved</div>
 
-    <button id="scrollToTopBtn" aria-label="Back to top">
+    <button id="scrollToTopBtn" aria-label="Back to top" data-i18n-attr="aria-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 19V5M5 12l7-7 7 7"/>
         </svg>

@@ -126,7 +126,8 @@ def unusable_reason(entry: dict) -> str:
 
 def _settings_signature(entries: list[dict]) -> str:
     return json.dumps([entries, get_setting("translation_temperature", 0.4), get_setting("translation_max_tokens", 4096),
-                       get_setting("gemini_thinking_budget", 0)], sort_keys=True, default=str)
+                       get_setting("gemini_thinking_budget", 0), get_setting("gemini_thinking_level", "minimal")],
+                      sort_keys=True, default=str)
 
 
 def _build_provider(entries: list[dict]) -> TranslationProvider:
@@ -160,7 +161,8 @@ def find_entry(kid: str) -> dict | None:
 def test_key(kid: str) -> dict:
     """
     One tiny translation through ONE key, switched on or not (Settings: "Test" per key).
-    -> {"ok", "kind" (ok / RateLimited / KeyRejected / OutOfCredits / Unreachable / Transient / error / unusable), "message",
+    -> {"ok", "kind" (ok / RateLimited / KeyRejected / OutOfCredits / Unreachable / Transient / ModelLooped / error /
+        unusable), "message",
         "model", "ms", "sample"}. Never contains the key.
     """
     entry = find_entry(kid)

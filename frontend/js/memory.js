@@ -15,10 +15,12 @@ import { renderSidebar } from "./nav.js";
 import { diffHtml } from "./diff.js";
  
 import { askOk, notify } from "./dialogs.js";
+import { ready, _, _n, _h, locale } from "./lang.js";
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
  
-window.addEventListener("DOMContentLoaded", () => {
+// js/lang.js: the page starts once the language file is in (a DOMContentLoaded listener could miss the event)
+ready.then(() => {
     renderSidebar(projectId);
     setupTabs();
     if (!projectId) {
@@ -54,25 +56,32 @@ async function loadCorrections() {
     try {
         allCorrections = await api.corrections.listByProject(projectId);
     } catch (e) {
-        listEl.innerHTML = `<p class="text-muted">Couldn't load corrections: ${e.message}</p>`;
+        listEl.innerHTML = `<p class="text-muted">${_h("Couldn't load corrections: {error}", { error: escapeHtml(e.message) })}</p>`;
         return;
     }
- 
+
     updateCountBadge();
- 
+
     if (!allCorrections.length) {
-        listEl.innerHTML = `<p class="text-muted">No corrections stored yet for this project.</p>`;
+        listEl.innerHTML = `<p class="text-muted">${_h("No corrections stored yet for this project.")}</p>`;
         return;
     }
- 
+
     renderList();
 }
- 
+
 function updateCountBadge() {
     const approvedCount = allCorrections.filter((c) => c.kind === "approved").length;
+    const correctedCount = allCorrections.length - approvedCount;
     document.getElementById("correctionsCountBadge").textContent =
-        `${allCorrections.length - approvedCount} corrected, ${approvedCount} approved`;
+        `${_n(correctedCount, "{n} corrected", "{n} corrected")}, ${_n(approvedCount, "{n} approved", "{n} approved")}`;
 }
+
+/** Badge of an entry's kind: the stored code ("corrected" / "approved") shown in the interface language. */
+const KIND_BADGE = {
+    corrected: [_("corrected"), _("The AI text was changed - ranked first, the AI text is shown to the model as rejected")],
+    approved: [_("approved"), _("Accepted unchanged - a plain translation-memory entry")],
+};
 
 function renderList() {
     const listEl = document.getElementById("correctionList");
@@ -105,7 +114,7 @@ function renderList() {
     listEl.innerHTML = "";
     const more = document.getElementById("correctionMore");
     if (!items.length) {
-        listEl.innerHTML = `<p class="text-muted">No corrections match "${escapeHtml(query)}".</p>`;
+        listEl.innerHTML = `<p class="text-muted">${_h("No corrections match \"{query}\".", { query: escapeHtml(query) })}</p>`;
         more.classList.add("hidden");
         return;
     }
@@ -113,9 +122,9 @@ function renderList() {
     items.slice(0, shownCount).forEach((c) => listEl.appendChild(correctionRow(c)));
     const left = items.length - Math.min(shownCount, items.length);
     more.classList.toggle("hidden", left <= 0);
-    document.getElementById("correctionMoreBtn").textContent = `Show ${Math.min(CHUNK, left)} more`;
+    document.getElementById("correctionMoreBtn").textContent = _n(Math.min(CHUNK, left), "Show {n} more", "Show {n} more");
     document.getElementById("correctionMoreBtn").onclick = () => { shownCount += CHUNK; renderList(); };
-    document.getElementById("correctionMoreNote").textContent = `${Math.min(shownCount, items.length)} of ${items.length} shown`;
+    document.getElementById("correctionMoreNote").textContent = _("{shown} of {total} shown", { shown: Math.min(shownCount, items.length), total: items.length });
 }
  
 function correctionRow(c) {
@@ -125,39 +134,40 @@ function correctionRow(c) {
     details.innerHTML = `
         <summary>
             <span class="cell main"><span title="${escapeHtml(c.final_translation)}">${escapeHtml(c.final_translation)}</span>
-                ${c.edited_at ? `<span class="badge" title="Edited on the Memory page ${escapeHtml(formatDate(c.edited_at))}. First saved as: ${escapeHtml(c.final_before_edit || "")}">edited</span>` : ""}</span>
-            <span class="cell">${(c.kind || "corrected") === "approved"
-                ? '<span class="badge" title="Accepted unchanged - a plain translation-memory entry">approved</span>'
-                : '<span class="badge" title="You changed the AI text - ranked first, the AI text is shown to the model as rejected">corrected</span>'}</span>
-            <span class="cell num" title="Times used as a hint">${c.reuse_count || 0}×</span>
+                ${c.edited_at ? `<span class="badge" title="${_h("Edited on the Memory page {date}. First saved as: {text}", { date: escapeHtml(formatDate(c.edited_at)), text: escapeHtml(c.final_before_edit || "") })}">${_h("edited")}</span>` : ""}</span>
+            <span class="cell">${(() => {
+                const [label, tip] = KIND_BADGE[c.kind === "approved" ? "approved" : "corrected"];
+                return `<span class="badge" title="${escapeHtml(tip)}">${escapeHtml(label)}</span>`;
+            })()}</span>
+            <span class="cell num" title="${_h("Times used as a hint")}">${c.reuse_count || 0}×</span>
             <span class="cell num" title="${escapeHtml(formatDate(c.created_at))}">${escapeHtml(shortDate(c.created_at))}</span>
         </summary>
         <div class="item-body">
             <div>
-                <div class="field-label">Source (EN)</div>
+                <div class="field-label">${_h("Source (EN)")}</div>
                 <div class="field-value">${escapeHtml(c.source_text)}</div>
             </div>
             <div>
-                <div class="field-label">AI's original proposal</div>
-                <div class="field-value">${escapeHtml(c.ai_translation || "(none)")}</div>
+                <div class="field-label">${_h("AI's original proposal")}</div>
+                <div class="field-value">${escapeHtml(c.ai_translation || _("(none)"))}</div>
             </div>
             <div>
-                <div class="field-label">User's final translation</div>
+                <div class="field-label">${_h("Final translation")}</div>
                 <div class="field-value" data-final>${escapeHtml(c.final_translation)}</div>
                 <div class="hidden" data-edit-box>
                     <textarea rows="2" lang="pl" data-edit-input style="width:100%;">${escapeHtml(c.final_translation)}</textarea>
                     <div style="display:flex; gap:8px; margin-top:6px;">
-                        <button class="primary" data-edit-save>Save</button>
-                        <button data-edit-cancel>Cancel</button>
+                        <button class="primary" data-edit-save>${_h("Save")}</button>
+                        <button data-edit-cancel>${_h("Cancel")}</button>
                     </div>
                 </div>
             </div>
-            ${c.final_before_edit ? `<div class="text-muted" style="font-size:11px;">First saved as: ${escapeHtml(c.final_before_edit)}</div>` : ""}
-            <div class="text-muted" style="font-size:11px;">Saved ${formatDate(c.created_at)}</div>
+            ${c.final_before_edit ? `<div class="text-muted" style="font-size:11px;">${_h("First saved as: {text}", { text: escapeHtml(c.final_before_edit) })}</div>` : ""}
+            <div class="text-muted" style="font-size:11px;">${_h("Saved {date}", { date: escapeHtml(formatDate(c.created_at)) })}</div>
             <div style="display:flex; gap:8px;">
-                <button class="copy-btn usage-toggle" data-usage="${c.id}">Show usage (${c.reuse_count || 0})</button>
-                <button data-edit title="Change the stored final translation (the English source and its search vector stay)">Edit</button>
-                <button class="danger" data-id="${c.id}">Delete from memory</button>
+                <button class="copy-btn usage-toggle" data-usage="${c.id}">${_h("Show usage ({n})", { n: c.reuse_count || 0 })}</button>
+                <button data-edit title="${_h("Change the stored final translation (the English source and its search vector stay)")}">${_h("Edit")}</button>
+                <button class="danger" data-id="${c.id}">${_h("Delete from memory")}</button>
             </div>
             <div class="usage-panel hidden" id="usage-${c.id}"></div>
         </div>
@@ -196,7 +206,7 @@ function setupInlineEdit(details, c) {
         event.preventDefault();
         const value = input.value.trim();
         if (!value) {
-            notify("The translation must not be empty - use 'Delete from memory' instead.");
+            notify(_("The translation must not be empty - use 'Delete from memory' instead."));
             return;
         }
         try {
@@ -210,7 +220,7 @@ function setupInlineEdit(details, c) {
             details.replaceWith(fresh);
             updateCountBadge();
         } catch (e) {
-            notify(`Save failed: ${e.message}`);
+            notify(_("Save failed: {error}", { error: e.message }));
         }
     });
 }
@@ -230,7 +240,7 @@ function applyUrlTargets() {
             row.style.outline = "2px solid var(--accent, #6c8cff)";
             row.scrollIntoView({ block: "center" });
         } else {
-            notify(`Memory entry #${targetId} no longer exists (it was deleted).`);
+            notify(_("Memory entry #{id} no longer exists (it was deleted).", { id: targetId }));
         }
     }
     if (params.get("find")) {
@@ -274,23 +284,22 @@ async function previewReplace() {
     const out = document.getElementById("replacePreview");
     const payload = replacePayload();
     if (payload.find.length < 2) {
-        out.innerHTML = `<p class="text-muted">Type at least 2 characters to search for.</p>`;
+        out.innerHTML = `<p class="text-muted">${_h("Type at least 2 characters to search for.")}</p>`;
         return;
     }
     let result;
     try {
         result = await api.corrections.replace(projectId, { ...payload, apply: false });
     } catch (e) {
-        out.innerHTML = `<p class="text-muted">Preview failed: ${escapeHtml(e.message)}</p>`;
+        out.innerHTML = `<p class="text-muted">${_h("Preview failed: {error}", { error: escapeHtml(e.message) })}</p>`;
         return;
     }
     if (!result.count) {
-        out.innerHTML = `<p class="text-muted">No stored translation contains "${escapeHtml(payload.find)}".</p>`;
+        out.innerHTML = `<p class="text-muted">${_h("No stored translation contains \"{find}\".", { find: escapeHtml(payload.find) })}</p>`;
         return;
     }
-    const plural = result.count === 1 ? "entry" : "entries";
     out.innerHTML = `
-        <div class="text-muted" style="margin:6px 0;">${result.count} ${plural} would change:</div>
+        <div class="text-muted" style="margin:6px 0;">${_n(result.count, "{n} entry would change:", "{n} entries would change:")}</div>
         ${result.changes.map((ch) => `
             <label class="usage-row" style="display:flex; gap:8px; align-items:flex-start;">
                 <input type="checkbox" data-replace-id="${ch.id}" checked>
@@ -299,7 +308,7 @@ async function previewReplace() {
                     ${diffHtml(ch.before, ch.after, escapeHtml)}
                 </span>
             </label>`).join("")}
-        <button class="primary" id="replaceApplyBtn" style="margin-top:8px;">Replace in selected entries</button>`;
+        <button class="primary" id="replaceApplyBtn" style="margin-top:8px;">${_h("Replace in selected entries")}</button>`;
     document.getElementById("replaceApplyBtn").addEventListener("click", () => applyReplace(payload));
 }
 
@@ -307,18 +316,19 @@ async function applyReplace(payload) {
     const ids = [...document.querySelectorAll("[data-replace-id]")]
         .filter((box) => box.checked).map((box) => Number(box.dataset.replaceId));
     if (!ids.length) {
-        notify("Nothing selected.");
+        notify(_("Nothing selected."));
         return;
     }
-    const plural = ids.length === 1 ? "entry" : "entries";
-    if (!(await askOk(`Change ${ids.length} memory ${plural}: "${payload.find}" -> "${payload.replace}"?`, { ok: "Change" }))) return;
+    const question = _n(ids.length, "Change {n} memory entry: \"{find}\" -> \"{replace}\"?",
+        "Change {n} memory entries: \"{find}\" -> \"{replace}\"?", { find: payload.find, replace: payload.replace });
+    if (!(await askOk(question, { ok: _("Change") }))) return;
     try {
         const result = await api.corrections.replace(projectId, { ...payload, ids, apply: true });
         document.getElementById("replacePreview").innerHTML =
-            `<p class="text-muted">Changed ${result.count} ${result.count === 1 ? "entry" : "entries"}.</p>`;
+            `<p class="text-muted">${_n(result.count, "Changed {n} entry.", "Changed {n} entries.")}</p>`;
         await loadCorrections();
     } catch (e) {
-        notify(`Replace failed: ${e.message}`);
+        notify(_("Replace failed: {error}", { error: e.message }));
     }
 }
 
@@ -341,19 +351,19 @@ async function toggleUsage(correctionId) {
         return;
     }
  
-    panel.innerHTML = `<p class="usage-empty">Loading...</p>`;
+    panel.innerHTML = `<p class="usage-empty">${_h("Loading...")}</p>`;
     try {
         const usage = await api.corrections.usage(correctionId);
         usageCache.set(correctionId, usage);
         renderUsage(panel, usage);
     } catch (e) {
-        panel.innerHTML = `<p class="usage-empty">Couldn't load usage: ${e.message}</p>`;
+        panel.innerHTML = `<p class="usage-empty">${_h("Couldn't load usage: {error}", { error: escapeHtml(e.message) })}</p>`;
     }
 }
- 
+
 function renderUsage(panel, usage) {
     if (!usage.length) {
-        panel.innerHTML = `<p class="usage-empty">Never used as a hint yet.</p>`;
+        panel.innerHTML = `<p class="usage-empty">${_h("Never used as a hint yet.")}</p>`;
         return;
     }
     panel.innerHTML = usage.map((u) => {
@@ -361,32 +371,32 @@ function renderUsage(panel, usage) {
         const hasFinal = u.final_correction != null;
         return `
         <div class="usage-row">
-            <div class="usage-source"><strong>${escapeHtml(u.source_text)}</strong> <span class="badge" title="Similarity to this correction's source text">${Math.round((u.similarity_score || 0) * 100)}% match</span></div>
- 
+            <div class="usage-source"><strong>${escapeHtml(u.source_text)}</strong> <span class="badge" title="${_h("Similarity to this correction's source text")}">${_h("{pct}% match", { pct: Math.round((u.similarity_score || 0) * 100) })}</span></div>
+
             ${hasZeroShot ? `
             <div class="usage-variant">
-                <span class="usage-variant-label">Without hint (zero-shot):</span>
+                <span class="usage-variant-label">${_h("Without hint (zero-shot):")}</span>
                 <span>${escapeHtml(u.zero_shot_output)}</span>
             </div>` : ""}
- 
+
             <div class="usage-variant">
-                <span class="usage-variant-label">With this hint (shown to user):</span>
+                <span class="usage-variant-label">${_h("With this hint (shown in the editor):")}</span>
                 <span>${escapeHtml(u.memory_injected_output)}</span>
             </div>
- 
+
             ${hasFinal ? `
             <div class="usage-variant">
-                <span class="usage-variant-label">User's final edit for this line:</span>
+                <span class="usage-variant-label">${_h("Final edit of this line:")}</span>
                 <span>${diffHtml(u.memory_injected_output, u.final_correction, escapeHtml)}</span>
-            </div>` : `<div class="usage-variant text-muted">Not corrected yet - hint was accepted as-is (or the line hasn't been saved).</div>`}
- 
-            <div class="text-muted" style="font-size:10px;">Page #${u.page_id} · ${formatDate(u.created_at)}</div>
+            </div>` : `<div class="usage-variant text-muted">${_h("Not corrected yet - hint was accepted as-is (or the line hasn't been saved).")}</div>`}
+
+            <div class="text-muted" style="font-size:10px;">${_h("Page #{id} · {date}", { id: u.page_id, date: escapeHtml(formatDate(u.created_at)) })}</div>
         </div>
     `}).join("");
 }
  
 async function deleteCorrection(id, rowEl) {
-    if (!(await askOk("Remove this correction from memory? It will no longer be suggested as a hint.", { ok: "Remove", danger: true }))) return;
+    if (!(await askOk(_("Remove this correction from memory? It will no longer be suggested as a hint."), { ok: _("Remove"), danger: true }))) return;
     try {
         await api.corrections.delete(id);
         rowEl.remove();
@@ -394,13 +404,13 @@ async function deleteCorrection(id, rowEl) {
         usageCache.delete(id);
         updateCountBadge();
     } catch (e) {
-        notify(`Delete failed: ${e.message}`);
+        notify(_("Delete failed: {error}", { error: e.message }));
     }
 }
- 
+
 function formatDate(iso) {
-    if (!iso) return "unknown date";
-    return new Date(iso).toLocaleString();
+    if (!iso) return _("unknown date");
+    return new Date(iso).toLocaleString(locale());
 }
  
 function escapeHtml(text) {
@@ -432,7 +442,7 @@ function markSortedColumn(mode) {
 
 /** "4 Nov 2026" - the full date + time stays in the tooltip. */
 function shortDate(iso) {
-    return iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+    return iso ? new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }) : "";
 }
  
 document.getElementById("exportMemoryBtn")?.addEventListener("click", async () => {
@@ -458,7 +468,7 @@ document.getElementById("importMemoryFile")?.addEventListener("change", async (e
         notify(result.message);
         loadCorrections();
     } catch (err) {
-        notify(`Import failed: ${err.message}`);
+        notify(_("Import failed: {error}", { error: err.message }));
     }
     e.target.value = "";
 });
@@ -472,7 +482,7 @@ document.getElementById("reembedMemoryBtn")?.addEventListener("click", async (ev
         const result = await api.corrections.reembed(projectId);
         notify(result.message);
     } catch (e) {
-        notify(`Re-embed failed: ${e.message}`);
+        notify(_("Re-embed failed: {error}", { error: e.message }));
     } finally {
         btn.disabled = false;
     }

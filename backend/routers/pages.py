@@ -35,13 +35,16 @@ from core.config import get_setting
 from models.models import Project, Page
 from services.ocr_pipeline import process_image, ocr_region, page_rotation, to_original_coords
 from services.translation_service import translate_bubbles
-from services.page_export import save_ocr_json, page_paths, load_page_json, write_page_json, record_manual_op
+from services.page_export import (save_ocr_json, page_paths, load_page_json, write_page_json, record_manual_op,
+                                  page_json_lock)
 from services.inpaint_service import reinpaint_from_json, targets_from_result, apply_info
 from services import bubble_edit, project_prefs, run_progress
+from services.providers.base import NoKeyCouldTranslate, TranslationCancelled
 from services.glossary_service import load_glossary
-from utils.bubble_post import carry_over
+from utils.bubble_post import carry_over, keep_typed_bubbles
 import threading
-from utils.inpainting import CLEANUP_MODES, CLEANUP_SHAPES, TEXT_MODES, build_erase_mask, erase_report, inpaint
+from utils.inpainting import (CLEANUP_MODES, CLEANUP_POLYGON_MAX, CLEANUP_SHAPES, TEXT_MODES, build_erase_mask,
+                              erase_report, inpaint, polygon_points)
 from services.job_queue import enqueue_page_processing, is_queued_or_running, OCR_LOCK
 from utils.image_io import load_image_bgr, write_image, ImageLoadError
 
@@ -175,6 +178,8 @@ async def get_page(page_id: int, db: Session = Depends(get_db)):
         "bubble_order": ocr_data.get("bubble_order") or get_setting("bubble_order", "ttb"),
         # the user marked the bubbles of this page (boxes, order, cleaning, lettering) as checked (POST /review)
         "layout_checked_at": ocr_data.get("layout_checked_at"),
+        # "Crop page": rows cut off in exports {top?, bottom?} or null (services/page_trim.py)
+        "trim": ocr_data.get("trim") or None,
     }
 
 
@@ -231,11 +236,15 @@ def render_page_png(page_id: int, download: bool = False, db: Session = Depends(
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
     try:
-        image = render_page(paths)
+        data = load_page_json(paths["json"])
+        image = render_page(paths, data)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Inpainted image not found - run the pipeline first")
     except ImageLoadError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    if download:                        # a file = the finished page: without the part cut off ("Crop page")
+        from services.page_trim import crop_image, trim_of
+        image = crop_image(image, trim_of(data))
     ok, buf = cv2.imencode(".png", image)
     if not ok:
         raise HTTPException(status_code=500, detail="Could not encode the rendered page")
@@ -278,17 +287,18 @@ def set_bubble_layout(page_id: int, bubble_id: str, payload: dict, db: Session =
     """
     from services.render_service import page_layout
     _, paths = _rendered_page(page_id, db)
-    ocr_data = load_page_json(paths["json"])
-    try:
-        result = bubble_edit.set_layout(ocr_data, bubble_id, payload or {}, base=project_prefs.lettering_style(paths["project_dir"]))
-    except bubble_edit.BubbleEditError as e:
-        raise HTTPException(status_code=e.status, detail=str(e))
-    bulk = (payload or {}).get("bulk")    # one click styling many bubbles (editor-lettering.js) = ONE manual operation
-    if bulk:
-        record_manual_op(ocr_data, "layout_bulk", how=str(bulk)[:30])
-    else:
-        record_manual_op(ocr_data, "layout_reset" if (payload or {}).get("reset") else "layout", bubble_id)
-    write_page_json(paths["json"], ocr_data)
+    with page_json_lock(paths["json"]):
+        ocr_data = load_page_json(paths["json"])
+        try:
+            result = bubble_edit.set_layout(ocr_data, bubble_id, payload or {}, base=project_prefs.lettering_style(paths["project_dir"]))
+        except bubble_edit.BubbleEditError as e:
+            raise HTTPException(status_code=e.status, detail=str(e))
+        bulk = (payload or {}).get("bulk")    # one click styling many bubbles (editor-lettering.js) = ONE manual operation
+        if bulk:
+            record_manual_op(ocr_data, "layout_bulk", how=str(bulk)[:30])
+        else:
+            record_manual_op(ocr_data, "layout_reset" if (payload or {}).get("reset") else "layout", bubble_id)
+        write_page_json(paths["json"], ocr_data)
     try:
         placed = next((p for p in page_layout(paths, ocr_data) if p["bubble_id"] == bubble_id), None)
     except (FileNotFoundError, ImageLoadError):
@@ -391,20 +401,21 @@ def delete_bubble(page_id: int, bubble_id: str, db: Session = Depends(get_db)):
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
 
-    ocr_data = load_page_json(paths["json"])
-    target_bubble = next((b for b in ocr_data.get("bubbles", []) if b["bubble_id"] == bubble_id), None)
-    if target_bubble is None:
-        raise HTTPException(status_code=404, detail="Bubble not found on this page")
+    with page_json_lock(paths["json"]):
+        ocr_data = load_page_json(paths["json"])
+        target_bubble = next((b for b in ocr_data.get("bubbles", []) if b["bubble_id"] == bubble_id), None)
+        if target_bubble is None:
+            raise HTTPException(status_code=404, detail="Bubble not found on this page")
 
-    ocr_data["bubbles"] = [b for b in ocr_data.get("bubbles", []) if b["bubble_id"] != bubble_id]
+        ocr_data["bubbles"] = [b for b in ocr_data.get("bubbles", []) if b["bubble_id"] != bubble_id]
 
-    reinpainted = False
-    try:
-        reinpainted = reinpaint_from_json(paths, ocr_data)
-    except Exception as e:
-        print(f"[REINPAINT] failed after delete: {type(e).__name__}: {e}")
-    record_manual_op(ocr_data, "delete_bubble", bubble_id)
-    write_page_json(paths["json"], ocr_data)
+        reinpainted = False
+        try:
+            reinpainted = reinpaint_from_json(paths, ocr_data)
+        except Exception as e:
+            print(f"[REINPAINT] failed after delete: {type(e).__name__}: {e}")
+        record_manual_op(ocr_data, "delete_bubble", bubble_id)
+        write_page_json(paths["json"], ocr_data)
     if not reinpainted:
         _restore_bubble_artwork(paths, target_bubble)
 
@@ -482,6 +493,53 @@ def _bubble_edited(b: dict) -> bool:
     return (b.get("translation") or "") != (b.get("ai_translation") or "")
 
 
+def _translation_failed(e: Exception) -> HTTPException:
+    """
+    A failed retranslation as an API error. The key pool's own failures carry a `kind` the editor words in the user's
+    language (js/editor-shared.js translationErrorText): detail = {"message", "kind", "keys", "models", "retry_in"},
+    502 = the provider side, 409 = the user stopped it. Anything else stays a 500 with its text, as before.
+    """
+    if isinstance(e, TranslationCancelled):
+        return HTTPException(status_code=409, detail=e.info())
+    if isinstance(e, NoKeyCouldTranslate):
+        info = e.info()
+        info["message"] = f"Translation failed: {info['message']}"
+        return HTTPException(status_code=502, detail=info)
+    return HTTPException(status_code=500, detail=f"Translation failed: {e}")
+
+
+def _error_info(e: Exception) -> dict | None:
+    """kind / keys / models of a translation failure inside a page run (None = not one of the pool's own)."""
+    return e.info() if isinstance(e, (NoKeyCouldTranslate, TranslationCancelled)) else None
+
+
+BUSY_MESSAGES = {
+    "retranslate": "This page is being translated right now - wait for it to finish (or stop it).",
+    "bubble": "A bubble of this page is being translated right now - wait for it to finish (or stop it).",
+    "process": "This page is being processed - wait for it to finish.",
+    "reocr": "This page is being processed - wait for it to finish.",
+}
+"""409 texts when a translation of a page meets another run of it (the editor words them in the user's language)."""
+
+
+def page_busy(page_id: int) -> bool:
+    """A run of the page goes on (translation, OCR) or waits in the queue - routers/projects.py refuses a rename then."""
+    if run_progress.running(page_id):
+        return True
+    with _SYNC_LOCK:
+        return page_id in _SYNC_RUNNING or is_queued_or_running(page_id)
+
+
+def _refuse_if_busy(page_id: int) -> None:
+    """409 when the page has a run going on: a translation (run_progress) or an OCR run / one waiting in the queue."""
+    kind = run_progress.running(page_id)
+    if kind:
+        raise HTTPException(status_code=409, detail=BUSY_MESSAGES.get(kind, BUSY_MESSAGES["process"]))
+    with _SYNC_LOCK:
+        if page_id in _SYNC_RUNNING or is_queued_or_running(page_id):
+            raise HTTPException(status_code=409, detail=BUSY_MESSAGES["process"])
+
+
 @router.post("/{page_id}/retranslate")
 def retranslate_page(page_id: int, overwrite_edited: bool = False, db: Session = Depends(get_db)):
     """
@@ -492,6 +550,13 @@ def retranslate_page(page_id: int, overwrite_edited: bool = False, db: Session =
     Bubbles the user already EDITED (translation != ai_translation) are KEPT unless overwrite_edited=true - the old
     version silently destroyed manual work. Skipped bubbles (numbers, "?!") are never translated.
     A retranslation becomes the new AI baseline ("Reset to AI" reverts to it).
+
+    The user may go on working on the page while it waits (since 2026-11-22 - a slow server takes minutes): the result
+    is written into the page as it is THEN (read again under page_json_lock), not over the copy read at the start - an
+    "Erase text", a saved translation, a merge made meanwhile used to be overwritten. A bubble whose text or
+    translation changed meanwhile, or that was skipped / merged away, keeps the user's version ("changed_meanwhile";
+    its TranslationLog row stays - the model did answer it). One translation per page at a time: a second one, or a
+    Re-OCR, gets 409 while this one runs.
     """
     page = db.query(Page).filter(Page.id == page_id).first()
     if not page:
@@ -500,41 +565,64 @@ def retranslate_page(page_id: int, overwrite_edited: bool = False, db: Session =
     paths = page_paths(page)
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
+    _refuse_if_busy(page_id)
 
     ocr_data = load_page_json(paths["json"])
     all_bubbles = ocr_data.get("bubbles", [])
-    keep = [b for b in all_bubbles if b.get("skip") or (not overwrite_edited and _bubble_edited(b))]
+    # own text (translator's note): no English original - never translated, also not with "overwrite edited"
+    keep = [b for b in all_bubbles if b.get("skip") or b.get("own_text") or (not overwrite_edited and _bubble_edited(b))]
     keep_ids = {b["bubble_id"] for b in keep}
     work = [{"bubble_id": b["bubble_id"], "text": b["text"]} for b in all_bubbles if b["bubble_id"] not in keep_ids]
     if not all_bubbles:
         raise HTTPException(status_code=422, detail="No bubbles found on this page to translate")
     if not work:
-        ocr_data.pop("pending_translation", None)
-        write_page_json(paths["json"], ocr_data)
+        with page_json_lock(paths["json"]):
+            fresh = load_page_json(paths["json"])
+            fresh.pop("pending_translation", None)
+            write_page_json(paths["json"], fresh)
         return {"message": "Nothing to translate (all bubbles are edited or skipped)", "bubble_count": 0,
                 "empty_count": 0, "kept_edited": len(keep_ids)}
+    sent_text = {b["bubble_id"]: b["text"] for b in work}
+    before = {b["bubble_id"]: b.get("translation") or "" for b in all_bubbles if b["bubble_id"] in sent_text}
 
     try:
-        translated = translate_bubbles(work, project_id=page.chapter.project_id, page_id=page.id, db=db)
+        # tracked like a page run: the editor shows what it waits for and can stop it (run_progress.cancel)
+        with run_progress.track(page_id, kind="retranslate", steps=["translate"], exclusive=True):
+            sent = sum(1 for b in work if (b.get("text") or "").strip())
+            run_progress.step("translate", f"{sent} bubble(s)", code="bubbles", n=sent)
+            translated = translate_bubbles(work, project_id=page.chapter.project_id, page_id=page.id, db=db)
+    except run_progress.RunBusy as e:
+        raise HTTPException(status_code=409, detail=BUSY_MESSAGES.get(e.kind, BUSY_MESSAGES["process"]))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Translation failed: {e}")
+        raise _translation_failed(e)
 
     translation_by_id = {b["bubble_id"]: b["translation"] for b in translated}
-    for b in ocr_data["bubbles"]:
-        if b["bubble_id"] in translation_by_id:
-            b["translation"] = b["ai_translation"] = translation_by_id[b["bubble_id"]]
+    applied = 0
+    with page_json_lock(paths["json"]):
+        fresh = load_page_json(paths["json"])
+        for b in fresh.get("bubbles", []):
+            bid = b.get("bubble_id")
+            if bid not in translation_by_id:
+                continue
+            if b.get("skip") or b.get("text") != sent_text[bid] or (b.get("translation") or "") != before[bid]:
+                continue                       # changed while it was being translated: the user's version stays
+            b["translation"] = b["ai_translation"] = translation_by_id[bid]
             b.pop("split_check", None)
-    ocr_data.pop("pending_translation", None)
-    write_page_json(paths["json"], ocr_data)
+            applied += 1
+        fresh.pop("pending_translation", None)
+        write_page_json(paths["json"], fresh)
 
     empty_count = sum(1 for t in translation_by_id.values() if not t.strip())
     kept = len(keep_ids)
+    changed = len(translation_by_id) - applied
     return {
         "message": "Retranslated" + (f" ({empty_count} bubble(s) still came back empty)" if empty_count else "")
-                   + (f"; kept {kept} edited/skipped bubble(s)" if kept else ""),
+                   + (f"; kept {kept} edited/skipped bubble(s)" if kept else "")
+                   + (f"; {changed} bubble(s) changed meanwhile kept your version" if changed else ""),
         "bubble_count": len(work),
         "empty_count": empty_count,
         "kept_edited": kept,
+        "changed_meanwhile": changed,
     }
 
 
@@ -544,6 +632,8 @@ def retranslate_bubble(page_id: int, bubble_id: str, db: Session = Depends(get_d
     Translate ONE bubble again (e.g. after fixing its source text). Up to 2 neighbours on each side are sent as
     context_only so the model still sees the scene; correction-memory hints and glossary terms apply as usual.
     Overwrites the bubble's translation + ai_translation (the editor confirms first when the user had edited it).
+    Tracked like a page retranslation (since 2026-11-22: progress + Stop in the editor, one translation per page at a
+    time, the answer written into the page as it is then - unless the bubble's text changed meanwhile).
     """
     page = db.query(Page).filter(Page.id == page_id).first()
     if not page:
@@ -551,6 +641,7 @@ def retranslate_bubble(page_id: int, bubble_id: str, db: Session = Depends(get_d
     paths = page_paths(page)
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
+    _refuse_if_busy(page_id)
 
     ocr_data = load_page_json(paths["json"])
     bubbles = ocr_data.get("bubbles", [])
@@ -566,9 +657,14 @@ def retranslate_bubble(page_id: int, bubble_id: str, db: Session = Depends(get_d
     context = bubbles[max(0, idx - 2):idx] + bubbles[idx + 1:idx + 3]
     work = [{"bubble_id": bubble_id, "text": target["text"]}]
     try:
-        translated = translate_bubbles(work, project_id=page.chapter.project_id, page_id=page.id, db=db, context=context)
+        with run_progress.track(page_id, kind="bubble", steps=["translate"], exclusive=True, bubble=bubble_id):
+            run_progress.step("translate", "1 bubble", code="bubbles", n=1)
+            translated = translate_bubbles(work, project_id=page.chapter.project_id, page_id=page.id, db=db,
+                                           context=context)
+    except run_progress.RunBusy as e:
+        raise HTTPException(status_code=409, detail=BUSY_MESSAGES.get(e.kind, BUSY_MESSAGES["process"]))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Translation failed: {e}")
+        raise _translation_failed(e)
 
     new_translation = translated[0].get("translation", "")
     if not new_translation.strip():
@@ -576,10 +672,16 @@ def retranslate_bubble(page_id: int, bubble_id: str, db: Session = Depends(get_d
         # would wipe the text the bubble had and the editor used to report "Bubble retranslated"
         raise HTTPException(status_code=502, detail="The AI returned no translation for this bubble (asked twice). "
                             "The text it had was kept - press Retranslate again or type your own.")
-    target["translation"] = target["ai_translation"] = new_translation
-    target.pop("split_check", None)                 # a fresh translation of this piece: nothing left to check
-    record_manual_op(ocr_data, "retranslate_bubble", bubble_id)
-    write_page_json(paths["json"], ocr_data)
+    with page_json_lock(paths["json"]):
+        fresh = load_page_json(paths["json"])
+        current = next((b for b in fresh.get("bubbles", []) if b["bubble_id"] == bubble_id), None)
+        if current is None or current.get("text") != work[0]["text"]:
+            raise HTTPException(status_code=409, detail="The bubble changed while it was being translated (merged, "
+                                "split or re-read) - the translation was not written. Retranslate it again.")
+        current["translation"] = current["ai_translation"] = new_translation
+        current.pop("split_check", None)            # a fresh translation of this piece: nothing left to check
+        record_manual_op(fresh, "retranslate_bubble", bubble_id)
+        write_page_json(paths["json"], fresh)
     return {"message": "Bubble retranslated", "translation": new_translation, "ai_translation": new_translation}
 
 
@@ -590,7 +692,8 @@ def patch_bubble(page_id: int, bubble_id: str, payload: dict, db: Session = Depe
       {"text": "..."}  fix an OCR mistake (the previous text is kept once in text_raw; nothing is retranslated here -
                        the editor offers 'Retranslate bubble' next)
       {"skip": true}   do not translate this bubble and put the original pixels back (skip_reason = "manual")
-      {"skip": false}  translate it after all (page numbers etc. can be forced); the text is erased again
+      {"skip": false}  translate it after all (page numbers, ignore-list text, a bubble in a cut-off part ("trimmed")
+                       can be forced); the text is erased again
       {"auto_erase": false}  keep translating + lettering it, but put its ORIGINAL pixels back (bubble
                        "no_auto_erase": true; manual_ops "erase_off") - the automatic erase did a bad job and the user
                        cleans that spot with the clean tools; true = erased automatically again ("erase_on")
@@ -603,54 +706,60 @@ def patch_bubble(page_id: int, bubble_id: str, payload: dict, db: Session = Depe
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
 
-    ocr_data = load_page_json(paths["json"])
-    bubble = next((b for b in ocr_data.get("bubbles", []) if b["bubble_id"] == bubble_id), None)
-    if bubble is None:
-        raise HTTPException(status_code=404, detail="Bubble not found on this page")
+    with page_json_lock(paths["json"]):
+        ocr_data = load_page_json(paths["json"])
+        bubble = next((b for b in ocr_data.get("bubbles", []) if b["bubble_id"] == bubble_id), None)
+        if bubble is None:
+            raise HTTPException(status_code=404, detail="Bubble not found on this page")
 
-    skip_changed = False
-    old_text = bubble["text"]
-    if "text" in payload:
-        new_text = str(payload["text"]).strip()
-        if not new_text:
-            raise HTTPException(status_code=400, detail="Source text cannot be empty (use Delete or Skip instead)")
-        if new_text != bubble["text"]:
-            REOCR_UNDO.pop(page_id, None)
-            record_manual_op(ocr_data, "edit_source", bubble_id)
-            bubble.setdefault("text_raw", bubble["text"])
-            bubble["text"] = new_text
-            if bubble.get("skip") and bubble.get("skip_reason") != "manual":
-                bubble.pop("skip", None)          # text now contains letters -> no longer a number/symbol bubble
-                bubble.pop("skip_reason", None)
+        skip_changed = False
+        old_text = bubble["text"]
+        if "text" in payload:
+            new_text = str(payload["text"]).strip()
+            if not new_text:
+                raise HTTPException(status_code=400, detail="Source text cannot be empty (use Delete or Skip instead)")
+            if new_text != bubble["text"]:
+                REOCR_UNDO.pop(page_id, None)
+                record_manual_op(ocr_data, "edit_source", bubble_id)
+                bubble.setdefault("text_raw", bubble["text"])
+                bubble["text"] = new_text
+                reason = bubble.get("skip_reason") if bubble.get("skip") else None
+                if reason == "ignored":
+                    from utils.ignore_filter import is_ignored_text
+                    if is_ignored_text(new_text):
+                        reason = None                 # still matches the ignore list: stays skipped
+                if reason in ("number", "symbols", "empty", "ignored"):
+                    bubble.pop("skip", None)          # text now contains letters -> no longer a number/symbol bubble
+                    bubble.pop("skip_reason", None)
+                    skip_changed = True
+        if "skip" in payload:
+            want = bool(payload["skip"])
+            if want != bool(bubble.get("skip")):
                 skip_changed = True
-    if "skip" in payload:
-        want = bool(payload["skip"])
-        if want != bool(bubble.get("skip")):
-            skip_changed = True
-            record_manual_op(ocr_data, "skip" if want else "unskip", bubble_id)
-            if want:
-                bubble["skip"], bubble["skip_reason"] = True, "manual"
-            else:
-                bubble.pop("skip", None)
-                bubble.pop("skip_reason", None)
-    if "auto_erase" in payload:
-        off = not bool(payload["auto_erase"])
-        if off != bool(bubble.get("no_auto_erase")):
-            skip_changed = True                   # same consequence: the clean image is rebuilt
-            record_manual_op(ocr_data, "erase_off" if off else "erase_on", bubble_id)
-            if off:
-                bubble["no_auto_erase"] = True
-            else:
-                bubble.pop("no_auto_erase", None)
+                record_manual_op(ocr_data, "skip" if want else "unskip", bubble_id)
+                if want:
+                    bubble["skip"], bubble["skip_reason"] = True, "manual"
+                else:
+                    bubble.pop("skip", None)
+                    bubble.pop("skip_reason", None)
+        if "auto_erase" in payload:
+            off = not bool(payload["auto_erase"])
+            if off != bool(bubble.get("no_auto_erase")):
+                skip_changed = True                   # same consequence: the clean image is rebuilt
+                record_manual_op(ocr_data, "erase_off" if off else "erase_on", bubble_id)
+                if off:
+                    bubble["no_auto_erase"] = True
+                else:
+                    bubble.pop("no_auto_erase", None)
 
-    reinpainted = needs_reocr = False
-    if skip_changed:
-        try:
-            reinpainted = reinpaint_from_json(paths, ocr_data)
-        except Exception as e:
-            print(f"[REINPAINT] failed after patch: {type(e).__name__}: {e}")
-        needs_reocr = not reinpainted
-    write_page_json(paths["json"], ocr_data)
+        reinpainted = needs_reocr = False
+        if skip_changed:
+            try:
+                reinpainted = reinpaint_from_json(paths, ocr_data)
+            except Exception as e:
+                print(f"[REINPAINT] failed after patch: {type(e).__name__}: {e}")
+            needs_reocr = not reinpainted
+        write_page_json(paths["json"], ocr_data)
     _follow_source(db, page_id, bubble_id, old_text, bubble["text"])
     return {"bubble": bubble, "reinpainted": reinpainted, "needs_reocr": needs_reocr}
 
@@ -665,10 +774,11 @@ def reinpaint_page(page_id: int, db: Session = Depends(get_db)):
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
     try:
-        ocr_data = load_page_json(paths["json"])
-        ok = reinpaint_from_json(paths, ocr_data)
-        if ok:
-            write_page_json(paths["json"], ocr_data)
+        with page_json_lock(paths["json"]):
+            ocr_data = load_page_json(paths["json"])
+            ok = reinpaint_from_json(paths, ocr_data)
+            if ok:
+                write_page_json(paths["json"], ocr_data)
     except ImageLoadError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except FileNotFoundError:
@@ -692,17 +802,18 @@ def _edit_cleanups(page_id: int, db: Session, change, op: str, **detail) -> dict
     if not _claim(page_id):
         raise HTTPException(status_code=409, detail="This page is being processed - wait for it to finish.")
     try:
-        ocr_data = load_page_json(paths["json"])
-        cleanups = list(ocr_data.get("cleanups") or [])
-        change(cleanups)
-        ocr_data["cleanups"] = cleanups
-        if not cleanups:
-            ocr_data.pop("cleanups")
-        with erase_report() as filled:
-            if not reinpaint_from_json(paths, ocr_data):
-                raise HTTPException(status_code=409, detail="This page was processed before line data was saved - use Re-OCR once.")
-        record_manual_op(ocr_data, op, **detail)
-        write_page_json(paths["json"], ocr_data)
+        with page_json_lock(paths["json"]):
+            ocr_data = load_page_json(paths["json"])
+            cleanups = list(ocr_data.get("cleanups") or [])
+            change(cleanups)
+            ocr_data["cleanups"] = cleanups
+            if not cleanups:
+                ocr_data.pop("cleanups")
+            with erase_report() as filled:
+                if not reinpaint_from_json(paths, ocr_data):
+                    raise HTTPException(status_code=409, detail="This page was processed before line data was saved - use Re-OCR once.")
+            record_manual_op(ocr_data, op, **detail)
+            write_page_json(paths["json"], ocr_data)
         result = {"cleanups": cleanups}
         if op == "cleanup_add" and cleanups:
             # how the new "Erase text" area was filled (colour / tone / ai / telea) - the editor's message says it
@@ -720,8 +831,9 @@ def _edit_cleanups(page_id: int, db: Session, change, op: str, **detail) -> dict
 def add_cleanup(page_id: int, payload: dict, db: Session = Depends(get_db)):
     """
     The editor's clean tools: {"box": [x1, y1, x2, y2], "mode"?: "clean" | "fill" | "redraw" | "text" | "text_ai",
-    "shape"?: "rect" | "ellipse"} (image coordinates) - a leftover trace the automatic cleaning missed. Stored in the
-    page JSON ("cleanups"; "mode" only when not "clean", "shape" only when "ellipse"), so Rebuild image and Re-OCR keep
+    "shape"?: "rect" | "ellipse" | "polygon", "points"?: [[x, y], ...] (polygon: 3..CLEANUP_POLYGON_MAX corners; the
+    box is then their bounding box)} (image coordinates) - a leftover trace the automatic cleaning missed. Stored in the
+    page JSON ("cleanups"; "mode" only when not "clean", "shape" only when not "rect"), so Rebuild image and Re-OCR keep
     it. clean = remove the marks inside (lines crossing the edge stay), fill = paint the whole area with the background
     colour, redraw = the optional AI model redraws it, text = "Erase text": only the letters inside (each hole filled
     from around: colour / screentone / the AI model on a drawing when installed), text_ai = "Erase text (AI)": the
@@ -750,26 +862,39 @@ def add_cleanup(page_id: int, payload: dict, db: Session = Depends(get_db)):
     shape = payload.get("shape") or "rect"
     if shape not in CLEANUP_SHAPES:
         raise HTTPException(status_code=400, detail=f"shape must be one of {', '.join(CLEANUP_SHAPES)}")
+    points = None
+    if shape == "polygon":
+        poly = polygon_points(payload.get("points"))
+        if poly is None or len(poly) > CLEANUP_POLYGON_MAX:
+            raise HTTPException(status_code=400, detail=f"a polygon needs 3 to {CLEANUP_POLYGON_MAX} points [x, y]")
+        points = [[round(float(x), 1), round(float(y), 1)] for x, y in poly]
+        # the box = the polygon's bounding box (whatever the client sent)
+        box = [min(p[0] for p in points), min(p[1] for p in points), max(p[0] for p in points), max(p[1] for p in points)]
+        if box[2] - box[0] < 3 or box[3] - box[1] < 3:
+            raise HTTPException(status_code=400, detail="The selected area is too small.")
     entry = {"box": box} if mode == "clean" else {"box": box, "mode": mode}
-    if shape == "ellipse":
-        entry["shape"] = "ellipse"
+    if shape != "rect":
+        entry["shape"] = shape
+    if points:
+        entry["points"] = points
     if mode in TEXT_MODES:
-        entry["lines"] = _text_lines(page_id, db, box)
+        entry["lines"] = _text_lines(page_id, db, box, points)
         if not entry["lines"]:
             raise HTTPException(status_code=422, detail="No text was found in that area - draw it over the letters, "
                                 "or use Redraw (AI) / Clean area for marks the OCR cannot read.")
     return _edit_cleanups(page_id, db, lambda cl: cl.append(entry), "cleanup_add", mode=None if mode == "clean" else mode,
-                          shape="ellipse" if shape == "ellipse" else None)
+                          shape=None if shape == "rect" else shape)
 
 
-def _text_lines(page_id: int, db: Session, box: list) -> list:
+def _text_lines(page_id: int, db: Session, box: list, points: list | None = None) -> list:
     """
     Text-line polygons for an "Erase text" area (image coordinates, 1 decimal): the page's saved OCR lines whose
-    centre lies in the area - any owner, a skipped bubble too (its letters are on the page) - or, when there are none,
-    what the OCR reads in the area now (text the page pass never saw).
+    centre lies in the area (in the polygon `points` when the area is one) - any owner, a skipped bubble too (its
+    letters are on the page) - or, when there are none, what the OCR reads in the area now (text the page pass never saw).
     """
     x1, x2 = sorted((box[0], box[2]))
     y1, y2 = sorted((box[1], box[3]))
+    contour = np.array(points, np.float32).reshape(-1, 1, 2) if points else None
 
     def inside(poly) -> bool:
         try:
@@ -777,6 +902,8 @@ def _text_lines(page_id: int, db: Session, box: list) -> list:
             cy = sum(float(p[1]) for p in poly) / len(poly)
         except (TypeError, ValueError, IndexError, ZeroDivisionError):
             return False
+        if contour is not None:
+            return cv2.pointPolygonTest(contour, (cx, cy), False) >= 0
         return x1 <= cx <= x2 and y1 <= cy <= y2
 
     def rounded(poly) -> list:
@@ -812,6 +939,124 @@ def remove_cleanups(page_id: int, all: bool = False, index: int | None = None, d
         else:
             cl.pop()
     return _edit_cleanups(page_id, db, change, "cleanup_clear" if all else "cleanup_undo", index=None if all else index)
+
+
+_SNAP_GRAY: dict = {}          # {(raw path, mtime): grey page} - only the last page; a user tries a few clicks in a row
+
+
+def _snap_gray(raw_path: str):
+    """The raw page in grey for snap_cut (cached for the next click on the same page)."""
+    key = (raw_path, os.path.getmtime(raw_path))
+    gray = _SNAP_GRAY.get(key)
+    if gray is None:
+        image = load_image_bgr(raw_path)
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+        _SNAP_GRAY.clear()
+        _SNAP_GRAY[key] = gray
+    return gray
+
+
+@router.get("/{page_id}/trim/snap")
+def snap_page_trim(page_id: int, y: float, reach: int | None = None, db: Session = Depends(get_db)):
+    """
+    Where "Crop page" would cut for a click on row y (services/page_trim.snap_cut) - read only. reach = how far the cut
+    may move, in image pixels (the editor sends ~16 screen pixels at its zoom). The editor shows this row as the line
+    before the user picks "Cut off everything above / below", then sends it with snap off.
+    -> {"y": the row to cut at, "clicked": y, "height": page rows}
+    """
+    from services.page_trim import snap_cut
+    page = db.query(Page).filter(Page.id == page_id).first()
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+    try:
+        gray = _snap_gray(page_paths(page)["raw"])
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Raw image not found")
+    except ImageLoadError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    clicked = int(round(max(0.0, min(float(y), gray.shape[0] - 1.0))))
+    return {"y": snap_cut(gray, clicked, reach), "clicked": clicked, "height": int(gray.shape[0])}
+
+
+@router.post("/{page_id}/trim")
+def set_page_trim(page_id: int, payload: dict = Body(...), db: Session = Depends(get_db)):
+    """
+    The editor's "Crop page" (services/page_trim.py): the part of the page that is not the comic (a scanlation notice
+    at the start / end of a chapter) is left out of the exports, not translated and not counted as work left.
+      {"side": "above" | "below", "y": row, "snap": true}   cut everything above / below row y (original image pixels);
+                                                            snap = move the cut into a plain band close by (gutter),
+                                                            optional "reach" (image px); the editor snaps first (GET
+                                                            trim/snap), shows that row and sends it with snap: false
+      {"side": "above" | "below", "y": null}                take that side's cut back
+      {"clear": true}                                       take both back
+    Nothing is cut in a file: the JSON gets "trim" {top, bottom}. Bubbles whose middle is in a cut-off part are skipped
+    ("trimmed"), the ones back in the page un-skipped, and the clean image is rebuilt when that changed a bubble.
+    manual_ops: "trim" {side, y} / "trim_clear" {side}. Allowed while the page is being translated (the translation
+    leaves bubbles skipped meanwhile alone), not during an OCR run of it.
+    -> {"trim": {...} | null, "y": the row used (after snapping) | null, "cut": [bubble ids], "back": [bubble ids]}
+    """
+    from services.page_trim import set_cut, apply_trim, snap_cut, trim_of
+    page = db.query(Page).filter(Page.id == page_id).first()
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+    paths = page_paths(page)
+    if not os.path.exists(paths["json"]):
+        raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
+    clear = bool(payload.get("clear"))
+    side = payload.get("side")
+    y = payload.get("y")
+    if not clear:
+        if side not in ("above", "below"):
+            raise HTTPException(status_code=400, detail="side must be 'above' or 'below' (or clear: true)")
+        if y is not None:
+            try:
+                y = float(y)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="y must be a number (a row of the page) or null")
+    try:
+        image = load_image_bgr(paths["raw"])
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Raw image not found")
+    except ImageLoadError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    height = image.shape[0]
+    if not clear and y is not None and payload.get("snap", True):
+        reach = payload.get("reach")
+        reach = int(reach) if isinstance(reach, (int, float)) and not isinstance(reach, bool) else None
+        y = snap_cut(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image, y, reach)
+    if not _claim(page_id):
+        raise HTTPException(status_code=409, detail="This page is being processed - wait for it to finish.")
+    try:
+        with page_json_lock(paths["json"]):
+            ocr_data = load_page_json(paths["json"])
+            if clear:
+                had = trim_of(ocr_data)
+                ocr_data.pop("trim", None)
+                trim = None
+                if had:
+                    record_manual_op(ocr_data, "trim_clear", side="both")
+            else:
+                before = trim_of(ocr_data) or {}
+                try:
+                    trim = set_cut(ocr_data, side, y, height)
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail=str(e))
+                if y is None:
+                    if ("top" if side == "above" else "bottom") in before:
+                        record_manual_op(ocr_data, "trim_clear", side=side)
+                else:
+                    record_manual_op(ocr_data, "trim", side=side, y=int(round(y)))
+            changed = apply_trim(ocr_data.get("bubbles", []), trim)
+            if changed["cut"] or changed["back"]:
+                REOCR_UNDO.pop(page_id, None)
+                try:
+                    reinpaint_from_json(paths, ocr_data)     # skipped bubbles keep their original pixels, as always
+                except Exception as e:                       # noqa: BLE001 - the cut itself is saved anyway
+                    print(f"[TRIM] page {page_id}: clean image not rebuilt: {type(e).__name__}: {e}")
+            write_page_json(paths["json"], ocr_data)
+    finally:
+        _release(page_id)
+    return {"trim": trim, "y": None if (clear or y is None) else int(round(y)), **changed}
 
 
 _SYNC_RUNNING: set[int] = set()
@@ -877,7 +1122,9 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
         if detect_rotation is None and "detect_rotation" in old_data:
             detect_rotation = bool(old_data["detect_rotation"])
 
-        run_progress.step("ocr", "waiting for the OCR to finish another page" if OCR_LOCK.locked() else "")
+        busy_ocr = OCR_LOCK.locked()
+        run_progress.step("ocr", "waiting for the OCR to finish another page" if busy_ocr else "",
+                          code="ocr_wait" if busy_ocr else None)
         with OCR_LOCK:   # never two PaddleOCR runs at once (sync /process vs background worker)
             run_progress.note("")
             ocr_result = process_image(image, protected, detect_rotation=detect_rotation)
@@ -889,20 +1136,42 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
 
         old_bubbles = old_data.get("bubbles", [])
         carried = carry_over(old_bubbles, ocr_result["bubbles"]) if old_bubbles else set()
+        if old_bubbles:          # typed-in bubbles (manual_text / own text) have no OCR lines: put them back
+            carried |= keep_typed_bubbles(old_bubbles, ocr_result["bubbles"])
+        # "Crop page" stays: the bubbles in the cut-off part are skipped again before anything is translated
+        from services.page_trim import trim_of, apply_trim
+        trim = trim_of(old_data)
+        if trim:
+            apply_trim(ocr_result["bubbles"], trim,
+                       box_of=lambda b: to_original_coords(b["box_coords"]) if "box_coords" in b else b.get("box"))
 
         # A translation failure (no internet / DNS, exhausted keys, API outage) must NOT throw away minutes of GPU
         # OCR work: keep the bubbles with empty translations, mark the page processed and report the error - the
         # editor shows "(no AI translation)" and Retranslate re-runs ONLY the translation later.
         translation_error = None
+        translation_error_info = None
         pending = False
         to_translate = [b for b in ocr_result["bubbles"] if b["bubble_id"] not in carried]
+        # No usable key yet (first start): the page is read and cleaned and its translation WAITS - like a prefetched
+        # page, translated when opened once a key is added - instead of ending in "no key could translate".
+        no_keys = False
+        if get_setting("translation_on", True) and translate:
+            from routers.system import translation_keys
+            no_keys = translation_keys()["usable_keys"] == 0
+            if no_keys:
+                translate = False
+                print(f"[PIPELINE] page {page_id}: no usable translation key - OCR only, translation waits")
         if get_setting("translation_on", True) and translate:
             sent = sum(1 for b in to_translate if not b.get("skip") and (b.get("text") or "").strip())
-            run_progress.step("translate", f"{sent} bubble(s)" if sent else "nothing new to translate")
+            run_progress.step("translate", f"{sent} bubble(s)" if sent else "nothing new to translate",
+                              code="bubbles" if sent else "nothing_new", n=sent)
             try:
                 translate_bubbles(to_translate, project_id=project_id, page_id=page.id, db=db)
             except Exception as e:
                 translation_error = f"{type(e).__name__}: {e}"
+                translation_error_info = _error_info(e)
+                # an editor reloaded meanwhile learns it from GET /status last_run (the answer went to the old page)
+                run_progress.outcome(error=translation_error_info or {"message": translation_error, "kind": None})
                 print(f"[PIPELINE] page {page_id}: translation FAILED, OCR result kept -> {translation_error}")
                 db.rollback()
                 for b in to_translate:
@@ -936,7 +1205,7 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
         os.makedirs(paths["out_dir"], exist_ok=True)
         save_ocr_json(paths["out_dir"], paths["file_base_name"], ocr_result, pending_translation=pending,
                       detect_rotation=detect_rotation, cleanups=cleanups, bubble_order=page_order,
-                      manual_ops=ops_holder["manual_ops"])
+                      manual_ops=ops_holder["manual_ops"], trim=trim)
         write_image(paths["image"], inpaint(image, mask, flats))
 
         page.status = "processed"
@@ -945,7 +1214,8 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
 
         skipped = sum(1 for b in ocr_result["bubbles"] if b.get("skip"))
         return {"page_id": page_id, "bubble_count": len(ocr_result["bubbles"]), "skipped": skipped,
-                "carried_over": len(carried), "translation_error": translation_error, "pending_translation": pending}
+                "carried_over": len(carried), "translation_error": translation_error,
+                "translation_error_info": translation_error_info, "pending_translation": pending, "no_keys": no_keys}
     except Exception as e:
         LAST_ERRORS[page_id] = f"{type(e).__name__}: {e}"
         db.rollback()
@@ -960,6 +1230,9 @@ def _run_page_pipeline(page_id: int, reocr: bool = False, translate: bool = True
 
 
 def _run_sync(page_id: int, **kwargs) -> dict:
+    busy = run_progress.running(page_id)            # a retranslation waiting for its answer (it does not claim)
+    if busy:
+        raise HTTPException(status_code=409, detail=BUSY_MESSAGES.get(busy, BUSY_MESSAGES["process"]))
     if not _claim(page_id):
         raise HTTPException(status_code=409, detail="This page is already being processed - wait for it to finish.")
     try:
@@ -1039,6 +1312,14 @@ def process_page_async(page_id: int, translate: bool = True, db: Session = Depen
     return {"message": "Already queued or running", "page_id": page_id, "status": page.status}
 
 
+def _page_lock(page_id: int, db: Session):
+    """page_json_lock of this page's JSON (services/page_export.py) - for code that reads the JSON in a helper."""
+    page = db.query(Page).filter(Page.id == page_id).first()
+    if not page:
+        raise HTTPException(status_code=404, detail="Page not found")
+    return page_json_lock(page_paths(page)["json"])
+
+
 def _edit_context(page_id: int, db: Session):
     page = db.query(Page).filter(Page.id == page_id).first()
     if not page:
@@ -1060,32 +1341,33 @@ def _run_bubble_edit(page_id: int, db: Session, operation, op: str | None = None
         raise HTTPException(status_code=409, detail="This page is being processed - wait for it to finish.")
     REOCR_UNDO.pop(page_id, None)                   # see REOCR_UNDO: only the edit right after a re-read can be undone
     try:
-        _, paths, ocr_data, protected = _edit_context(page_id, db)
-        try:
-            image = load_image_bgr(paths["raw"])
-        except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="Raw image not found")
-        except ImageLoadError as e:
-            raise HTTPException(status_code=422, detail=str(e))
-        try:
-            with OCR_LOCK, page_rotation(ocr_data.get("detect_rotation")):   # bubble re-reads follow the page's choice
-                result = operation(ocr_data, image, protected)
-        except bubble_edit.BubbleEditError as e:
-            raise HTTPException(status_code=e.status, detail=str(e))
-
-        reinpainted = False
-        try:
-            reinpainted = reinpaint_from_json(paths, ocr_data)
-        except Exception as e:
-            print(f"[REINPAINT] failed after bubble edit: {type(e).__name__}: {e}")
-        if op:
+        with _page_lock(page_id, db):           # read inside: a save / retranslation meanwhile is not overwritten
+            _, paths, ocr_data, protected = _edit_context(page_id, db)
             try:
-                detail = note(result) if note else {}
-            except Exception:                         # a missing key in the result must never fail the user's edit
-                detail = {}
-            record_manual_op(ocr_data, op, **detail)
-        write_page_json(paths["json"], ocr_data)
-        return {**result, "reinpainted": reinpainted}
+                image = load_image_bgr(paths["raw"])
+            except FileNotFoundError:
+                raise HTTPException(status_code=404, detail="Raw image not found")
+            except ImageLoadError as e:
+                raise HTTPException(status_code=422, detail=str(e))
+            try:
+                with OCR_LOCK, page_rotation(ocr_data.get("detect_rotation")):   # bubble re-reads follow the page's choice
+                    result = operation(ocr_data, image, protected)
+            except bubble_edit.BubbleEditError as e:
+                raise HTTPException(status_code=e.status, detail=str(e))
+
+            reinpainted = False
+            try:
+                reinpainted = reinpaint_from_json(paths, ocr_data)
+            except Exception as e:
+                print(f"[REINPAINT] failed after bubble edit: {type(e).__name__}: {e}")
+            if op:
+                try:
+                    detail = note(result) if note else {}
+                except Exception:                         # a missing key in the result must never fail the user's edit
+                    detail = {}
+                record_manual_op(ocr_data, op, **detail)
+            write_page_json(paths["json"], ocr_data)
+            return {**result, "reinpainted": reinpainted}
     finally:
         _release(page_id)
 
@@ -1161,25 +1443,27 @@ def reorder_bubbles(page_id: int, payload: dict, db: Session = Depends(get_db)):
                 pp = page_paths(p)
                 if p.status != "processed" or not os.path.exists(pp["json"]):
                     continue
-                data = load_page_json(pp["json"])
-                bubble_edit.reorder_bubbles(data, auto=mode)
-                if p.id == page.id:      # one click: counted once, on the page it was made from
-                    record_manual_op(data, "reorder", how=mode, scope=scope)
-                write_page_json(pp["json"], data)
+                with page_json_lock(pp["json"]):
+                    data = load_page_json(pp["json"])
+                    bubble_edit.reorder_bubbles(data, auto=mode)
+                    if p.id == page.id:      # one click: counted once, on the page it was made from
+                        record_manual_op(data, "reorder", how=mode, scope=scope)
+                    write_page_json(pp["json"], data)
                 done += 1
         return {"pages": done}
     paths = page_paths(page)
     if not os.path.exists(paths["json"]):
         raise HTTPException(status_code=404, detail="Page has not been OCR-processed yet")
-    ocr_data = load_page_json(paths["json"])
-    before = [b["bubble_id"] for b in ocr_data.get("bubbles", [])]
-    try:
-        order = bubble_edit.reorder_bubbles(ocr_data, payload.get("order"), payload.get("auto"))
-    except bubble_edit.BubbleEditError as e:
-        raise HTTPException(status_code=e.status, detail=str(e))
-    if [b["bubble_id"] for b in ocr_data.get("bubbles", [])] != before:
-        record_manual_op(ocr_data, "reorder", how="manual" if payload.get("order") else payload.get("auto"))
-    write_page_json(paths["json"], ocr_data)
+    with page_json_lock(paths["json"]):
+        ocr_data = load_page_json(paths["json"])
+        before = [b["bubble_id"] for b in ocr_data.get("bubbles", [])]
+        try:
+            order = bubble_edit.reorder_bubbles(ocr_data, payload.get("order"), payload.get("auto"))
+        except bubble_edit.BubbleEditError as e:
+            raise HTTPException(status_code=e.status, detail=str(e))
+        if [b["bubble_id"] for b in ocr_data.get("bubbles", [])] != before:
+            record_manual_op(ocr_data, "reorder", how="manual" if payload.get("order") else payload.get("auto"))
+        write_page_json(paths["json"], ocr_data)
     return {"order": order}
 
 
@@ -1188,7 +1472,11 @@ def add_bubble(page_id: int, payload: dict, db: Session = Depends(get_db)):
     """
     Add a bubble from a rectangle the user drew over text the OCR never saw: {"box": [x1, y1, x2, y2]} (image
     coordinates). With "text": "..." nothing is read - the bubble gets the text the user typed (drawn sound effects
-    the OCR cannot read; manual_ops "add_bubble_manual").
+    the OCR cannot read; manual_ops "add_bubble_manual"; "translate": false = the user chose to type the translation
+    without asking the AI, kept in the op as translate=False). With "own_text": "..." the bubble holds the user's own text
+    in the target language, nothing to read or translate (2026-11-22): "own_kind": "note" (default) = a translator's
+    note (manual_ops "add_note"), "target" = the translation of lettering the OCR could not read, typed straight in
+    the target language (manual_ops "add_own_text").
     """
     box = payload.get("box")
     if not (isinstance(box, (list, tuple)) and len(box) == 4):
@@ -1196,10 +1484,27 @@ def add_bubble(page_id: int, payload: dict, db: Session = Depends(get_db)):
     typed = payload.get("text")
     if typed is not None and not isinstance(typed, str):
         raise HTTPException(status_code=400, detail="text must be a string")
+    own = payload.get("own_text")
+    if own is not None and not isinstance(own, str):
+        raise HTTPException(status_code=400, detail="own_text must be a string")
+    own_kind = payload.get("own_kind") or "note"
+    if own is not None and own_kind not in bubble_edit.OWN_KINDS:
+        raise HTTPException(status_code=400, detail=f"own_kind must be one of {', '.join(bubble_edit.OWN_KINDS)}")
+    op = (("add_own_text" if own_kind == "target" else "add_note") if own is not None
+          else "add_bubble" if typed is None else "add_bubble_manual")
+    no_ai = typed is not None and own is None and payload.get("translate") is False
+
+    def note(r):
+        fields = {"bubble": r["bubble"]["bubble_id"]}
+        if no_ai:
+            fields["translate"] = False
+        return fields
+
     return _run_bubble_edit(page_id, db,
-                            lambda data, image, prot: bubble_edit.add_bubble(data, box, image, ocr_region, prot, manual_text=typed),
-                            op="add_bubble" if typed is None else "add_bubble_manual",
-                            note=lambda r: {"bubble": r["bubble"]["bubble_id"]})
+                            lambda data, image, prot: bubble_edit.add_bubble(data, box, image, ocr_region, prot,
+                                                                             manual_text=typed, own_text=own,
+                                                                             own_kind=own_kind),
+                            op=op, note=note)
 
 
 @router.post("/{page_id}/bubbles/{bubble_id}/merge")
@@ -1277,16 +1582,33 @@ def split_bubble(page_id: int, bubble_id: str, payload: dict, db: Session = Depe
                                     "translation_cut": "manual" if translations else r.get("method")})
 
 
+@router.post("/{page_id}/run/cancel")
+def cancel_page_run(page_id: int):
+    """
+    Stop waiting for the translation of the run going on for this page (a page run's translate step, or a page
+    retranslation): the key pool stops at its next check (within ~0.25 s, also in the middle of a request) and the run
+    goes on without it - a new page keeps its OCR result like after any translation failure. {"cancelled": false} =
+    no run of this page is going on (it already ended).
+    """
+    return {"cancelled": run_progress.cancel(page_id)}
+
+
 @router.get("/{page_id}/status")
 async def get_page_status(page_id: int, db: Session = Depends(get_db)):
-    """Lightweight polling endpoint - just the page's current status string."""
+    """
+    Lightweight polling endpoint - the page's current status string, the run going on now (`progress`) and, when none
+    goes on, how the last one ended in the last 10 minutes (`last_run`: {"kind", "ended", "ok", "error"?: {"message",
+    "kind", ...}, "cancelled", "bubble"?}) - an editor reloaded during a slow translation follows it and reports it.
+    """
     page = db.query(Page).filter(Page.id == page_id).first()
     if not page:
         raise HTTPException(status_code=404, detail="Page not found")
+    progress = run_progress.snapshot(page_id)
     return {
         "page_id": page_id,
         "status": page.status,
         "error": LAST_ERRORS.get(page_id) if page.status == "failed" else None,
         "raw_path": page_paths(page)["raw"],   # editor: "Show file" button on the failed-page screen
-        "progress": run_progress.snapshot(page_id),   # step / counter / elapsed of a run going on now, else None
+        "progress": progress,                  # step / counter / elapsed of a run going on now, else None
+        "last_run": None if progress else run_progress.last(page_id),
     }

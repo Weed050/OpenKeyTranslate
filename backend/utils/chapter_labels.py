@@ -88,6 +88,76 @@ def chapter_sort_key(label: str):
     return (1, 0, 0.0, (label or '').lower())
 
 
+# "vol2", "official_vol2", "Volume 3", "Tom 4", "v02", "Season 2": a volume / season folder, not the series' name
+_VOLUME = re.compile(r'(?<![a-z])(?:vol(?:ume)?|tom|v|season|s)[\s._\-]*\d+(?!\d)', re.IGNORECASE)
+_SEPARATORS = ' ._-'
+_GENERIC = {'official', 'ofcl', 'raw', 'raws', 'scan', 'scans', 'eng', 'en'}
+# library / system folders: the search for the series' name stops there (anything above is not about the comic)
+_LIBRARY = {'downloads', 'pobrane', 'desktop', 'pulpit', 'documents', 'dokumenty', 'pictures', 'obrazy', 'users',
+            'manga', 'mangas', 'comics', 'komiksy', 'webtoons', 'manhwa', 'scans', 'raw', 'raws', 'images'}
+
+
+def _without_chapter(name: str) -> str:
+    """'Eternally_Regressing_Knight_Chapter_10' -> 'Eternally_Regressing_Knight'; a pure chapter name -> ''."""
+    m = _KEYWORD_NUM.search(name)
+    if m:
+        name = name[:m.start()] + name[m.end():]
+    elif _ONLY_NUM.fullmatch(name.strip()):
+        return ''
+    return name.strip(_SEPARATORS)
+
+
+def suggest_project_names(path: str, is_chapter: bool) -> list[dict]:
+    """
+    Project names for a picked scans folder, best first: [{"name", "why"}], why = "series" | "series_volume" |
+    "volume" | "folder" | "chapter".
+
+    Why: the new-project form used the picked folder's own name - a single chapter picked straight from a scraped
+    library ("E:/manga_scraped/Give My Regards to Black Jack/official_vol2/chapter8") became a project "chapter8",
+    although the import itself rightly made it one chapter (22.11.2026). `is_chapter` = the folder holds the pages
+    itself (scan_source: it is a chapter), so its name is a chapter, not a series. Volume / season folders
+    ("official_vol2") are kept as an option and joined to the series name, as the user did by hand before
+    ("Give My Regards to Black Jack_vol1_ofcl").
+    """
+    parts = [p for p in os.path.normpath(path).replace(os.sep, '/').replace('\\', '/').split('/')
+             if p and not p.endswith(':')]
+    if not parts:
+        return []
+    out: list[dict] = []
+
+    def add(name: str, why: str) -> None:
+        name = sanitize_label((name or '').strip(_SEPARATORS), default='')
+        if name and name.lower() not in {o["name"].lower() for o in out}:
+            out.append({"name": name, "why": why})
+
+    last = parts[-1]
+    own = _without_chapter(last) if is_chapter else ''
+    if len(own) > 3:
+        add(own, "series")                              # "Eternally_Regressing_Knight_Chapter_10" picked alone
+    series = volume = ''
+    for name in reversed((parts[:-1] if is_chapter else parts)[-3:]):    # farther up: a library folder
+        if name.lower() in _LIBRARY:
+            break                                       # "Downloads", "manga": no series name above a library
+        rest = _without_chapter(name)
+        if not rest:
+            continue                                    # "chapter8", "013": a chapter of something higher up
+        if _VOLUME.search(rest):
+            volume = volume or rest
+            core = _VOLUME.sub('', rest).strip(_SEPARATORS)
+            if len(core) > 3 and core.lower() not in _GENERIC:
+                series = core                           # "Bleach vol 2" -> "Bleach"
+                break
+            continue                                    # "official_vol2": the series is the folder above
+        series = rest
+        break
+    add(series, "series")
+    if series and volume and series.lower() not in volume.lower():
+        add(f"{series}_{volume}", "series_volume")    # "official_vol2" says nothing alone; "One Piece Vol 3" does
+    add(volume, "volume")
+    add(last, "chapter" if is_chapter else "folder")
+    return out
+
+
 def sha1_of_file(path: str, chunk: int = 1 << 20) -> str:
     h = hashlib.sha1()
     with open(path, 'rb') as f:

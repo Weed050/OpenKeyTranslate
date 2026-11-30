@@ -11,8 +11,10 @@ import { state, el, showToast, escapeHtml, groupByChapter, compareChapterNames }
 import { openImportDialog } from "./import-dialog.js";
 import { openReplaceDialog } from "./replace-dialog.js";
 import { askOk, notify } from "./dialogs.js";
+import { openProjectMenu, PROJECTS_CHANGED } from "./project-menu.js";
 import { PAGE_BADGES, activeGroups, countGroups, doneScore, groupLabel, reviewedCount, shownStage, stageBarHtml,
          stageChipsHtml, stageGroup, stageTip, trackExported, setTrackExported } from "./stages.js";
+import { _, _n, _h, locale } from "./lang.js";
 
 const VIEW_STORAGE_KEY = "okt-chapter-view";   // "grid" | "list"
 const SORT_STORAGE_KEY = "okt-chapter-sort";   // {"field": number | progress | reviewed | updated | name, "dir": asc | desc}
@@ -26,12 +28,12 @@ const groupOf = (p) => stageGroup(p.stage || p.status, p.layout) || "excluded";
 /** "5 min ago", "yesterday", "3 days ago", else the date. */
 function relativeTime(epochSeconds) {
     const s = Date.now() / 1000 - epochSeconds;
-    if (s < 90) return "just now";
-    if (s < 3600) return `${Math.round(s / 60)} min ago`;
-    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-    if (s < 2 * 86400) return "yesterday";
-    if (s < 14 * 86400) return `${Math.round(s / 86400)} days ago`;
-    return new Date(epochSeconds * 1000).toLocaleDateString();
+    if (s < 90) return _("just now");
+    if (s < 3600) return _n(Math.round(s / 60), "{n} min ago", "{n} min ago");
+    if (s < 86400) return _n(Math.round(s / 3600), "{n} h ago", "{n} h ago");
+    if (s < 2 * 86400) return _("yesterday");
+    if (s < 14 * 86400) return _n(Math.round(s / 86400), "{n} day ago", "{n} days ago");
+    return new Date(epochSeconds * 1000).toLocaleDateString(locale());
 }
 
 /** Stage groups the user hid with the status filter / legend. */
@@ -55,24 +57,55 @@ function setExclusive(on) {
 }
 
 /** Shown when the URL has ?project= but no ?page= yet - lets the user pick one. */
+/**
+ * The project's name as the page's title (the heading said only "Pages" - with several projects open in turn it was
+ * not clear which one this is, 22.11.2026). A plain heading, so the name can be selected and copied.
+ */
+let titleProject = null;                       // the project shown in the title (its "..." menu acts on it)
+
+async function showProjectTitle(force = false) {
+    const title = document.getElementById("pagePickerTitle");
+    if (!title || (!force && title.dataset.project === String(state.projectId))) return;
+    try {
+        const project = (await api.projects.list()).find((p) => String(p.id) === String(state.projectId));
+        if (!project) return;
+        titleProject = project;
+        title.textContent = project.name;
+        title.title = project.workspace_path || "";
+        title.dataset.project = String(state.projectId);
+        document.title = `${project.name} - OpenKeyTranslate`;
+        document.getElementById("pagePickerMore")?.classList.remove("hidden");
+    } catch { /* the list below reports a backend that does not answer */ }
+}
+
+// "..." next to the name = the same menu as in the sidebar (rename / archive / open folder / delete), 22.11.2026
+document.getElementById("pagePickerMore")?.addEventListener("click", (e) => {
+    if (titleProject) openProjectMenu(e.currentTarget, titleProject);
+});
+window.addEventListener(PROJECTS_CHANGED, (e) => {
+    // renamed / archived: the title and the menu's project again (deleted: js/nav.js leaves the page)
+    if (String(e.detail?.id) === String(state.projectId) && !e.detail?.deleted) showProjectTitle(true);
+});
+
 export async function showPagePicker() {
     el.editorLayout.classList.add("hidden");
     el.processPrompt.classList.add("hidden");
     el.pagePicker.classList.remove("hidden");
-    el.pagePickerBody.innerHTML = `<p class="text-muted">Loading pages...</p>`;
+    el.pagePickerBody.innerHTML = `<p class="text-muted">${_h("Loading pages...")}</p>`;
 
+    showProjectTitle();
     const includeExcluded = document.getElementById("showExcludedCheckbox")?.checked || false;
 
     let pages;
     try {
         pages = await api.pages.listByProject(state.projectId, includeExcluded);
     } catch (e) {
-        el.pagePickerBody.innerHTML = `<p class="text-muted">Couldn't load pages: ${escapeHtml(e.message)}</p>`;
+        el.pagePickerBody.innerHTML = `<p class="text-muted">${_h("Couldn't load pages: {error}", { error: escapeHtml(e.message) })}</p>`;
         return;
     }
 
     if (!pages.length) {
-        el.pagePickerBody.innerHTML = `<p class="text-muted">No pages found for this project yet - import scans from the Dashboard.</p>`;
+        el.pagePickerBody.innerHTML = `<p class="text-muted">${_h("No pages found for this project yet - import scans from the Dashboard.")}</p>`;
         return;
     }
 
@@ -122,18 +155,18 @@ function chapterCard(chapter, chapterPages, index) {
     summary.innerHTML = `
         <span class="chapter-title">
             <span class="chapter-head-row">
-                ${fullyDone ? '<span class="chapter-done-check" title="The translation of every page is reviewed">&#10003;</span>' : ""}
+                ${fullyDone ? `<span class="chapter-done-check" title="${_h("The translation of every page is reviewed")}">&#10003;</span>` : ""}
                 <span class="chapter-name">${escapeHtml(chapter)}</span>
-                ${updated ? `<span class="chapter-updated" title="Last change on a page of this chapter">${escapeHtml(relativeTime(updated))}</span>` : ""}
+                ${updated ? `<span class="chapter-updated" title="${_h("Last change on a page of this chapter")}">${escapeHtml(relativeTime(updated))}</span>` : ""}
             </span>
             <span class="chapter-progress" title="${escapeHtml(stageTip(counts))}">
                 <span class="stage-bar chapter-bar">${stageBarHtml(counts)}</span>
-                <span class="chapter-count">${doneCount}/${live.length} reviewed</span>
+                <span class="chapter-count">${_h("{done}/{total} reviewed", { done: doneCount, total: live.length })}</span>
             </span>
             <span class="stage-chips">${stageChipsHtml(counts, escapeHtml)}</span>
         </span>
-        <input type="checkbox" class="chapter-select" data-chapter-id="${chapterId}" data-chapter-name="${escapeHtml(chapter)}" title="Select (bulk delete, export)">
-        <button class="copy-btn danger chapter-delete-btn" title="Delete this chapter and its pages">Delete</button>
+        <input type="checkbox" class="chapter-select" data-chapter-id="${chapterId}" data-chapter-name="${escapeHtml(chapter)}" title="${_h("Select (bulk delete, export)")}">
+        <button class="copy-btn danger chapter-delete-btn" title="${_h("Delete this chapter and its pages")}">${_h("Delete")}</button>
     `;
     details.appendChild(summary);
 
@@ -151,12 +184,12 @@ function chapterCard(chapter, chapterPages, index) {
     summary.querySelector(".chapter-select").addEventListener("click", (e) => e.stopPropagation()); // don't toggle <details>
     summary.querySelector(".chapter-delete-btn").addEventListener("click", async (event) => {
         event.preventDefault();
-        if (!(await askOk(`Delete chapter "${chapter}"? Removes its pages and files on disk. Cannot undo.`, { ok: "Delete", danger: true }))) return;
+        if (!(await askOk(_("Delete chapter \"{name}\"? Removes its pages and files on disk. Cannot undo.", { name: chapter }), { ok: _("Delete"), danger: true }))) return;
         try {
             await api.projects.deleteChapter(chapterId);
             await showPagePicker();
         } catch (err) {
-            notify(`Delete failed: ${err.message}`);
+            notify(_("Delete failed: {error}", { error: err.message }));
         }
     });
     return details;
@@ -186,37 +219,40 @@ function pageTile(p) {
     const stage = shownStage(p.stage || p.status, p.layout);
     const [label, what] = PAGE_BADGES[stage] || [stage, ""];
     const lines = [p.file_name, what];
-    if (p.bubbles) lines.push(`${p.translated ?? p.bubbles}/${p.bubbles} bubbles translated, ${p.reviewed}/${p.bubbles} reviewed`);
-    if (p.page_accepted) lines.push(`${p.page_accepted} of them accepted with the whole page`);
-    if (p.layout) lines.push("Bubbles / layout checked");
+    if (p.bubbles) {
+        lines.push(_("{translated}/{n} bubbles translated, {reviewed}/{n} reviewed",
+            { translated: p.translated ?? p.bubbles, reviewed: p.reviewed, n: p.bubbles }));
+    }
+    if (p.page_accepted) lines.push(_n(p.page_accepted, "{n} of them accepted with the whole page", "{n} of them accepted with the whole page"));
+    if (p.layout) lines.push(_("Bubbles / layout checked"));
     const outdated = trackExported() && p.export === "outdated";
-    if (outdated) lines.push("Changed after the last export");
+    if (outdated) lines.push(_("Changed after the last export"));
     // exported before the review: the stage stays (Translated (AI) ...), the tile says it was exported
     const draftExported = trackExported() && p.export === "current" && !["reviewed", "checked", "exported"].includes(stage);
-    if (draftExported) lines.push("Exported before the review - with the AI text as it was");
+    if (draftExported) lines.push(_("Exported before the review - with the AI text as it was"));
     link.title = p.error ? `${p.file_name}\n${p.error}` : lines.filter(Boolean).join("\n");
     const progress = stage === "translated" && p.reviewed ? ` ${p.reviewed}/${p.bubbles}` : "";   // review in progress
     const layoutMark = p.layout && stage !== "checked" && stage !== "exported"
-        ? '<span class="layout-mark" title="Bubbles / layout checked (the translation is not reviewed yet)">&#9638;</span>' : "";
+        ? `<span class="layout-mark" title="${_h("Bubbles / layout checked (the translation is not reviewed yet)")}">&#9638;</span>` : "";
     link.innerHTML = `
         <span class="page-name">${escapeHtml(p.file_name)}</span>
         ${layoutMark}
-        <span class="badge stage-badge" data-status="${escapeHtml(stage)}">${escapeHtml(label)}${progress}${outdated ? " &middot; export old" : ""}${draftExported ? " &middot; exported" : ""}</span>
+        <span class="badge stage-badge" data-status="${escapeHtml(stage)}">${escapeHtml(label)}${progress}${outdated ? ` &middot; ${_h("export old")}` : ""}${draftExported ? ` &middot; ${_h("exported")}` : ""}</span>
     `;
     row.appendChild(link);
 
     if (p.status === "excluded") {
         const restoreBtn = document.createElement("button");
         restoreBtn.className = "copy-btn";
-        restoreBtn.textContent = "Restore";
-        restoreBtn.title = "Bring this page back into the list";
+        restoreBtn.textContent = _("Restore");
+        restoreBtn.title = _("Bring this page back into the list");
         restoreBtn.addEventListener("click", async (e) => {
             e.preventDefault();
             try {
                 await api.pages.restore(p.page_id);
                 await showPagePicker();
             } catch (err) {
-                notify(`Restore failed: ${err.message}`);
+                notify(_("Restore failed: {error}", { error: err.message }));
             }
         });
         row.appendChild(restoreBtn);
@@ -249,7 +285,7 @@ function bindToolbar(byChapter) {
 
 function applyView(mode) {
     el.pagePickerBody.classList.toggle("as-list", mode === "list");
-    document.getElementById("chapterViewBtn").textContent = `Layout: ${mode}`;
+    document.getElementById("chapterViewBtn").textContent = mode === "list" ? _("Layout: list") : _("Layout: grid");
     localStorage.setItem(VIEW_STORAGE_KEY, mode);
 }
 
@@ -289,7 +325,7 @@ function applySort({ field, dir }) {
     document.getElementById("chapterSortSelect").value = field;
     const btn = document.getElementById("chapterSortDir");
     btn.textContent = dir === "asc" ? "↑" : "↓";
-    btn.title = `${dir === "asc" ? "Ascending" : "Descending"} - click to reverse`;
+    btn.title = dir === "asc" ? _("Ascending - click to reverse") : _("Descending - click to reverse");
     const { key } = SORT_FIELDS[field];
     const sign = dir === "asc" ? 1 : -1;
     const cmp = (a, b) => {
@@ -317,10 +353,10 @@ function renderLegend(counts) {
     const hidden = hiddenGroups();
     legend.innerHTML = activeGroups().map((g) => `
         <button type="button" class="stage-legend-item${hidden.has(g.id) ? " off" : ""}" data-group="${g.id}"
-                aria-pressed="${!hidden.has(g.id)}" title="${escapeHtml(g.tip)}&#10;&#10;Click: only these pages (again: all). Ctrl / Shift + click: add / remove.">
+                aria-pressed="${!hidden.has(g.id)}" title="${escapeHtml(g.tip)}&#10;&#10;${_h("Click: only these pages (again: all). Ctrl / Shift + click: add / remove.")}">
             <i class="dot stage-${g.id}"></i><span>${escapeHtml(g.label)}</span><b>${counts[g.id]}</b>
         </button>`).join("")
-        + `<button type="button" class="help-chip stage-legend-help" title="What do the stages mean? (Help)">?</button>`;
+        + `<button type="button" class="help-chip stage-legend-help" title="${_h("What do the stages mean? (Help)")}">?</button>`;
     legend.querySelectorAll(".stage-legend-item").forEach((b) => b.addEventListener("click", (e) => {
         const id = b.dataset.group;
         const all = activeGroups().map((g) => g.id);
@@ -349,21 +385,21 @@ function renderStageFilter() {
     const counts = countGroups(lastPages.filter((p) => p.status !== "excluded"));
     renderLegend(counts);
     menu.innerHTML = `
-        <div class="stage-filter-head">Show pages that are</div>
+        <div class="stage-filter-head">${_h("Show pages that are")}</div>
         ${activeGroups().map((g) => `
             <label class="checkbox-label" title="${escapeHtml(g.tip)}">
                 <input type="checkbox" data-group="${g.id}" ${hidden.has(g.id) ? "" : "checked"}>
                 <i class="dot stage-${g.id}"></i> ${escapeHtml(g.label)} <span class="text-muted">${counts[g.id]}</span>
             </label>`).join("")}
         <div class="stage-filter-actions">
-            <button type="button" data-act="all">All</button>
-            <button type="button" data-act="work" title="Everything whose translation still needs you: OCR done, partly translated, translated by the AI">Still to review</button>
-            <button type="button" data-act="layout" title="Translation reviewed, bubbles / lettering not checked yet">Layout to check</button>
+            <button type="button" data-act="all">${_h("All")}</button>
+            <button type="button" data-act="work" title="${_h("Everything whose translation still needs you: OCR done, partly translated, translated by the AI")}">${_h("Still to review")}</button>
+            <button type="button" data-act="layout" title="${_h("Translation reviewed, bubbles / lettering not checked yet")}">${_h("Layout to check")}</button>
         </div>
         <hr>
-        <label class="checkbox-label" title="An export can go to any folder or a ZIP; off = an exported page counts as reviewed">
-            <input type="checkbox" data-act="track" ${trackExported() ? "checked" : ""}> Show &ldquo;Exported&rdquo; as a stage</label>
-        <button type="button" data-act="first" class="primary" title="Open the first page (in chapter order) that the filter shows">Open first matching page</button>`;
+        <label class="checkbox-label" title="${_h("An export can go to any folder or a ZIP; off = an exported page counts as reviewed")}">
+            <input type="checkbox" data-act="track" ${trackExported() ? "checked" : ""}> ${_h("Show “Exported” as a stage")}</label>
+        <button type="button" data-act="first" class="primary" title="${_h("Open the first page (in chapter order) that the filter shows")}">${_h("Open first matching page")}</button>`;
     menu.querySelectorAll("input[data-group]").forEach((box) => box.addEventListener("change", () => {
         const set = hiddenGroups();
         if (box.checked) set.delete(box.dataset.group); else set.add(box.dataset.group);
@@ -426,8 +462,10 @@ function applyFilters() {
         el.pagePickerBody.before(note);
     }
     const which = hidden.size ? activeGroups().filter((g) => !hidden.has(g.id)).map((g) => groupLabel(g.id)).join(", ") : "";
-    note.textContent = filtering
-        ? `Filter on${which ? ` (${which})` : ""}: ${shown} page(s) shown. The chapter bars still count every page.` : "";
+    const shownText = _n(shown, "{n} page shown", "{n} pages shown");
+    note.textContent = !filtering ? ""
+        : which ? _("Filter on ({stages}): {shown}. The chapter bars still count every page.", { stages: which, shown: shownText })
+        : _("Filter on: {shown}. The chapter bars still count every page.", { shown: shownText });
 }
 
 function pagesInOrder(pages) {
@@ -441,7 +479,7 @@ function openFirstMatching() {
     const hidden = hiddenGroups();
     const next = pagesInOrder(lastPages).find((p) => p.status !== "excluded" && pageMatches(p, currentQuery(), hidden));
     if (!next) {
-        notify("No page matches the filter.");
+        notify(_("No page matches the filter."));
         return;
     }
     window.location.href = `editor.html?project=${state.projectId}&page=${next.page_id}`;
@@ -452,12 +490,12 @@ async function goToNextUnprocessed() {
     try {
         pages = await api.pages.listByProject(state.projectId);
     } catch (e) {
-        notify(`Couldn't load pages: ${e.message}`);
+        notify(_("Couldn't load pages: {error}", { error: e.message }));
         return;
     }
     const next = pagesInOrder(pages).find((p) => p.status === "pending" || p.status === "failed");
     if (!next) {
-        notify("No unprocessed pages left in this project.");
+        notify(_("No unprocessed pages left in this project."));
         return;
     }
     window.location.href = `editor.html?project=${state.projectId}&page=${next.page_id}`;
@@ -470,7 +508,7 @@ function setupBulkDelete(byChapter) {
     const boxes = () => [...el.pagePickerBody.querySelectorAll("input.chapter-select")];
     const refresh = () => {
         const n = boxes().filter((b) => b.checked).length;
-        btn.textContent = n ? `Delete selected (${n})` : "Delete selected";
+        btn.textContent = n ? _("Delete selected ({n})", { n }) : _("Delete selected");
         btn.disabled = n === 0;
     };
     boxes().forEach((b) => b.addEventListener("change", refresh));
@@ -482,15 +520,16 @@ function setupBulkDelete(byChapter) {
         const lines = chosen.map((b) => {
             const pages = byChapter.get(b.dataset.chapterName) || [];
             const done = pages.filter((p) => p.status === "processed").length;
-            return `- ${b.dataset.chapterName}: ${pages.length} pages, ${done} processed`;
+            return `- ${b.dataset.chapterName}: ${_n(pages.length, "{n} page", "{n} pages")}, ${_n(done, "{n} processed", "{n} processed")}`;
         });
-        if (!(await askOk(`Delete ${chosen.length} chapter(s)?\n\n${lines.join("\n")}\n\nRemoves their pages and files on disk (raw + processed). Corrections and glossary stay. Cannot undo.`, { ok: "Delete", danger: true }))) return;
+        const question = _n(chosen.length, "Delete {n} chapter?", "Delete {n} chapters?");
+        if (!(await askOk(`${question}\n\n${lines.join("\n")}\n\n${_("Removes their pages and files on disk (raw + processed). Corrections and glossary stay. Cannot undo.")}`, { ok: _("Delete"), danger: true }))) return;
         try {
             const result = await api.projects.deleteChapters(chosen.map((b) => parseInt(b.dataset.chapterId, 10)));
             showToast(result.message, 3000);
             await showPagePicker();
         } catch (err) {
-            notify(`Delete failed: ${err.message}`);
+            notify(_("Delete failed: {error}", { error: err.message }));
         }
     };
 }
@@ -525,41 +564,41 @@ function askExportOptions(label, pages) {
         const radio = (name, value, text, checked, title = "") =>
             `<label class="checkbox-label" title="${title}"><input type="radio" name="${name}" value="${value}" ${checked ? "checked" : ""}> ${text}</label>`;
         dlg.innerHTML = `
-            <h2 style="margin:0;">Export pages - ${escapeHtml(label)}</h2>
+            <h2 style="margin:0;">${_h("Export pages - {what}", { what: escapeHtml(label) })}</h2>
             <div class="export-grid">
-                <span class="text-muted">Pages</span>
+                <span class="text-muted">${_h("Pages")}</span>
                 <div class="export-options">
-                    ${radio("which", "reviewed", `Reviewed by you only (${done})`, prefs.onlyReviewed, "Pages whose translation you reviewed: every bubble accepted or edited")}
-                    ${radio("which", "all", `Also AI drafts (+${drafts} not reviewed)`, !prefs.onlyReviewed, "Pages with bubbles you have not looked at yet - the AI text goes out unchecked")}
-                    <span class="export-warn hidden" id="exportWarn">${drafts} page(s) contain AI text nobody has reviewed yet.</span>
+                    ${radio("which", "reviewed", _h("Reviewed by you only ({n})", { n: done }), prefs.onlyReviewed, _h("Pages whose translation you reviewed: every bubble accepted or edited"))}
+                    ${radio("which", "all", _h("Also AI drafts (+{n} not reviewed)", { n: drafts }), !prefs.onlyReviewed, _h("Pages with bubbles you have not looked at yet - the AI text goes out unchecked"))}
+                    <span class="export-warn hidden" id="exportWarn">${escapeHtml(_n(drafts, "{n} page contains AI text nobody has reviewed yet.", "{n} pages contain AI text nobody has reviewed yet."))}</span>
                 </div>
-                <span class="text-muted">What</span>
+                <span class="text-muted">${_h("What")}</span>
                 <div class="export-options">
-                    ${radio("content", "translated", "With the translation", prefs.content === "translated")}
-                    ${radio("content", "clean", "Clean (text erased)", prefs.content === "clean", "For lettering in another program")}
-                    ${radio("content", "both", "Both (clean copies get _clean)", prefs.content === "both")}
+                    ${radio("content", "translated", _h("With the translation"), prefs.content === "translated")}
+                    ${radio("content", "clean", _h("Clean (text erased)"), prefs.content === "clean", _h("For lettering in another program"))}
+                    ${radio("content", "both", _h("Both (clean copies get _clean)"), prefs.content === "both")}
                 </div>
-                <span class="text-muted">Format</span>
+                <span class="text-muted">${_h("Format")}</span>
                 <div class="export-options">
-                    ${radio("format", "png", "PNG (lossless)", prefs.format === "png")}
-                    ${radio("format", "jpg", "JPG, quality", prefs.format === "jpg")}
+                    ${radio("format", "png", _h("PNG (lossless)"), prefs.format === "png")}
+                    ${radio("format", "jpg", _h("JPG, quality"), prefs.format === "jpg")}
                     <input type="number" id="exportQuality" min="50" max="100" value="${prefs.quality}" style="width:70px;">
                 </div>
-                <span class="text-muted">Where</span>
+                <span class="text-muted">${_h("Where")}</span>
                 <div class="export-options">
-                    ${radio("where", "project", "Project folder &rsaquo; exported", true, "Next to raw and processed - one sub-folder per chapter")}
-                    ${radio("where", "custom", "Another folder...", false)}
+                    ${radio("where", "project", _h("Project folder › exported"), true, _h("Next to raw and processed - one sub-folder per chapter"))}
+                    ${radio("where", "custom", _h("Another folder..."), false)}
                     <span class="text-mono text-muted" id="exportPath"></span>
                 </div>
                 <span></span>
                 <div class="export-options">
-                    <label class="checkbox-label"><input type="checkbox" id="exportZip" ${prefs.zip ? "checked" : ""}> Pack into one ZIP file</label>
-                    <label class="checkbox-label" title="Otherwise pages without any translation are left out"><input type="checkbox" id="exportUntranslated" ${prefs.includeUntranslated ? "checked" : ""}> Also pages without a translation (clean)</label>
+                    <label class="checkbox-label"><input type="checkbox" id="exportZip" ${prefs.zip ? "checked" : ""}> ${_h("Pack into one ZIP file")}</label>
+                    <label class="checkbox-label" title="${_h("Otherwise pages without any translation are left out")}"><input type="checkbox" id="exportUntranslated" ${prefs.includeUntranslated ? "checked" : ""}> ${_h("Also pages without a translation (clean)")}</label>
                 </div>
             </div>
             <div class="import-footer">
-                <button data-act="cancel">Cancel</button>
-                <button class="primary" data-act="ok">Export</button>
+                <button data-act="cancel">${_h("Cancel")}</button>
+                <button class="primary" data-act="ok">${_h("Export")}</button>
             </div>`;
         document.body.appendChild(dlg);
         let answer = null;
@@ -573,7 +612,7 @@ function askExportOptions(label, pages) {
             try {
                 customPath = (await api.projects.selectFolder()).path || "";
             } catch (e) {
-                notify(`Couldn't open the folder dialog: ${e.message}`);
+                notify(_("Couldn't open the folder dialog: {error}", { error: e.message }));
             }
             if (!customPath) dlg.querySelector('input[name="where"][value="project"]').checked = true;
             dlg.querySelector("#exportPath").textContent = customPath;
@@ -588,9 +627,9 @@ function askExportOptions(label, pages) {
                 onlyReviewed: value("which") === "reviewed",
             };
             if (!opts.onlyReviewed && drafts && opts.content !== "clean"
-                && !(await askOk(`${drafts} page(s) have bubbles you have not reviewed - their AI text is exported as it is.
-
-Export them anyway?`, { ok: "Export anyway" }))) return;
+                && !(await askOk(_n(drafts, "{n} page has bubbles you have not reviewed - their AI text is exported as it is.\n\nExport them anyway?",
+                    "{n} pages have bubbles you have not reviewed - their AI text is exported as it is.\n\nExport them anyway?"),
+                { ok: _("Export anyway") }))) return;
             try { localStorage.setItem(EXPORT_KEY, JSON.stringify(opts)); } catch { /* ignore */ }
             answer = { ...opts, path: value("where") === "custom" ? customPath : "" };
             dlg.close();
@@ -603,7 +642,8 @@ Export them anyway?`, { ok: "Export anyway" }))) return;
 async function exportTranslatedPages() {
     const btn = document.getElementById("exportPagesBtn");
     const chapterIds = [...el.pagePickerBody.querySelectorAll("input.chapter-select:checked")].map((b) => parseInt(b.dataset.chapterId, 10));
-    const label = chapterIds.length ? `${chapterIds.length} selected chapter(s)` : "all chapters";
+    const label = chapterIds.length
+        ? _n(chapterIds.length, "{n} selected chapter", "{n} selected chapters") : _("all chapters");
     const inScope = lastPages.filter((p) => p.status === "processed" && (!chapterIds.length || chapterIds.includes(p.chapter_id)));
     const opts = await askExportOptions(label, inScope);
     if (!opts) return;
@@ -618,20 +658,20 @@ async function exportTranslatedPages() {
         for (;;) {
             const job = await api.system.job(job_id);
             if (job.state === "running") {
-                btn.textContent = `Exporting ${job.done_bytes}/${job.total_bytes || "?"}`;
+                btn.textContent = _("Exporting {done}/{total}", { done: job.done_bytes, total: job.total_bytes || "?" });
                 await new Promise((r) => setTimeout(r, 600));
                 continue;
             }
             if (job.state === "done") {
                 const where = job.result?.path;
-                showToast(job.message, 8000, where ? { label: "Open", run: () => api.system.openPath(where).catch((e) => notify(e.message)) } : null);
+                showToast(job.message, 8000, where ? { label: _("Open"), run: () => api.system.openPath(where).catch((e) => notify(e.message)) } : null);
                 if (trackExported()) showPagePicker();          // the pages just exported change stage
             }
-            else notify(`Export failed: ${job.message}`);
+            else notify(_("Export failed: {error}", { error: job.message }));
             break;
         }
     } catch (e) {
-        notify(`Export failed: ${e.message}`);
+        notify(_("Export failed: {error}", { error: e.message }));
     } finally {
         btn.disabled = false;
         btn.textContent = original;
@@ -644,24 +684,24 @@ async function rescanFolders() {
     const btn = document.getElementById("rescanBtn");
     btn.disabled = true;
     const original = btn.textContent;
-    btn.textContent = "Scanning...";
+    btn.textContent = _("Scanning...");
     try {
         const r = await api.projects.rescan(state.projectId);
         const section = (title, lines) => (lines.length ? `${title}\n${lines.map((l) => "  - " + l).join("\n")}\n\n` : "");
-        const text = section("ADDED / REGISTERED", r.added) + section("REMOVED (folder gone)", r.removed)
-            + section("STATUS FIXED", r.fixed) + section("WARNINGS (nothing was deleted)", r.warnings);
+        const text = section(_("ADDED / REGISTERED"), r.added) + section(_("REMOVED (folder gone)"), r.removed)
+            + section(_("STATUS FIXED"), r.fixed) + section(_("WARNINGS (nothing was deleted)"), r.warnings);
         const dlg = document.createElement("dialog");
         dlg.className = "import-dialog";
-        dlg.innerHTML = `<h2>Rescan folders</h2><p class="text-muted">${escapeHtml(r.message)}</p>
-            <pre class="rescan-report text-mono">${escapeHtml(text || "Disk and database agree - nothing to do.")}</pre>
-            <div class="import-footer"><button class="primary">OK</button></div>`;
+        dlg.innerHTML = `<h2>${_h("Rescan folders")}</h2><p class="text-muted">${escapeHtml(r.message)}</p>
+            <pre class="rescan-report text-mono">${escapeHtml(text || _("Disk and database agree - nothing to do."))}</pre>
+            <div class="import-footer"><button class="primary">${_h("OK")}</button></div>`;
         dlg.querySelector("button").addEventListener("click", () => dlg.close());
         dlg.addEventListener("close", () => dlg.remove());
         document.body.appendChild(dlg);
         dlg.showModal();
         await showPagePicker();
     } catch (e) {
-        notify(`Rescan failed: ${e.message}`);
+        notify(_("Rescan failed: {error}", { error: e.message }));
     } finally {
         btn.disabled = false;
         btn.textContent = original;

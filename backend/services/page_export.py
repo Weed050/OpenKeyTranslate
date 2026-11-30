@@ -14,16 +14,36 @@ be exactly one place that defines it.
 import json
 import os
 import tempfile
+import threading
 from datetime import datetime, timezone
 
 from core.config import SCALE, TEXT_THRESHOLD
 
 OCR_DEBUG_MAX = 400          # entries per list in a page's ocr_debug (a junk-heavy page must not bloat the JSON)
 
+_JSON_LOCKS: dict[str, threading.RLock] = {}
+_JSON_LOCKS_GUARD = threading.Lock()
+
+
+def page_json_lock(json_path: str) -> threading.RLock:
+    """
+    One lock per page JSON: hold it around a read-modify-write of the file (`with page_json_lock(path): load ...
+    write`). Every write is atomic, but two requests that both read the page and then write it back lose one of the
+    changes - and since 2026-11-22 the editor lets the user keep working while a page is being translated (a slow
+    server: minutes), so a saved translation or an "Erase text" can land in the middle of a retranslation. Re-entrant:
+    a helper taking it again in the same thread does not block.
+    """
+    key = os.path.normcase(os.path.abspath(json_path))
+    with _JSON_LOCKS_GUARD:
+        lock = _JSON_LOCKS.get(key)
+        if lock is None:
+            lock = _JSON_LOCKS[key] = threading.RLock()
+        return lock
+
 
 def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_translation: bool = False,
                   detect_rotation: bool | None = None, cleanups: list | None = None,
-                  bubble_order: str | None = None, manual_ops: list | None = None) -> str:
+                  bubble_order: str | None = None, manual_ops: list | None = None, trim: dict | None = None) -> str:
     """
     Save OCR results (items, lines, bubbles with translations) to JSON.
 
@@ -51,6 +71,12 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
 
     bubbles_out = []
     for b in ocr_result["bubbles"]:
+        if "box_coords" not in b and "box" in b:
+            # a bubble the user typed in, put back by Re-OCR as it was in the JSON (utils.bubble_post.keep_typed_bubbles):
+            # already in this format and original coordinates. It used to fail here (KeyError 'box_coords') - every
+            # Re-OCR of a page with a translator's note / typed bubble failed (2026-11-22 .. 2026-11-28).
+            bubbles_out.append(dict(b))
+            continue
         entry = {
             "bubble_id":      b["bubble_id"],
             "text":           b["text"],
@@ -62,7 +88,8 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
         }
         if b.get("text_raw"):
             entry["text_raw"] = b["text_raw"]          # raw OCR string when ocr_textfix changed the text
-        for flag in ("interior_box", "missed_text", "refined", "merged_from", "layout", "bulk_edits"):   # layout / bulk_edits: carried by Re-OCR
+        # layout / bulk_edits / no_auto_erase ("Erase: off"; was lost by every Re-OCR until 2026-11-28): carried by Re-OCR
+        for flag in ("interior_box", "missed_text", "refined", "merged_from", "layout", "bulk_edits", "no_auto_erase"):
             if b.get(flag) is not None and b.get(flag) is not False:
                 entry[flag] = b[flag]
         if b.get("confirmed_at") and not b.get("skip"):   # review stamp carried over by Re-OCR (utils.bubble_post.carry_over)
@@ -70,7 +97,9 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
             if b.get("confirmed_via"):
                 entry["confirmed_via"] = b["confirmed_via"]   # "page": accepted with the whole page (review_page)
         if b.get("skip"):
-            entry["skip"] = True                        # number / symbol-only bubble: listed, never translated/inpainted
+            # number / symbol-only bubble: listed, never translated/inpainted; "ignored" (ignore list): erased, not
+            # translated; "trimmed": in the part of the page cut off (services/page_trim.py)
+            entry["skip"] = True
             entry["skip_reason"] = b.get("skip_reason")
             entry["translation"] = entry["ai_translation"] = ""
         bubbles_out.append(entry)
@@ -103,6 +132,8 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
         payload["bubble_order"] = bubble_order               # reading order chosen in the editor (ttb / rtl / ltr)
     if manual_ops:
         payload["manual_ops"] = manual_ops                   # user's manual fixes so far, survive a Re-OCR (record_manual_op)
+    if trim:
+        payload["trim"] = trim                               # part of the page cut off in exports (services/page_trim.py)
     dbg = ocr_result.get("debug") or {}
     if "rejected" in dbg:
         # what the OCR saw but did not use - the editor's OCR debug view (GET /pages/{id}/ocr-debug). Display only.
@@ -311,16 +342,17 @@ def update_bubble_translation(json_path: str, bubble_id: str, new_translation: s
     if not os.path.exists(json_path):
         return False
 
-    data = load_page_json(json_path)
-    for b in data.get("bubbles", []):
-        if b["bubble_id"] == bubble_id:
-            b["translation"] = new_translation
-            b["confirmed_translation"] = new_translation
-            b["confirmed_at"] = datetime.now(timezone.utc).isoformat()
-            b.pop("confirmed_via", None)        # looked at on its own now, not only accepted with the whole page
-            b.pop("split_check", None)          # the user looked at the divided translation of a split bubble
-            write_page_json(json_path, data)
-            return True
+    with page_json_lock(json_path):
+        data = load_page_json(json_path)
+        for b in data.get("bubbles", []):
+            if b["bubble_id"] == bubble_id:
+                b["translation"] = new_translation
+                b["confirmed_translation"] = new_translation
+                b["confirmed_at"] = datetime.now(timezone.utc).isoformat()
+                b.pop("confirmed_via", None)        # looked at on its own now, not only accepted with the whole page
+                b.pop("split_check", None)          # the user looked at the divided translation of a split bubble
+                write_page_json(json_path, data)
+                return True
     return False
 
 
@@ -340,6 +372,12 @@ def review_page(json_path: str, layout: bool | None = None, accept: bool = False
 
     :return: {"accepted": [bubble ids], "unaccepted": [...], "layout_checked_at": str | None}
     """
+    with page_json_lock(json_path):
+        return _review_page(json_path, layout, accept, unaccept)
+
+
+def _review_page(json_path: str, layout: bool | None, accept: bool, unaccept: list | None) -> dict:
+    """review_page's work, under the page's JSON lock."""
     data = load_page_json(json_path)
     now = datetime.now(timezone.utc).isoformat()
     accepted, unaccepted = [], []

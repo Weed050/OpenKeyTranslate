@@ -16,18 +16,19 @@
 
 import { api } from "./api.js";
 import { state, el, pageId, escapeHtml } from "./editor-shared.js";
+import { _, _h, locale } from "./lang.js";
 
 const SETTING_KEY = "okt-ocr-debug";
 const LAYERS_KEY = "okt-ocr-debug-layers";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const LAYERS = [
-    { id: "read", label: "Read", tip: "Every reading the OCR kept. Green = confidence 0.95 or more, amber = lower (still over the threshold)." },
-    { id: "rescued", label: "Second chance", tip: "Lines read again after a first, rejected reading: stacked letters, too tight boxes, slanted lines." },
-    { id: "rejected", label: "Under threshold", tip: "Text was detected here, but its reading scored under the threshold - not used." },
-    { id: "dropped", label: "Removed later", tip: "Readings, lines or bubbles a later step removed: duplicates, noise, ignore patterns, lines cut by a slice edge." },
-    { id: "slices", label: "Slices", tip: "Where a tall page was cut for the OCR. Pages up to 2000 px are read in one pass." },
-    { id: "scores", label: "Scores", tip: "Confidence numbers on the boxes." },
+    { id: "read", label: _("Read"), tip: _("Every reading the OCR kept. Green = confidence 0.95 or more, amber = lower (still over the threshold).") },
+    { id: "rescued", label: _("Second chance"), tip: _("Lines read again after a first, rejected reading: stacked letters, too tight boxes, slanted lines.") },
+    { id: "rejected", label: _("Under threshold"), tip: _("Text was detected here, but its reading scored under the threshold - not used.") },
+    { id: "dropped", label: _("Removed later"), tip: _("Readings, lines or bubbles a later step removed: duplicates, noise, ignore patterns, lines cut by a slice edge.") },
+    { id: "slices", label: _("Slices"), tip: _("Where a tall page was cut for the OCR. Pages up to 2000 px are read in one pass.") },
+    { id: "scores", label: _("Scores"), tip: _("Confidence numbers on the boxes.") },
 ];
 
 let active = false;
@@ -110,7 +111,7 @@ function svgEl(tag, attrs = {}) {
     return node;
 }
 
-const RESCUE_LABEL = { stacked: "stacked letters", line: "re-read line", tilted: "slanted line read whole" };
+const RESCUE_LABEL = { stacked: _("stacked letters"), line: _("re-read line"), tilted: _("slanted line read whole") };
 
 function scoreClass(score) {
     return score >= 0.95 ? "high" : "mid";
@@ -157,26 +158,28 @@ export function renderOcrDebug() {
             const size = 11 / scale;
             const label = svgEl("text", { x: 4 / scale, y: a + size + 2 / scale, class: "ocrd-slice-label", "font-size": size,
                                           "stroke-width": 3 / scale });
-            label.textContent = `slice ${i + 1}: ${a}–${b} px`;
+            label.textContent = _("slice {n}: {from}–{to} px", { n: i + 1, from: a, to: b });
             svg.appendChild(label);
         });
     }
     if (layers.dropped) {
         e.dropped.forEach((d, i) => svg.appendChild(boxGroup("dropped", d,
-            `Removed: ${d.why}\n"${d.text}"${d.score ? ` (${Number(d.score).toFixed(2)})` : ""}`, scale, `ocrd-i-dropped-${i}`)));
+            `${_("Removed: {why}", { why: d.why })}\n"${d.text}"${d.score ? ` (${Number(d.score).toFixed(2)})` : ""}`, scale, `ocrd-i-dropped-${i}`)));
     }
     if (layers.rejected) {
         e.rejected.forEach((r, i) => svg.appendChild(boxGroup("rejected", r,
-            `Under the threshold ${data.threshold}: "${r.text}" scored ${Number(r.score).toFixed(2)} - not used`, scale, `ocrd-i-rejected-${i}`)));
+            _("Under the threshold {threshold}: \"{text}\" scored {score} - not used", { threshold: data.threshold, text: r.text, score: Number(r.score).toFixed(2) }),
+            scale, `ocrd-i-rejected-${i}`)));
     }
     if (layers.read) {
         e.read.forEach((r) => svg.appendChild(boxGroup("read", r,
-            `"${r.text}" - confidence ${Number(r.score).toFixed(2)}${r.slice_id !== null && r.slice_id !== undefined && e.slices.length > 1 ? `, slice ${r.slice_id + 1}` : ""}`,
+            _("\"{text}\" - confidence {score}", { text: r.text, score: Number(r.score).toFixed(2) })
+            + (r.slice_id !== null && r.slice_id !== undefined && e.slices.length > 1 ? _(", slice {n}", { n: r.slice_id + 1 }) : ""),
             scale, `score-${scoreClass(r.score)}`)));
     }
     if (layers.rescued) {
         e.rescued.forEach((r) => svg.appendChild(boxGroup("rescued", r,
-            `Second chance (${RESCUE_LABEL[r.rescued] || r.rescued}): "${r.text}" - ${Number(r.score).toFixed(2)}`, scale)));
+            _("Second chance ({how}): \"{text}\" - {score}", { how: RESCUE_LABEL[r.rescued] || r.rescued, text: r.text, score: Number(r.score).toFixed(2) }), scale)));
     }
     el.imageCanvas.appendChild(svg);
 }
@@ -192,12 +195,12 @@ function renderPanel() {
     panel.id = "ocrDebugPanel";
     panel.className = "ocr-debug-panel";
     if (!data) {
-        panel.innerHTML = `<div class="ocrd-head"><b>OCR debug</b></div><p class="text-muted">Loading…</p>`;
+        panel.innerHTML = `<div class="ocrd-head"><b>${_h("OCR debug")}</b></div><p class="text-muted">${_h("Loading…")}</p>`;
         pane.appendChild(panel);
         return;
     }
     if (data.error) {
-        panel.innerHTML = `<div class="ocrd-head"><b>OCR debug</b><button type="button" class="ocrd-close" title="Close">×</button></div>
+        panel.innerHTML = `<div class="ocrd-head"><b>${_h("OCR debug")}</b><button type="button" class="ocrd-close" title="${_h("Close")}">×</button></div>
             <p class="text-muted">${escapeHtml(data.error)}</p>`;
         panel.querySelector(".ocrd-close").addEventListener("click", toggleOcrDebug);
         pane.appendChild(panel);
@@ -208,22 +211,21 @@ function renderPanel() {
                      slices: e.slices.length };
     const legend = LAYERS.map((l) => {
         const n = l.id === "scores" ? "" : l.id === "slices"
-            ? (e.slices.length > 1 ? `${e.slices.length}` : e.slices.length ? "one pass" : "") : String(counts[l.id]);
+            ? (e.slices.length > 1 ? `${e.slices.length}` : e.slices.length ? _("one pass") : "") : String(counts[l.id]);
         return `<label class="ocrd-layer" title="${escapeHtml(l.tip)}">
             <input type="checkbox" data-layer="${l.id}" ${layers[l.id] ? "checked" : ""}>
-            <i class="ocrd-swatch ocrd-sw-${l.id}"></i>${l.label}${n ? ` <span class="text-muted">${n}</span>` : ""}</label>`;
+            <i class="ocrd-swatch ocrd-sw-${l.id}"></i>${escapeHtml(l.label)}${n ? ` <span class="text-muted">${escapeHtml(n)}</span>` : ""}</label>`;
     }).join("");
     const dbg = data.debug;
-    const when = dbg?.at ? new Date(dbg.at).toLocaleString() : "";
-    const lost = [...e.rejected.map((r, i) => ({ kind: "rejected", i, text: r.text, why: `under threshold (${Number(r.score).toFixed(2)})` })),
+    const when = dbg?.at ? new Date(dbg.at).toLocaleString(locale()) : "";
+    const lost = [...e.rejected.map((r, i) => ({ kind: "rejected", i, text: r.text, why: _("under threshold ({score})", { score: Number(r.score).toFixed(2) }) })),
                   ...e.dropped.map((d, i) => ({ kind: "dropped", i, text: d.text, why: d.why }))];
     panel.innerHTML = `
-        <div class="ocrd-head"><b>OCR debug</b><button type="button" class="ocrd-close" title="Close the debug view">×</button></div>
+        <div class="ocrd-head"><b>${_h("OCR debug")}</b><button type="button" class="ocrd-close" title="${_h("Close the debug view")}">×</button></div>
         <div class="ocrd-layers">${legend}</div>
-        <div class="ocrd-meta text-muted">Threshold ${data.threshold}${when ? ` · OCR ${escapeHtml(when)}` : ""}. Hover a box outline for its text and score.</div>
-        ${dbg ? "" : `<div class="ocrd-old">This page was read before the debug data existed: only the kept readings are shown.
-            <b>Re-OCR</b> the page to see rejected and removed readings and the slices too.</div>`}
-        ${lost.length ? `<details class="ocrd-list"><summary>Not used (${lost.length})</summary>
+        <div class="ocrd-meta text-muted">${_h("Threshold {threshold}", { threshold: data.threshold })}${when ? ` · ${_h("OCR {when}", { when: escapeHtml(when) })}` : ""}. ${_h("Hover a box outline for its text and score.")}</div>
+        ${dbg ? "" : `<div class="ocrd-old">${_h("This page was read before the debug data existed: only the kept readings are shown. {reocr} the page to see rejected and removed readings and the slices too.", { reocr: `<b>${_h("Re-OCR")}</b>` })}</div>`}
+        ${lost.length ? `<details class="ocrd-list"><summary>${_h("Not used ({n})", { n: lost.length })}</summary>
             ${lost.map((x) => `<button type="button" class="ocrd-item ocrd-item-${x.kind}" data-kind="${x.kind}" data-i="${x.i}">
                 <span class="ocrd-text">${escapeHtml(x.text || "—")}</span><span class="ocrd-why">${escapeHtml(x.why)}</span></button>`).join("")}
         </details>` : ""}`;

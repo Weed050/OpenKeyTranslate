@@ -52,6 +52,22 @@ def take_served_model() -> str | None:
     return name
 
 
+def note_call_settings(settings: dict) -> None:
+    """
+    Called by a client after a successful request with provider-specific settings of that request that belong in the
+    log (since 2026-11-21 Gemini: "thinking_level", "thinking_budget", "temperature_ignored" - see gemini_provider).
+    Thread-local like note_served_model; the pool keeps it as current_call_settings for translation_service.
+    """
+    _served.settings = dict(settings or {})
+
+
+def take_call_settings() -> dict:
+    """The settings noted by the last call in this thread ({} = none), cleared."""
+    settings = getattr(_served, "settings", None) or {}
+    _served.settings = None
+    return settings
+
+
 def same_model(requested: str | None, served: str | None) -> bool:
     """
     Whether the served model is the requested one. Servers may answer with a dated / "models/" prefixed form of the
@@ -122,7 +138,67 @@ class Unreachable(KeyCallError):
 
 
 class Transient(KeyCallError):
-    """5xx / overloaded: the same key is retried a couple of times, then the next key."""
+    """
+    5xx / overloaded: the same key is retried a couple of times, then the next key. slow=True: the failure came only
+    after a long wait (no answer within the client's timeout, or a 503 after a minute) - retrying the same key at once
+    would only make the user wait that long again, so the pool moves on (since 2026-11-22).
+    """
+
+    def __init__(self, message: str = "", slow: bool = False):
+        super().__init__(message)
+        self.slow = slow
+
+
+class ModelLooped(KeyCallError):
+    """
+    The model got stuck repeating itself and its server cut the answer off (Ollama: 500 "prediction aborted, token
+    repeat limit reached"). Since 2026-11-28. Seen with a small local model (Bielik 4.5B Q4_K_M on a 4 GB GTX 1050): on
+    a page with apostrophes it began writing them as \\u0027 / \\u0022 and then repeated \\u0022 until the limit - with
+    and without JSON mode, every try. The same request fails the same way again, so the pool does not retry it (three
+    identical tries kept the page waiting ~1.5 min for nothing) and does not rest the key (another page may work); the
+    next key in the list is tried. A class of its own because the user's fix differs: not "the server is busy, try
+    later", but a bigger model or a cloud key. (Translating one bubble does not help: that model ignored
+    "context_only" and translated the whole page anyway.)
+    """
+
+
+# ---------------------------------------------------------------- what the pool raises when no key could do it
+
+class NoKeyCouldTranslate(RuntimeError):
+    """
+    Every usable key failed (or rests) for one request - raised by pool.KeyPool.request_json. The text is pool.summarize's
+    line (English: backend log, API detail); `kind` says the same in one word so the editor can explain it in the
+    user's language (since 2026-11-22 - the user saw only "No key could translate - key_dlapn_new: server error." when
+    Gemini 3.8 Flash answered 503 "high demand" for minutes). kind: daily_quota | rate_limited | server_busy |
+    unreachable | no_credits | rejected | resting | mixed | no_keys (no usable key at all - since 23.11.2026) |
+    model_loop (the model got stuck repeating itself - since 28.11.2026). `models` / `keys` = what was tried, `retry_in` = seconds until
+    a resting key is back (resting only), `skipped` = keys NOT tried because another key with the same model had just
+    waited for a slow server error (pool.KeyPool, since 2026-11-28).
+    """
+
+    def __init__(self, message: str, kind: str = "mixed", keys=(), models=(), retry_in: int | None = None,
+                 skipped=()):
+        super().__init__(message)
+        self.kind = kind
+        self.keys = list(keys)
+        self.models = list(models)
+        self.retry_in = retry_in
+        self.skipped = list(skipped)
+
+    def info(self) -> dict:
+        """The API form: {"message", "kind", "keys", "models", "retry_in", "skipped"} (HTTPException detail)."""
+        return {"message": str(self), "kind": self.kind, "keys": self.keys, "models": self.models,
+                "retry_in": self.retry_in, "skipped": self.skipped}
+
+
+class TranslationCancelled(RuntimeError):
+    """The user stopped waiting for the translation (editor: "Skip translation" while a page runs, "Stop" while it is
+    retranslated) - services/run_progress.cancel. The page keeps what it had (a new page: its OCR result)."""
+
+    kind = "cancelled"
+
+    def info(self) -> dict:
+        return {"message": str(self), "kind": self.kind, "keys": [], "models": [], "retry_in": None}
 
 
 class TranslationProvider(ABC):
@@ -137,6 +213,8 @@ class TranslationProvider(ABC):
         self.current_key_id: str | None = None
         # model id the server reported for that call (None = not said) - see note_served_model
         self.current_served_model: str | None = None
+        # provider-specific settings of that call for the log ({} = none) - see note_call_settings
+        self.current_call_settings: dict = {}
         # "provider/label" -> time.monotonic() until which the key is skipped. A 429 is usually per-MINUTE; the old
         # permanent "exhausted" set killed translation until restart after the first burst (single-key users!).
         self._cooldown_until: dict[str, float] = {}

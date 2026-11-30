@@ -15,8 +15,18 @@
  * The topics are grouped by the part of the app (GROUPS = folding groups in the list on the left; the group of the
  * open topic unfolds). Inside a topic everything is shown (a per-line "more" was tried and dropped - too fiddly).
  * Examples are SYNTHETIC drawings (inline SVG made here) - never pages of a real comic.
+ *
+ * Other languages (since 22.11.2026): the texts here are long HTML, so they are not keys of frontend/lang/<code>.json
+ * like the rest of the interface. A language has its own content file instead: frontend/lang/help/<code>.js (an ES
+ * module, loaded with import() when Help opens in that language): `text` = English short texts (example captions and
+ * labels, group titles, the dialog's own words) -> translation, and `topics(kit)` = {id: {title, html}} built with the
+ * same helpers (kit: key, mark, tag, items, EX = the examples with translated captions). A topic it lacks stays
+ * English. When a topic here changes, change it in frontend/lang/help/pl.js too.
  */
 (function () {
+    let pack = null;                       // frontend/lang/help/<code>.js of the interface language (null = English)
+    /** A short English text of this file in the interface language (example captions, labels, the dialog's words). */
+    const L = (s) => (pack && pack.text && pack.text[s]) || s;
     const mark = (kind) => `<span class="status-mark ${kind}"></span>`;
     const tag = (text, warn) => `<span class="help-tag${warn ? " warn" : ""}">${text}</span>`;
     const key = (k) => `<kbd>${k}</kbd>`;
@@ -42,12 +52,13 @@
     /** panels: [{label, svg}] side by side; arrow = "before -> after" (else a plain comparison) */
     const example = (caption, panels, arrow = false) => `
         <figure class="help-example">
-            <div class="help-ex-row">${panels.map((p) => `<div class="help-ex-panel">${p.svg}<span>${p.label}</span></div>`)
+            <div class="help-ex-row">${panels.map((p) => `<div class="help-ex-panel">${p.svg}<span>${L(p.label)}</span></div>`)
                 .join(arrow ? '<span class="help-ex-arrow">&rarr;</span>' : "")}</div>
-            <figcaption>${caption}</figcaption>
+            <figcaption>${L(caption)}</figcaption>
         </figure>`;
 
-    const EXAMPLES = {
+    // built again once a language file is loaded (the captions go through L)
+    const buildExamples = () => ({
         // Settings > OCR: "Also erase text the OCR missed inside white bubbles"
         missedText: example("The OCR read two of three lines (blue box). <b>Off</b>: only what it read is erased, the third line stays on the page. <b>On</b>: dark marks left inside the white bubble are erased too - never its outline.", [
             { label: "Page + OCR box", svg: svg(oval() + txt(60, 36, "WAIT FOR") + txt(60, 48, "ME, I'M") + txt(60, 60, "COMING!") + dashed(28, 28, 64, 23)) },
@@ -112,12 +123,13 @@
             ${txt(10 + 0.67 * 220, 14, "threshold 0.67", 7)}
             <circle cx="${10 + 0.43 * 220}" cy="40" r="4" fill="#999"/>${txt(10 + 0.43 * 220, 74, "0.43: WHERE IS THE ESCAPE POD?", 6.5)}
             <circle cx="${10 + 0.77 * 220}" cy="40" r="4" fill="#2f9e5a"/>${txt(10 + 0.77 * 220, 84, "0.77: I WON'T LET YOU GET AWAY!", 6.5)}
-            `, 240, 92)}<figcaption>Stored line: <i>I WON'T LET YOU ESCAPE!</i> A new line right of the threshold gets that correction as an example; one left of it does not. Lower threshold = the green area grows: more examples, also less fitting ones.</figcaption></figure>`,
-    };
+            `, 240, 92)}<figcaption>${L("Stored line: <i>I WON'T LET YOU ESCAPE!</i> A new line right of the threshold gets that correction as an example; one left of it does not. Lower threshold = the green area grows: more examples, also less fitting ones.")}</figcaption></figure>`,
+    });
+    let EXAMPLES = buildExamples();
 
     /* Topic groups = the parts of the app, in the list on the left (a group folds; the group of the open topic is open) */
     const GROUPS = [
-        { title: "Start", topics: ["start", "keys"] },
+        { title: "Start", topics: ["start", "local-model", "keys"] },
         { title: "How to fix...", topics: ["fix-erase", "fix-bubbles", "fix-missed", "fix-fit", "fix-translation", "fix-tall"] },
         { title: "Projects & pages", topics: ["pages", "stages"] },
         { title: "Editor", topics: ["markers", "bubble", "toolbar", "lettering", "saving"] },
@@ -142,7 +154,54 @@
                 <p>Hover any button for a short tooltip. Press ${key("?")} anywhere (outside a text field) to open this help;
                 ${key("Esc")}, the &times; button or a click outside closes it and leaves everything as it was.</p>
                 <p>Something did not come out right (text not erased, a bubble in pieces, a line missing, the translation
-                does not fit)? The group <b>How to fix...</b> on the left has a recipe for each, step by step.</p>`,
+                does not fit)? The group <b>How to fix...</b> on the left has a recipe for each, step by step.</p>
+                <p class="text-muted">After a start the window opens in a few seconds and the OCR model keeps loading in the
+                background (a notice in the bottom-left corner counts down; the first start downloads it, with Pause / Resume).
+                Meanwhile everything works except reading pages. The project list has <b>Getting started</b> with the first steps.</p>`,
+        },
+        {
+            id: "local-model", title: "Local model (Ollama)",
+            html: `
+                <p>Instead of a key, a language model can translate on this computer: no key, no limits, no internet, and
+                the text never leaves the computer. The price is speed and quality - both depend on the graphics card.
+                The app talks to it like to any <b>OpenAI-compatible</b> server, so there is no separate provider for it.</p>
+                <ol class="help-steps">
+                    <li>Install <b>Ollama</b> (ollama.com). It runs in the background (an icon in the tray).</li>
+                    <li>Download a model in a terminal (cmd / PowerShell): <code>ollama pull &lt;name&gt;</code>. Pick it by the
+                        memory of the graphics card (VRAM) - the model file plus about 1 GB must fit there:
+                        <span class="help-if"><b>4 GB</b> (e.g. GTX 1050): a model of about 4B in Q4, e.g. the Polish Bielik 4.5B -
+                            <code>ollama pull hf.co/second-state/Bielik-4.5B-v3.0-Instruct-GGUF:Q4_K_M</code> (2.9 GB). Short pages only - see the limits below.</span>
+                        <span class="help-if"><b>8 GB or more</b>: a 7-12B model in Q4 (a file of about 4.5-7 GB) - clearly better.</span>
+                        <span class="help-if"><b>No NVIDIA / AMD card</b>: it runs on the processor - minutes per page.</span></li>
+                    <li><code>ollama list</code> shows the exact name of the model.</li>
+                    <li>Settings &rsaquo; Translation &amp; API keys &rsaquo; <b>+ Add key</b>: provider <b>OpenAI-compatible</b>,
+                        address <i>Ollama (local)</i> from the list (<code>http://localhost:11434/v1</code>), key empty, model =
+                        the name from <code>ollama list</code> (<b>Models</b> lists them). Press <b>Test</b>.</li>
+                    <li>Running from source with the GPU build of the OCR: Settings &rsaquo; OCR engine &rsaquo; <b>CPU</b>, so the
+                        OCR does not take the card's memory from the model (the Windows app reads on the processor anyway).</li>
+                </ol>
+                ${items([
+                    ["Does it fit on the card?", `While a page is translated, <code>ollama ps</code> in a terminal: PROCESSOR
+                        <i>100% GPU</i> = the whole model is on the card. <i>25%/75% CPU/GPU</i> = part of it did not fit and runs
+                        on the processor - several times slower.`],
+                    ["Context", `Ollama's default context (4096 tokens) is enough for a usual manga page (a page with 6 bubbles
+                        is about 1,300 tokens of request). Very dense pages: <code>setx OLLAMA_CONTEXT_LENGTH 8192</code>, then
+                        quit Ollama in the tray and start it again - it takes more of the card's memory.`],
+                    ["Key order", `A key higher in the list translates first. A cloud key below the local one takes over by
+                        itself when the local model fails; to try the local model alone, switch the others off.`],
+                    ["\"The model got stuck\"", `The model kept repeating itself until Ollama cut it off. Trying again usually
+                        ends the same way, so the app does not retry it - a bigger model or a cloud key helps, or type the
+                        translation in yourself.`],
+                    ["LM Studio", `The same way: load a model, start its local server, address <i>LM Studio (local)</i>
+                        (<code>http://localhost:1234/v1</code>).`],
+                ])}
+                <h4>Limits - measured on a GTX 1050 (4 GB) with Bielik 4.5B Q4_K_M</h4>
+                <p>A page with 2 bubbles: about 15 s. A quarter of the model did not fit on the card (about 11 tokens/s). A
+                page with 6 bubbles got stuck on every try: the model wrote apostrophes as <code>\\u0027</code> and then repeated
+                <code>\\u0022</code>. Medical words were often wrong (<i>blood ammonia</i> &rarr; <i>krewna moczan</i>), and the
+                model translated every bubble it was given, also the ones sent only as context. Small models do not keep the
+                answer format reliably and know less - the free cloud keys translate better; a local model is the option
+                for working offline and without limits.</p>`,
         },
         {
             id: "fix-erase", title: "Text not erased well",
@@ -193,10 +252,10 @@
                 <p class="help-symptom">A line in the wrong bubble</p>
                 <ol class="help-steps">
                     <li><b>Split...</b> on the bubble that has it, click that line.</li>
-                    <li><b>Move the picked lines to</b> &rarr; the bubble it belongs to. Its part of the translation goes with it.</li>
+                    <li><b>Move the picked lines to</b> &rarr; the bubble it belongs to (on a page with many bubbles the nearest ones are at the top of the list). Its part of the translation goes with it.</li>
                 </ol>
                 <p class="help-symptom">Bubbles in the wrong order</p>
-                <p><b>Move up / Move down</b> in the bubble panel, or <b>Order</b> in the toolbar for the whole page (right to
+                <p><b>Move bubble up the list / Move bubble down the list</b> in the bubble panel, or <b>Order</b> in the toolbar for the whole page (right to
                 left for Japanese manga). The order is what the AI reads, so it matters for the translation.</p>`,
         },
         {
@@ -216,9 +275,11 @@
                 <p class="help-symptom">Sound effects and drawn lettering (BANG, DOKI...)</p>
                 <p>Big hand-drawn letters, rotated or broken by the artwork, are not text for the OCR - it does not see them,
                 and that is normal. Many translations leave them as they are or put a small translation next to them. To
-                translate one anyway: <b>Add bubble</b> around it; when nothing is read you are asked to type the text. The
-                bubble is translated and lettered, nothing is erased for it - remove the drawn letters with
-                <b>Redraw (AI)</b> if you want them gone (see <b>Text not erased well</b>).</p>
+                translate one anyway: <b>Add bubble</b> around it; when nothing is read you type the text and choose what
+                it is: <b>Translate it</b> (the English text, the AI translates it), <b>No translation</b> (you type the
+                translation yourself), <b>Polish text</b> (already the translation, drawn as typed) or <b>Translator's
+                note</b> (your own addition - drag the rectangle over an empty spot). Nothing is erased for such a bubble -
+                remove the drawn letters with <b>Redraw (AI)</b> if you want them gone (see <b>Text not erased well</b>).</p>
                 <p class="help-symptom">A word read wrong (L/I, 0/O, a missing letter)</p>
                 <p><b>Edit</b> next to the original text, fix it, then <b>Keep the translation</b> or <b>Translate again</b>.</p>`,
         },
@@ -240,8 +301,8 @@
             html: `
                 ${items([
                     [`<span class="help-danger">(no AI translation)</span>`, `The model answered nothing for this bubble or the
-                        request failed. <b>Retranslate</b> in the bubble panel (one bubble) or in the toolbar (the whole page;
-                        your edits are kept).`],
+                        request failed. <b>Translate bubble</b> in the bubble panel (one bubble) or <b>Translate page</b> in the
+                        toolbar (it asks what: the bubbles with the AI text - your edits are kept - or all of them).`],
                     ["\"No key could translate...\"", `Settings &rsaquo; Translation &amp; API keys &rsaquo; <b>Test</b> next to each key.
                         <i>limit reached</i>: wait (free keys have a limit per minute and per day - Google's day ends at 09:00
                         in Poland) or add a second key: Groq and Gemini keys can be mixed and take over from each other.
@@ -250,10 +311,23 @@
                         the page), translating (which key it waits for), erasing. A free key that hit its per-minute limit
                         rests about a minute - the next key switched on is used meanwhile. OCR on a processor takes 10-60 s
                         for a manga page and a few minutes for a long webtoon strip (Settings &rsaquo; OCR engine: the
-                        mobile detection model is about 3x faster); the first page after a start can take longer.`],
+                        mobile detection model is about 3x faster); the first page after a start can take longer.
+                        A slow translation server (an overloaded model answers only after minutes): the bar above the
+                        page shows how long it has waited (a Gemini request gives up after 2 minutes) and <i>Stop</i>.
+                        You can go on working on the page meanwhile - bubbles you change keep your version. If it fails,
+                        the reason stays in that bar until you close it. After one key waited in vain like that, your other
+                        keys with the SAME model are not tried for that request (the server is slow for the model, they
+                        would only wait too) - keys with another model are. "503 high demand" or "504 DEADLINE_EXCEEDED"
+                        in the log = the provider's server is overloaded, not a ban of your key.`],
+                    ["\"The model got stuck repeating itself\"", `A local model (Ollama) repeated itself until its server cut
+                        the answer off. Trying again usually ends the same way: a bigger model or a cloud key helps (a key
+                        switched on below the local one takes over by itself). See <b>Local model (Ollama)</b>.`],
                     ["The translation is wrong", `Fix it and save: the fix goes into the correction memory and the AI sees it
                         as an example on similar lines later. A name or term that must always be the same: the
                         <b>Glossary</b>.`],
+                    ["No internet", `Only translation needs internet (and, once, the download of the models on the first
+                        start). Without it projects, OCR, cleaning, editing, lettering and export work; a translation ends with
+                        "no connection" and the page keeps its OCR result.`],
                 ])}`,
         },
         {
@@ -267,6 +341,9 @@
                     <li>Mouse wheel = scroll down the page; ${key("Ctrl")}+wheel = zoom at the mouse pointer; hold the
                         middle button and drag = move the page.</li>
                     <li>Picking a bubble in the list scrolls the page to it.</li>
+                    <li>A scanlation notice on the first or last strip of a chapter: <b>More &#9662;</b> &rsaquo;
+                        <b>Crop page...</b>, click where the comic starts (or ends) and cut everything above (or below) -
+                        left out of the export, not translated.</li>
                 </ol>
                 <p class="text-muted">The OCR reads a tall page in parts (the progress while it runs says which part); the
                 OCR debug view (Settings &rsaquo; Editor) shows where it was cut.</p>`,
@@ -298,9 +375,14 @@
                     [tag("text fixed"), `The source text was cleaned up automatically or edited by you. Hover it for the raw OCR;
                         <b>Use raw OCR</b> puts the raw text back.`],
                     [`<span class="help-none">skipped (&hellip;)</span>`, `Not translated (page number, symbols, or skipped by you):
-                        the original pixels stay on the page. <b>Unskip</b> (the same button, once skipped) undoes it.`],
+                        the original pixels stay on the page. <i>ignored text</i> = it matches Settings &gt; OCR: ignored text
+                        (a watermark, a site name) - its letters are still erased like a watermark; <b>Erase: off</b> keeps
+                        them. <i>cut off</i> = it lies in the part of the page removed with <b>Crop page</b>.
+                        <b>Unskip</b> (the same button, once skipped) undoes it.`],
                     [`<span class="help-danger">(no AI translation)</span>`, `The model returned nothing for this bubble. Use
-                        <b>Retranslate</b> or type your own text.`],
+                        <b>Translate bubble</b> or type your own text.`],
+                    [tag("translator's note") + " / " + tag("Polish text"), `A bubble you added with your own text (Add bubble,
+                        nothing read): it goes onto the page as typed, it is never translated and not stored in the memory.`],
                     [`<span class="help-stripe"></span> Orange stripe`, `Picked for merging (${key("Shift")}+click).`],
                 ])}
                 <h4>On the page image</h4>
@@ -332,13 +414,14 @@
             html: items([
                 ["Delete", "Removes the bubble from the page (OCR false positives). The clean image is rebuilt without it."],
                 ["Edit (original text)", "Fix an OCR mistake in the English source. Use raw OCR undoes the automatic cleanup. Afterwards a dialog shows the text before and now and asks: <b>Keep the translation</b> (the default, on the right) or <b>Translate again</b> (a yellow note in the panel then reminds you that the text changed; <b>It fits</b> hides it). \"Do this every time\" in the dialog, or Settings &gt; Editor, stops the question. A memory correction of this bubble that was not used yet moves to the fixed English line, so the memory does not keep the misread one."],
-                ["Retranslate", "Translates only this bubble again; its neighbours are sent as context, memory and glossary apply. Asks first if you edited it."],
+                ["Translate bubble", "Translates only this bubble again; its neighbours are sent as context, memory and glossary apply. Asks first if you edited it."],
                 ["Re-OCR bubble", "Reads the whole bubble interior again as one crop - finds lines the page pass missed. Same text = a message at the top (the translation is kept). A different text = a dialog with <b>Before</b> / <b>Now</b> (changed words marked) and three answers: <b>Keep the translation</b> (the default), <b>Translate again</b>, or <b>Put the old text back</b> (undoes the re-read: text, box and lines)."],
                 ["Set area &amp; re-OCR", "Draw the area yourself when the detected box misses a line; exactly that area is read. The same dialog as Re-OCR bubble afterwards."],
-                ["Move up / Move down", "Changes the bubble's place in the reading order."],
+                ["Move bubble up / down the list", "Moves the bubble one place up / down the bubble list - the list is the reading order, so it is read and translated one place earlier / later (its number changes, not its place on the page)."],
                 ["Merge with &uarr; / &darr;", `Joins the bubble with its neighbour in the list. Any bubbles: ${key("Shift")}+click them on the page or in the list, then <b>Merge...</b> (preview with the order first). The merged bubble is not translated again unless you tick it in the dialog (ticked by default: Settings &gt; Editor).`],
-                ["Split...", "The OCR glued two bubbles (or map labels) together: click the lines of the new bubble on the page - or drag a box around several of them (small text at a low zoom). The dialog asks what happens to the translation: <b>Divide automatically</b> (by sentences; one sentence: at a comma or conjunction, BUT &rarr; ALE - a part that could not be divided cleanly is tagged <b>check translation</b>), <b>I choose where to cut</b> (click the word the second part starts with - no request, no tag) or <b>Translate both parts again</b> (one request each; the parts show <i>Translating...</i> meanwhile). <b>Move the picked lines to</b> an existing bubble instead: for a line the OCR put into the wrong bubble - it goes there with its part of the translation."],
+                ["Split...", "The OCR glued two bubbles (or map labels) together: click the lines of the new bubble on the page - or drag a box around several of them (small text at a low zoom). The dialog asks what happens to the translation: <b>Divide automatically</b> (by sentences; one sentence: at a comma or conjunction, BUT &rarr; ALE - a part that could not be divided cleanly is tagged <b>check translation</b>), <b>Choose where to cut</b> (click the word the second part starts with - no request, no tag) or <b>Translate both parts again</b> (one request each; the parts show <i>Translating...</i> meanwhile). <b>Move the picked lines to</b> an existing bubble instead: for a line the OCR put into the wrong bubble - it goes there with its part of the translation."],
                 ["Google &#8599;", "Next to Edit: opens the English text in Google Translate in your browser - a second opinion to compare with the AI draft. Needs internet and sends the text to Google; nothing comes back into the app."],
+                ["Copy (icon)", `Next to Google: copies the English text of the bubble to the clipboard - e.g. to translate it yourself in any AI chat when no key works, then type the answer in. ${key("Shift")}+click copies the whole page: every bubble that is not skipped, numbered like the list.`],
                 ["Skip / Unskip", "Skip = do not translate this bubble and put the original pixels back (page numbers, junk). A skipped bubble shows <b>Unskip</b> in the same place: it is translated again and its text erased."],
                 ["Spellcheck", "Polish spellcheck in the text box, on / off."],
                 ["Erase: auto / off", "<b>off</b> = the bubble stays translated and lettered, but its ORIGINAL pixels come back - for when the automatic erase smeared the drawing (text over screentone or artwork). Then remove the letters yourself with the clean tools, best <b>Erase text</b>. The panel shows \"original letters kept\". Pressing it again erases the letters automatically again. Kept by Re-OCR for the same text."],
@@ -353,24 +436,26 @@
                 ["Copy path, Open folder, Open JSON, Show original file", "The page's files on disk (More &#9662;). Show original file selects the imported page in the raw folder."],
                 ["Find &amp; replace...", "More &#9662; (also on the pages list): replace words in the translations of EVERY page - e.g. a term you changed your mind about. Whole words, or a word with its Polish endings (each keeps its ending). Preview with a tick per bubble first; optionally the same in the correction memory. The AI drafts are not changed, so replaced bubbles count as edited."],
                 ["Delete page", "Removes the page from the list; the file stays on disk (Show excluded brings it back)."],
-                ["Retranslate", `Translation only, for the whole page. Bubbles you edited are kept; ${key("Shift")}+click overwrites them too.`],
+                ["Crop page...", "More &#9662;: cuts a part of the page that is not the comic off - typically the scanlation group's notice at the start or end of a chapter, glued to the first or last strip. Click where the comic starts or ends, then <b>Cut off everything above</b> or <b>below</b> (pointing at one shades what goes). When a plain gap is right next to the click (a few pixels on the screen), the line jumps into it before you choose - the thick line is where the page is cut, a dotted one marks your click, and <b>Exactly where I clicked</b> in the menu takes the click instead; Shift+click never moves it. Nothing is deleted: the editor keeps the part shaded, with <b>Take back</b> on it; the export leaves it out, and its bubbles are skipped (<i>cut off</i>) - not translated. Re-OCR keeps the cut. A page that is all notice: Delete page."],
+                ["Translate page", `Translation only, for the whole page. A window asks what: the bubbles that still have the AI text (your edits are kept), all of them (edits overwritten) or only the open bubble. <b>Don't ask again</b> in it (or Settings &gt; Editor) remembers the answer; ${key("Shift")}+click asks anyway. While it runs you can keep working; the bar above the page shows the wait and <i>Stop</i>, and another page of the project translated in the background has its own bar under it.`],
                 ["Re-OCR", "OCR + cleaning again for this page. Translations of bubbles whose text did not change are kept. Tick <b>The whole page is rotated</b> in its dialog only for a scan lying sideways or upside down (sideways text inside a normal page does not need it)."],
                 ["Preview text", "Shows the page with the translation typeset into the bubbles (the clean page otherwise). Also in Lettering: off there = the clean page under the text boxes (they stay and can be moved) - to see what is under the text; kept for the next pages until you switch it on again."],
                 ["Original", "Shows the ORIGINAL page as imported (text not erased) instead - to see what a missed line or a cleaning leftover looked like. Again (or its shortcut) goes back; the outlines stay in place."],
                 ["OCR debug", "Only when switched on in Settings &gt; Editor. Draws what the OCR saw over the page: kept readings (green = confidence 0.95+, amber = lower), second-chance readings (purple), readings under the threshold (red, not used), readings / lines / bubbles removed by a later step (orange: duplicates, noise, ignore patterns, lines cut by a slice edge) and the slice cuts of a tall page (blue). Hover a box outline for its text and score; the panel switches layers and lists everything not used - click an entry to jump to it. Pages read before this version show only the kept readings until a Re-OCR."],
-                ["Add bubble", `Draw a rectangle over text the OCR missed; it is read and added as a new bubble. ${key("Esc")} cancels. Where the OCR reads nothing (drawn sound effects, hand lettering) you are asked to type the text - the bubble is then added without OCR and nothing is erased for it: remove the original lettering with Erase text, Fill with background or Redraw (AI).`],
-                ["Order", "At the end of the toolbar (the first thing to move to a second row in a narrow window). Reading order of the page (top to bottom, right to left, left to right): picking one renumbers the bubbles at once, Undo in the message. The last two entries use it for the whole chapter / project - \"whole project\" is also remembered for pages processed later (prefetched pages, new chapters). Fix single bubbles with Move up / down. Re-OCR keeps the page's order."],
+                ["Add bubble", `Draw a rectangle over text the OCR missed; it is read, added as a new bubble and translated. ${key("Esc")} cancels. Where the OCR reads nothing (drawn sound effects, hand lettering, an empty spot) you type the text and choose: <b>Translate it</b>, <b>No translation</b> (you type the translation), <b>Polish text</b> (drawn as typed) or <b>Translator's note</b>. Nothing is erased for a typed bubble: remove the original lettering with Erase text, Fill with background or Redraw (AI).`],
+                ["Order", "At the end of the toolbar (the first thing to move to a second row in a narrow window). Reading order of the page (top to bottom, right to left, left to right): picking one renumbers the bubbles at once, Undo in the message. The last two entries use it for the whole chapter / project - \"whole project\" is also remembered for pages processed later (prefetched pages, new chapters). Fix single bubbles with Move bubble up / down the list. Re-OCR keeps the page's order."],
                 ["Rebuild image", "Makes the clean page again from the original image: erases the text of every bubble that is not skipped (from the text lines saved by the OCR) and applies your cleaned areas. For when the clean page does not match the bubbles any more - after deleting or skipping bubbles, or after an update of the cleaning. No OCR, no translation, nothing else changes. Pages from before line data was saved need one Re-OCR first."],
-                ["Clean tools / Undo clean", `Drag an area over text or a leftover trace. The button keeps the last tool you picked and shows the shape (&#9645; rectangle, &#9711; ellipse); the arrow next to it lists them. <b>Shape</b> at the top of that list, for every tool: <b>Rectangle</b> or <b>Ellipse</b> - with Ellipse only the oval inside the dragged box is touched and its colour is taken right outside the oval, so in an oval or spiky bubble the corners do not paint over the outline. The tools:<br>
+                ["Clean tools / Undo clean", `Drag an area over text or a leftover trace. The button keeps the last tool you picked and shows the shape (&#9645; rectangle, &#9711; ellipse, &#11040; polygon); the arrow next to it lists them. <b>Shape</b> at the top of that list, for every tool: <b>Rectangle</b>, <b>Ellipse</b> or <b>Polygon</b> - with Ellipse only the oval inside the dragged box is touched and its colour is taken right outside the oval, so in an oval or spiky bubble the corners do not paint over the outline. <b>Polygon</b> is not dragged: click its corners one by one (double-click, ${key("Enter")} or a click on the first corner closes it, ${key("Backspace")} takes the last corner back) - for a slanted watermark band across a drawing, where a rectangle around it would take as much of the drawing. The tools:<br>
                     <b>Erase text</b> finds the letters in the area (the OCR lines there, or it reads the area) and erases only them, with their light outline. Each hole is filled the best way found: a plain colour is painted; where the letters cross the edge of a black (or white) area, that edge is carried on straight under them; a regular screentone is continued dot by dot (the lines of a drawing in it too); what is left (a drawing) is redrawn by the AI model when installed, else filled from around. The message says what was used. Over a raster sky this keeps the raster - Redraw (AI) on the whole area makes it a smooth grey patch. At a high zoom a fine screentone may show faint seams where the letters were.<br>
                     <b>Erase text (AI)</b> (only with the optional model): the same letters, but the AI redraws under all of them - try it when Erase text left a visible pattern; a fine screentone becomes a smoother grey there. You normally do not need to choose: Erase text already uses the model where nothing better fits.<br>
                     <b>Clean area</b> removes the marks inside (letter remains, ghosts) - box borders and drawing crossing its edge stay; <b>Fill with background</b> paints the whole area with the colour around it; <b>Redraw (AI)</b> (only after installing the optional model in Settings &gt; Add-ons) redraws everything under the area - for marks the OCR cannot read on artwork; a few seconds, never used by itself.<br>
-                    Kept by Rebuild image and Re-OCR. Undo clean removes it; with several, a list opens - point at an entry to see its area on the page, click to undo just that one (${key("Shift")}+click: all).
+                    ${key("Esc")} before you let go of the mouse button cancels the area. Kept by Rebuild image and Re-OCR. Undo clean removes it (dimmed while the page has none); with one, pointing at the button shows its area; with several, a list opens - point at an entry to see its area on the page, click to undo just that one (${key("Shift")}+click: all).
                     Which tool for which background, step by step: <b>How to fix... &rsaquo; Text not erased well</b>.`],
                 ["&minus; / +", `Zoom at the middle of the view. ${key("Ctrl")}+scroll zooms at the mouse pointer (the spot under it stays there). Zoomed in: hold the middle mouse button (the wheel) and drag to move the page around - also to its left edge.`],
-                ["More &#9662;", "Fit width / Fit height, Reset layout, and the page tools: copy the JSON path, open the folder, delete (exclude) the page. Fit width is kept for the next pages of the project (webtoon strips) until you zoom yourself or pick Fit height."],
+                ["More &#9662;", "Fit width / Fit height, Reset layout, and the page tools: crop the page, copy the JSON path, open the folder, delete (exclude) the page. Fit width is kept for the next pages of the project (webtoon strips) until you zoom yourself or pick Fit height."],
                 ["Reset layout", "Puts the panel sizes back to default."],
                 ["Messages", "Short messages appear at the top, under this toolbar. They stay while the mouse is over them; &times; closes one."],
+                ["Dimmed buttons after a start", "The OCR model is still loading in the background (the notice in the bottom-left corner). Run OCR, Re-OCR, Add bubble and the bubble re-reads work once it is ready - usually after a dozen seconds."],
             ]) + `<h4>Example: the clean tools</h4>${EXAMPLES.cleanTools}`,
         },
         {
@@ -383,6 +468,7 @@
                 ["Fit to bubble", "Text area = the inside of the bubble again, centred horizontally and vertically, largest size that fits. Font, outline and angle stay. In an oval bubble every line is as wide as the bubble at its height (short lines at the top and bottom) - switch off in Settings > Text &amp; fonts."],
                 ["Panel", "Font size (auto = largest that fits, or a fixed size), horizontal and vertical alignment, rotation. Reset bubble = everything automatic again. Text that was diagonal in the original (map labels) is lettered along the same slant (\"auto\" next to the rotation); turning it to 0° keeps it level."],
                 ["Letters &amp; outline", "Black or white letters; the outline is always the other colour and grows with the text. A white outline in a white bubble is invisible - it is for text over artwork. On a dark text area (white text on black boxes) the letters are white by default (\"auto\")."],
+                ["Opacity", "How solid the letters (and their outline) are: 100% = as usual, lower = the drawing shows through - for a whisper, a sign on glass, a ghost's voice. 100% puts it back."],
                 ["Use in whole project", "Font, bold / italic, letters and outline of this bubble become the project's style: every bubble without a style of its own uses it - on every page, also pages processed later, the preview and exports. Bubbles you styled yourself keep their style; Reset bubble = the project style. \"remove\" next to <b>Project style</b> goes back to the Settings font. \"Use on whole page\" gives the style to every bubble of this page only."],
                 ["Not reviewed yet", "Lettering opens only when every bubble of the page is reviewed (accepted or edited); otherwise the message says how many are left and \"Show it\" jumps to the first. Typed text is saved first, and the bubble open in the panel counts as accepted when it is the only one left (as when you move on with the arrow)."],
                 ["Red box", "The text does not fit - make the box bigger or the font smaller. <b>Box to the text</b> (in the message in the panel) makes the box as big as the text needs at this size, around the same middle."],
@@ -405,6 +491,7 @@
             id: "pages", title: "Pages list",
             html: items([
                 ["Stages &amp; colours", "What every colour and stage name means: <b>Page stages &amp; review</b> (also the \"?\" at the end of the legend)."],
+                ["Project name and &ctdot;", "Above the list: the project's name (point at it: its folder on disk) and the &ctdot; menu: rename (the folder too), archive / restore, open the folder, delete the project."],
                 ["Legend over the chapters", "Every stage with its colour and page count. Click one = only those pages (again = all); Ctrl / Shift + click adds or removes a stage. It is a filter like Status."],
                 ["Chapter card", "The bar (one colour per stage, the grey track = not started), \"x/y reviewed\" (pages whose translation is reviewed), the last change, and one number per stage under it - hover a number for its name. Hover a page tile for its bubble counts."],
                 ["Status &#9663;", "On the right of the toolbar: shows only the pages in the ticked stages (<b>Still to review</b>, <b>Layout to check</b>). It only hides tiles in this list - the bars still count every page and &larr; / &rarr; in the editor still go through every page. <b>Open first matching page</b> starts there. The box around Status and Sort is outlined while a filter or a non-default order is on."],
@@ -442,7 +529,7 @@
                         shortcut, or the arrow past the last bubble) first accepts the bubbles left. <b>accept text + layout</b>
                         = also marks the layout as checked. A fast mode is shown in orange and asks once when switched on:
                         it is quick, but a page can be waved through unread. The next page says what was accepted, with Undo.`],
-                    ["Bubbles without a translation", "Are never accepted - the page stays <i>Partly translated</i> until they are translated (Retranslate) or skipped."],
+                    ["Bubbles without a translation", "Are never accepted - the page stays <i>Partly translated</i> until they are translated (Translate page / Translate bubble) or skipped."],
                 ])}
                 <h4>Exported (optional)</h4>
                 <p>Off by default - an exported page counts as reviewed. Status &rsaquo; <b>Show &ldquo;Exported&rdquo; as a
@@ -488,8 +575,8 @@
                 <h4>Adding terms</h4>
                 ${items([
                     ["Add term", "Type the English and the Polish term on the Glossary tab of the Memory page."],
-                    ["&ldquo;Add to glossary?&rdquo; box", "Appears in the editor after a save when you fixed the same word the same way more than once. <b>Add</b> stores it (and offers to update the old form in the memory), <b>Not a term</b> hides it for good, &times; = not now (until the tab is closed)."],
-                    ["Scan corrections for suggestions", "Local and fast: spelling changes of names / transliterations fixed in at least 2 corrections."],
+                    ["&ldquo;Add to glossary?&rdquo; box", "Appears in the editor after a save when you made the same change of the AI's words more than once (see Scan corrections below), e.g. WIWERNY &rarr; WYWERNY for WYVERN. The field holds the Polish term: change it to the base form before <b>Add</b> if needed (WYWERNA), the model inflects it. After <b>Add</b>, when translated bubbles or memory entries still use the old form, you are offered one Find &amp; replace with a preview. <b>Not a term</b> hides that word for good in this project, &times; = not now (until the tab is closed)."],
+                    ["Scan corrections for suggestions", "Local and fast: the same change of the AI's words made in at least 2 corrections, tied to the English words it belongs to - a re-spelled name (WIWERNY &rarr; WYWERNY for WYVERN) or a term you translate your own way every time (DRAGOON &rarr; SMOCZY JEŹDZIEC). A change of ending only (declining a word) and grammar words do not count, and a word you translate differently in other lines is not offered."],
                     ["Find terms with AI", "One request to the provider: it reads your latest corrections and lists the term changes in base form, also translated terms (DRAGOONS &rarr; JEŹDŹCY WYWERN). Terms that do not occur in the text are dropped. You accept or reject each one."],
                     ["Export / Import JSON", "Backup, or start a new project (next volume, spin-off) with the terms of an old one."],
                 ])}
@@ -512,18 +599,20 @@
             html: items([
                 ["Settings", "Every field saves itself when you leave it. A section that could not be saved (backend not running, or a value to fix) is listed in the <b>Not saved</b> bar at the bottom and marked in the list on the right - click its name to go there; with the backend off it is saved by itself as soon as it answers. Leaving through a link of the app saves first and asks only if that fails; F5 or closing the tab gets the browser's own question, and answering \"stay\" scrolls to what is not saved. If the settings could not be loaded at all, their cards stay locked until the backend answers. The list on the right jumps to a section."],
                 ["Appearance", "Color scheme (System / Light / Dark), separate theme colors for the light and the dark look, and how strongly they tint the surfaces. Stored in this browser only."],
+                ["Language", "Settings &gt; Appearance &gt; <b>Language</b>: the language of the texts (English and Polski). Translated: the project list, the page list, the editor, Memory, Settings, the sidebar and dialogs, these Help texts (Polski) and the <i>Study results</i> page; History is still English, and messages that come from the backend (errors) stay English. Help has its own file per language (frontend/lang/help) - a new language file covers the rest of the interface, Help then stays English. A new language: <b>Add a language…</b>, give its name and code (cs, de, pt-BR) and <b>Create file</b> - the file lists every text in English with an empty value; fill the values in (by hand or with a chat - keep <code>{placeholders}</code> and the tags <code>&lt;0&gt;…&lt;/0&gt;</code> as they are), save, pick the language. An empty value stays English. A file for Polski starts with the built-in translations, so single texts can be fixed. After an update that translates more pages, <b>Add missing texts</b> puts the new ones (empty) into your file. The files live in the <code>lang</code> folder of the app data and go into the Backup; the choice itself is kept in this browser, like the theme, and applies to pages opened after the change."],
                 ["Translation &amp; API keys", "One list of keys, used from the top: when a key hits its limit or fails, the next one switched on takes over - Groq, Gemini and OpenAI-compatible keys can be mixed. Per key: on / off, order (&#9650; &#9660;), provider, model (empty = the provider default; <b>Models</b> asks the server which ones the key can use) and the key itself, never shown again in full. <b>Test</b> translates one line through that key only and shows the result in a box under it (works / limit reached / rejected / no connection). <b>Test the pool</b> = exactly as a page would be translated. Under a key that was used: requests made today, its daily limit and about how many are left, with a bar - the limit as the server named it (Groq says it with every answer, Gemini when its quota is used up) or, without a number, the count where it ran out last time. Only this app's requests are counted (not the same key used elsewhere), so it is an estimate; Google's day ends at midnight Pacific time (09:00 in Poland)."],
-                ["OpenAI-compatible (beta)", "Any server with the OpenAI chat API: OpenRouter, Mistral, DeepSeek, OpenAI, or a local Ollama / LM Studio (no key needed). Give the server address (presets in the field, it ends with /v1) and a model name. Not tested with every server - report problems on GitHub. Changing the address of a saved key asks for the key again: a key is never sent to a new address silently."],
+                ["OpenAI-compatible (beta)", "Any server with the OpenAI chat API: OpenRouter, Mistral, DeepSeek, OpenAI, or a local Ollama / LM Studio (no key needed). Give the server address (presets in the field, it ends with /v1) and a model name. A model on this computer, step by step, with what to expect from a small graphics card: <b>Local model (Ollama)</b>. Cloud models usually translate better. Not tested with every server - report problems on GitHub. Changing the address of a saved key asks for the key again: a key is never sent to a new address silently."],
                 ["A/B experiment and keys", "Both versions of a bubble (with and without memory) always go through the same key and model. If that key is busy at that moment, the pair is skipped instead of comparing two models. What the experiment is: <b>A/B experiment</b>."],
                 ["OCR engine", "CPU or GPU, the text detection model (mobile = about 3x faster on a CPU), CPU threads, oneDNN - after a restart of the backend. If the OCR crashes: python scripts/ocr_selftest.py (its last report is shown there). Explained: <b>Settings: OCR</b>."],
                 ["Add-ons", "Optional downloads that are not needed for translating: <b>Redraw (AI)</b> (big-LaMa, 196 MB). Install shows a progress bar and can be cancelled; Remove deletes it again."],
-                ["Backup &amp; moving", "One zip with the projects, database, settings and your fonts; ticked: API keys, models, logs and this browser's preferences (shortcuts, appearance, editor switches). Import puts everything in place on the other computer. <i>Moving between a PC and a laptop - what to check</i> (unfold it there): work on one computer at a time (import replaces, nothing is merged), the same app version, GPU setting, Windows fonts."],
+                ["Backup &amp; moving", "One zip with the projects, database, settings, your fonts and your language files; ticked: API keys, models, logs, the study results (research folder: replay, work metrics) and this browser's preferences (shortcuts, appearance, editor switches). A study run already on the other computer is kept; the imported copy goes next to it. Import puts everything in place on the other computer. <i>Moving between a PC and a laptop - what to check</i> (unfold it there): work on one computer at a time (import replaces, nothing is merged), the same app version, GPU setting, Windows fonts."],
                 ["Storage &amp; uninstall", "Every folder the app uses with its size: your work (projects, database, settings - only shown, never deleted from the app), model caches, add-ons, logs, old copies of the settings file, data set aside by an import, the program. <b>Check sizes</b> counts them; <b>Folders and sizes</b> folds the whole list, a group title folds one group. Caches and logs can be deleted there (models are downloaded again on the next start). <i>Uninstalling</i> lists the folders to delete by hand after closing the app."],
                 ["Keyboard shortcuts", "Kept in this browser. The full Backup takes them when its box for browser preferences is ticked (the default); <b>Export…</b> / <b>Import…</b> here move only the shortcuts, e.g. to another browser (a key that collides there stays at its default)."],
                 ["Application log", "Settings &gt; About &gt; <b>View recent</b> (then <b>Hide log</b>): the last lines of today's log, newest at the top. Each line has its level: INFO (normal work, also the libraries' notes and the page requests), WARNING (a library warns, nothing failed) and ERROR (something failed) - <i>Errors only</i> shows just those."],
                 ["What's new", "Settings &gt; About, next to the version: the changes of every version, the newest one unfolded (click a version to unfold it)."],
-                ["Sidebar", "The logo / name and <b>Projects</b> above the list go to the start page. With many projects the list scrolls on its own and gets a <i>Find a project</i> field."],
-                ["History", "What the AI translated: when, where (chapter, page, bubble - Open jumps there), the hints it got (memory examples, glossary) and what the bubble says now (edited / accepted / accepted with page / not reviewed). The column names stay on top while you scroll. A memory example shows EN and your PL; for a corrected one the change from the AI text is marked (struck out = the AI text you replaced). Filters: changed by you, not reviewed, chapter, search. <i>Research view</i> adds the A/B columns of the memory experiment, <i>Model</i> (+ key) and <i>Temperature</i> of the call (\"filled in\" = logs from before 07.11.2026, value entered afterwards), and the summary: how often the memory helped at each memory size. <b>Columns</b> shows or hides columns - the normal and the research view keep their own set. Read only."],
+                ["Sidebar", "The logo / name and <b>Projects</b> above the list go to the start page. With many projects the list scrolls on its own and gets a <i>Find a project</i> field. Point at a project: its <b>&ctdot;</b> menu renames it (its folder too), archives / restores it, opens its folder or deletes it - the same menu is on the project card and next to the name on its pages list."],
+                ["Starting the app", "The window opens after a few seconds; the OCR model keeps loading in the background (a notice in the bottom-left corner counts down). Meanwhile everything works except reading pages - those buttons are dimmed. The first start downloads the OCR model (~30 MB on a processor, ~110 MB with an NVIDIA card) and the correction-memory model (~90 MB), once: the notice shows the megabytes, the speed and the time left, with <b>Pause</b> / <b>Resume</b> - what is downloaded stays, also over a restart. Without internet (or with a firewall blocking huggingface.co) it says so and has <b>Try again</b>. The project list shows <b>Getting started</b>: the steps of the first start, ticked off by themselves (<i>Skip the guide</i> hides it; the link next to the title brings it back). Without a translation key pages are still read and cleaned; the translation waits until a key is added, and the translate buttons say where to add it. Only translation (and that first download) needs internet. The app opens in the browser instead of its window when the Microsoft Edge WebView2 Runtime is missing - a notice says so, with the download link. Settings &gt; About &gt; <b>Create desktop shortcut</b> puts a shortcut to the app on the desktop."],
+                ["History", "What the AI translated: when, where (chapter, page, bubble - Open jumps there), the hints it got (memory examples, glossary) and what the bubble says now (edited / accepted / accepted with page / not reviewed). The column names stay on top while you scroll. A memory example shows EN and your PL; for a corrected one the change from the AI text is marked (struck out = the AI text you replaced). Filters: changed by you, not reviewed, chapter, search. <i>Research view</i> adds the A/B columns of the memory experiment, <i>Model</i> (+ key) and <i>Temperature</i> of the call (\"filled in\" = logs from before 07.11.2026, value entered afterwards), and the summary: how often the memory helped at each memory size, plus the link <i>Study results</i> (the replay of examples, read from the research folder). <b>Columns</b> shows or hides columns - the normal and the research view keep their own set. Read only."],
                 ["History: sorting", "Click Time, Where, Source, In the bubble now, Hints, Model or Temperature; again = reverse. By time the rows are grouped by day, by Where by chapter (then page, then bubble) - click a group row to fold it, <b>Fold all</b> for all. Rows at a time (50 / 100 / 250 / all) only says how many are drawn at once: the filters, sorting and the summary always use the whole history."],
                 ["Memory page", "Click a column name (Translation, Type, Used, Saved; on the Glossary tab English, Polish, Used, Source, Added) to sort, again to reverse. Long lists show 200 entries, then Show more."],
             ]),
@@ -534,6 +623,10 @@
                 <p>The memory stores pairs <i>English line &rarr; your Polish</i> from the bubbles you corrected. When a new line is
                 similar enough, up to N such pairs are sent to the AI with it as examples ("translate like this"). Only the
                 text goes to the provider.</p>
+                <p><b>Use the correction memory</b> (at the top of the card) switches it off as a whole: no examples from your
+                corrections, corrections saved meanwhile are not remembered (switching it on later does not bring them back),
+                but the memory model (~90 MB, about 0.5 GB of RAM) is not downloaded or loaded - for a weak computer. The
+                glossary keeps working.</p>
                 ${EXAMPLES.threshold}
                 ${items([
                     ["Similarity threshold", `How alike a stored line must be (0-1). Example: stored <i>"I WON'T LET YOU ESCAPE!"</i>;
@@ -554,6 +647,7 @@
                     ["Glossary post-edit", "After translating, every glossary term is checked; a bubble that misses one gets one short extra request that only puts the term in."],
                     ["Suggest glossary terms", "After you save a correction, a word you fixed the same way at least twice is offered for the glossary."],
                     ["Keep ALL-CAPS", "An ALL-CAPS English line gets an ALL-CAPS Polish translation (manga lettering)."],
+                    ["The same text on a page", "Bubbles of one page with the identical text (say six times \"HAH\") go to the AI once - the others get the same translation."],
                 ])}`,
         },
         {
@@ -589,7 +683,8 @@
                     ["CPU threads", "How many processor cores the OCR may use (0 = all it wants). 2-4 keeps a laptop usable and cooler."],
                     ["oneDNN", "Intel acceleration on the processor; only with Paddle 3.0 (3.3 fails with it)."],
                     ["Self-test", `If the backend crashes during OCR, <code>python scripts/ocr_selftest.py</code> (in the backend folder) tests every
-                        step in a separate process and says which one fails and what to change. A packaged version will have it as a menu entry.`],
+                        step in a separate process and says which one fails and what to change. In the exe: <code>OpenKeyTranslate.exe --ocr-selftest</code>.`],
+                    ["Loading in the background", "The OCR model loads in the background after a start; the notice in the bottom-left corner shows the progress and the time left (from the previous starts). The first start downloads the model (internet needed once)."],
                 ])}
                 <h4>Bubble handling (examples)</h4>
                 ${items([
@@ -616,6 +711,11 @@
                 <p>Lines of text that are on many pages but are not part of the story - a site address, a watermark, credits - can be
                 dropped before translation. Each line of the box is a <b>regular expression</b>: a pattern that describes text.
                 You can also type plain words; they match wherever they appear. Upper / lower case does not matter.</p>
+                <p>Such text is not translated, but it stays in the bubble list as <i>skipped (ignored text)</i> and its
+                letters are erased like a watermark. When that smears it (big styled lettering), select it and press
+                <b>Erase: off</b> - the original stays; <b>Unskip</b> translates it after all. A whole notice above or below the
+                comic is better cut off: <b>More &#9662;</b> &rsaquo; <b>Crop page...</b>. (Pages read before 28.11.2026 show
+                these bubbles after a Re-OCR.)</p>
                 ${items([
                     ["<code>mangasite</code>", "drops every bubble containing \"mangasite\" (MANGASITE.COM, read at Mangasite...)."],
                     ["<code>\\b[\\w-]+\\.(?:com|net|org|gg|io)\\b</code>", "a word, a dot and com / net / org / gg / io = any web address."],
@@ -643,13 +743,13 @@
     function build() {
         dialog = document.createElement("dialog");
         dialog.className = "help-dialog";
-        dialog.setAttribute("aria-label", "Help");
+        dialog.setAttribute("aria-label", L("Help"));
         dialog.innerHTML = `
             <div class="help-frame">
                 <div class="help-head">
-                    <h2>Help</h2>
-                    <span class="text-muted help-hint">Esc or a click outside closes it</span>
-                    <button type="button" class="icon-btn help-close" aria-label="Close help" title="Close (Esc)">&times;</button>
+                    <h2>${L("Help")}</h2>
+                    <span class="text-muted help-hint">${L("Esc or a click outside closes it")}</span>
+                    <button type="button" class="icon-btn help-close" aria-label="${L("Close help")}" title="${L("Close (Esc)")}">&times;</button>
                 </div>
                 <div class="help-body">
                     <nav class="help-nav">${navHtml()}</nav>
@@ -666,20 +766,23 @@
         document.body.appendChild(dialog);
     }
 
+    /** A topic in the interface language: the language file's version when it has one, else the English one. */
+    const topicOf = (t) => (pack && pack.topics && pack.topics[t.id] ? { ...t, ...pack.topics[t.id] } : t);
+
     function navHtml() {
-        const byId = new Map(TOPICS.map((t) => [t.id, t]));
+        const byId = new Map(TOPICS.map((t) => [t.id, topicOf(t)]));
         const listed = new Set(GROUPS.flatMap((g) => g.topics));
         const groups = [...GROUPS];
         const rest = TOPICS.filter((t) => !listed.has(t.id)).map((t) => t.id);   // a topic added without a group
         if (rest.length) groups.push({ title: "More", topics: rest });
         return groups.map((g) => `<details class="help-group" data-group="${g.title}">
-            <summary>${g.title}</summary>
+            <summary>${L(g.title)}</summary>
             ${g.topics.filter((id) => byId.has(id)).map((id) => `<button type="button" data-topic="${id}">${byId.get(id).title}</button>`).join("")}
         </details>`).join("");
     }
 
     function show(topicId) {
-        const topic = TOPICS.find((t) => t.id === topicId) || TOPICS[0];
+        const topic = topicOf(TOPICS.find((t) => t.id === topicId) || TOPICS[0]);
         dialog.querySelectorAll("[data-topic]").forEach((b) => b.classList.toggle("active", b.dataset.topic === topic.id));
         // the group of the open topic unfolds; the others keep what the user did with them
         dialog.querySelectorAll(".help-group").forEach((g) => {
@@ -687,7 +790,7 @@
         });
         const content = dialog.querySelector(".help-content");
         const group = GROUPS.find((g) => g.topics.includes(topic.id));
-        content.innerHTML = `<div class="help-topic-head">${group ? `<span class="help-crumb">${group.title}</span>` : ""}<h3>${topic.title}</h3></div>${topic.html}`;
+        content.innerHTML = `<div class="help-topic-head">${group ? `<span class="help-crumb">${L(group.title)}</span>` : ""}<h3>${topic.title}</h3></div>${topic.html}`;
         content.scrollTop = 0;
         const list = content.querySelector(".help-shortcuts");
         if (list) shortcutsReady.then((m) => { if (m) list.innerHTML = shortcutItems(m); });
@@ -699,12 +802,11 @@
     const stagesReady = import("./stages.js").catch(() => null);
 
     function stageTable(m) {
-        return `<table class="help-stage-table"><thead><tr><th></th><th>Stage</th><th>What is done</th><th>How a page gets there</th></tr></thead>
+        return `<table class="help-stage-table"><thead><tr><th></th><th>${L("Stage")}</th><th>${L("What is done")}</th><th>${L("How a page gets there")}</th></tr></thead>
             <tbody>${[...m.STAGE_GROUPS].reverse().map((g) => `<tr>
                 <td><i class="dot stage-${g.id}"></i></td><td><b>${g.label}</b></td><td>${g.tip}</td><td class="text-muted">${g.how}</td>
             </tr>`).join("")}</tbody></table>
-            <p class="text-muted">Pipeline order from the top. Failed, queued and running pages count as <i>Not started</i>
-            (their own tag on the tile).</p>`;
+            <p class="text-muted">${L("Pipeline order from the top. Failed, queued and running pages count as <i>Not started</i> (their own tag on the tile).")}</p>`;
     }
 
     /* the user's current keyboard shortcuts (js/shortcuts.js; a classic script can still import() a module) */
@@ -714,13 +816,36 @@
 
     function shortcutItems(m) {
         const bindings = m.currentBindings();
+        const t = window.oktI18n ? window.oktI18n.t : (s) => s;     // labels and scopes are keys of the language file
         return items(m.ACTIONS.map((a) => [
-            bindings[a.id] ? m.formatCombo(bindings[a.id]).split(" + ").map((p) => key(p)).join("+") : '<span class="text-muted">no key</span>',
-            `${a.label} <span class="text-muted">(${m.SCOPES[a.scope].toLowerCase()}${a.whileTyping ? ", also while typing" : ""})</span>`,
+            bindings[a.id] ? m.formatCombo(bindings[a.id]).split(" + ").map((p) => key(p)).join("+") : `<span class="text-muted">${L("no key")}</span>`,
+            // " · scope": the scope names can have their own brackets ("Editor (both modes)")
+            `${t(a.label)} <span class="text-muted">&middot; ${t(m.SCOPES[a.scope]).toLowerCase()}${a.whileTyping ? L(", also while typing") : ""}</span>`,
         ]));
     }
 
-    function open(topicId) {
+    /** The content file of the interface language (frontend/lang/help/<code>.js), loaded once; none = English. */
+    let packLoad = null;
+    function loadPack() {
+        packLoad ||= (async () => {
+            try { await window.oktI18n?.ready; } catch { /* English */ }
+            const code = window.oktI18n?.code;
+            if (!code || code === "en") return;
+            try {
+                const m = await import(`../lang/help/${code}.js`);
+                pack = { text: m.text || {} };
+                EXAMPLES = buildExamples();                          // captions through L now
+                pack.topics = typeof m.topics === "function" ? m.topics({ key, mark, tag, items, EX: EXAMPLES }) : {};
+            } catch (e) {
+                pack = null;                                         // no Help file for this language: English
+                console.info(`[HELP] no help texts for "${code}" - English`, e?.message || "");
+            }
+        })();
+        return packLoad;
+    }
+
+    async function open(topicId) {
+        await loadPack();
         if (!dialog) build();
         show(topicId || defaultTopic());
         if (!dialog.open) dialog.showModal();
@@ -734,8 +859,13 @@
         btn.id = "helpBtn";
         btn.type = "button";
         btn.className = "sidebar-link sidebar-button";
-        btn.title = "What the markers, buttons and shortcuts do (?)";
-        btn.textContent = "Help";
+        const label = () => {
+            const _ = window.oktI18n ? window.oktI18n.t : (s) => s;
+            btn.title = _("What the markers, buttons and shortcuts do (?)");
+            btn.textContent = _("Help");
+        };
+        label();
+        window.oktI18n?.ready.then(label);     // the language file may come in after the button is made
         btn.addEventListener("click", () => open());
         footer.appendChild(btn);
     }
