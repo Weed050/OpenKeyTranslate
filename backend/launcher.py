@@ -328,8 +328,11 @@ def main(argv: list[str] | None = None) -> int:
         backend.stop(timeout=60)
         if failed:
             print(f"[SMOKE] FAILED - failed: {', '.join(failed)}")
-            return 1
+            _exit_now(1)
         print("[SMOKE] all checks passed")
+        # _exit_now, not a normal interpreter exit: a window js_api call (js/theme.js -> title_bar) still answering the
+        # closed window raised a .NET exception that pythonnet could not convert during finalisation -> crash, exit 1
+        _exit_now(0)
         return 0
 
     if not use_window:
