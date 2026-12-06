@@ -22,13 +22,20 @@ where it runs:
     %LOCALAPPDATA%\\OpenKeyTranslate\\WebView2 - separate from every browser's, as a second browser would be (Settings >
     Backup carries the preferences over);
   - pywebview / pythonnet / the WebView2 runtime missing, or WebView2 not starting: launcher.py falls back to the
-    browser and says why (`unavailable_reason`, run() -> "failed").
+    browser and says why (`unavailable_reason`, run() -> "failed");
+  - the title bar (drawn by Windows, not by the page) follows the app's light / dark theme, not only Windows' own
+    setting: pywebview colours it by the Windows setting alone, so a dark app on a light Windows had a white bar over
+    it. js/theme.js reports the scheme and the colours of the pages (window.pywebview.api.title_bar) on every change;
+    the last report is kept in the window profile for the next start (no wrong-coloured bar before the page loads).
+    Windows 10 can only switch the bar dark / light; Windows 11 also takes the exact colours (`_title_bar`).
 Windows only: pywebview has other engines elsewhere, but the patches below are written for WebView2.
 """
 
 import ctypes
 import html
+import json
 import os
+import re
 import sys
 import threading
 import webbrowser
@@ -160,8 +167,112 @@ def _open_app_window(url: str) -> None:
 
     def create():
         webview.create_window(TITLE, url, width=1280, height=860, min_size=(700, 500), text_select=True,
-                              zoomable=True, background_color=_background())
+                              zoomable=True, background_color=_background(), js_api=_PAGE_API)
     threading.Thread(target=create, daemon=True).start()
+
+
+# ------------------------------------------------------------------ title bar colours (module doc)
+
+_TITLE_FILE = "okt_title_bar.json"      # in data_dir(): the last scheme the pages reported
+_title = {"dark": None, "caption": None, "text": None}  # dark None = follow Windows; colours = COLORREF 0x00BBGGRR
+_title_windows: set[int] = set()        # HWNDs of the app windows
+_title_lock = threading.Lock()
+
+
+def _colorref(css) -> int | None:
+    """'rgb(r, g, b)' / 'rgba(...)' / '#rrggbb' (what getComputedStyle gives) -> COLORREF; anything else -> None."""
+    s = str(css or "").strip().lower()
+    m = re.fullmatch(r"rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})(?:\s*[,/]\s*[\d.]+%?)?\s*\)", s)
+    if m:
+        r, g, b = (min(255, int(v)) for v in m.groups())
+    elif re.fullmatch(r"#[0-9a-f]{6}", s):
+        r, g, b = int(s[1:3], 16), int(s[3:5], 16), int(s[5:7], 16)
+    else:
+        return None
+    return r | (g << 8) | (b << 16)
+
+
+def _load_title() -> None:
+    try:
+        with open(os.path.join(data_dir(), _TITLE_FILE), encoding="utf-8") as f:
+            saved = json.load(f)
+        _title.update(dark=bool(saved["dark"]), caption=saved.get("caption"), text=saved.get("text"))
+    except Exception:
+        pass                            # first start / unreadable: Windows' setting until a page reports
+
+
+def _save_title() -> None:
+    try:
+        os.makedirs(data_dir(), exist_ok=True)
+        with open(os.path.join(data_dir(), _TITLE_FILE), "w", encoding="utf-8") as f:
+            json.dump(_title, f)
+    except OSError:
+        pass
+
+
+def _is_dark() -> bool:
+    return _title["dark"] if _title["dark"] is not None else _dark_system()
+
+
+def _title_bar(hwnd: int, repaint: bool) -> None:
+    """Colour one window's title bar from _title. DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (19 before Windows 10 20H1);
+    DWMWA_CAPTION_COLOR / TEXT_COLOR = 35 / 36 exist from Windows 11 only - on 10 they fail without harm."""
+    from ctypes import wintypes
+    dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+    dwm.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    dark = ctypes.c_int(int(_is_dark()))
+    if dwm(hwnd, 20, ctypes.byref(dark), 4) != 0:
+        dwm(hwnd, 19, ctypes.byref(dark), 4)
+    for attr, colour in ((35, _title["caption"]), (36, _title["text"])):
+        value = ctypes.c_uint(0xFFFFFFFF if colour is None else colour)      # DWMWA_COLOR_DEFAULT
+        dwm(hwnd, attr, ctypes.byref(value), 4)
+    if repaint:
+        # Windows 10 repaints the bar only when the frame changes or the window is (de)activated: do both, ending in
+        # the state the window really is in
+        user32 = ctypes.windll.user32
+        user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+        active = user32.GetForegroundWindow() == hwnd
+        user32.PostMessageW(hwnd, 0x0086, int(not active), 0)            # WM_NCACTIVATE
+        user32.PostMessageW(hwnd, 0x0086, int(active), 0)
+
+
+def _patch_title_bar() -> None:
+    """pywebview colours the bar of each new window (and again on every Windows preference change) by the Windows
+    setting: its BrowserForm.update_title_bar_theme uses _title instead, so the app's theme wins."""
+    from webview.platforms import winforms
+    form = winforms.BrowserView.BrowserForm
+    if getattr(form, "_okt_title_bar", False):
+        return
+
+    def update_title_bar_theme(self):
+        hwnd = self.Handle.ToInt32()
+        with _title_lock:
+            _title_windows.add(hwnd)
+        _title_bar(hwnd, repaint=False)
+    form.update_title_bar_theme = update_title_bar_theme
+    form._okt_title_bar = True
+
+
+class _PageApi:
+    """window.pywebview.api of the app windows - called by js/theme.js only."""
+
+    def title_bar(self, dark, caption=None, text=None):
+        """The pages' scheme ("dark": bool) and colours (CSS rgb()): every app window's bar follows; kept for the next
+        start. -> True when something changed."""
+        new = {"dark": bool(dark), "caption": _colorref(caption), "text": _colorref(text)}
+        with _title_lock:
+            if new == _title:
+                return False
+            _title.update(new)
+            windows = [h for h in _title_windows if ctypes.windll.user32.IsWindow(h)]
+            _title_windows.intersection_update(windows)
+        _save_title()
+        for hwnd in windows:
+            _title_bar(hwnd, repaint=True)
+        return True
+
+
+_PAGE_API = _PageApi()
 
 
 def _patch_edge() -> None:
@@ -211,13 +322,25 @@ def _dark_system() -> bool:
 
 
 def _background() -> str:
-    """The colour shown before a page paints (no white flash on a dark system)."""
-    return "#1d1f23" if _dark_system() else "#f6f6f4"
+    """The colour shown before a page paints (no white flash in a dark app / on a dark system)."""
+    return "#1d1f23" if _is_dark() else "#f6f6f4"
+
+
+_LIGHT_VARS = "--bg: #f6f6f4; --fg: #22252a; --muted: #6b7078; --err: #b3261e;"
+_DARK_VARS = "--bg: #1d1f23; --fg: #e6e6e3; --muted: #9da2aa; --err: #f2b8b5;"
+
+
+def _scheme_css() -> str:
+    """Start / error page colours: the app's last scheme when known, else the system's."""
+    if _title["dark"] is None:
+        return (f":root {{ color-scheme: light dark; {_LIGHT_VARS} }}\n"
+                f"@media (prefers-color-scheme: dark) {{ :root {{ {_DARK_VARS} }} }}")
+    dark = _title["dark"]
+    return f":root {{ color-scheme: {'dark' if dark else 'light'}; {_DARK_VARS if dark else _LIGHT_VARS} }}"
 
 
 _PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>OpenKeyTranslate</title><style>
-:root {{ color-scheme: light dark; --bg: #f6f6f4; --fg: #22252a; --muted: #6b7078; --err: #b3261e; }}
-@media (prefers-color-scheme: dark) {{ :root {{ --bg: #1d1f23; --fg: #e6e6e3; --muted: #9da2aa; --err: #f2b8b5; }} }}
+{scheme}
 html, body {{ height: 100%; margin: 0; }}
 body {{ background: var(--bg); color: var(--fg); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; display: grid;
        place-items: center; cursor: default; }}
@@ -260,7 +383,7 @@ _START_STYLE = (
 
 
 def _start_page() -> str:
-    return _PAGE.format(body=(
+    return _PAGE.format(scheme=_scheme_css(), body=(
         _START_STYLE + _LOGO +
         '<h1>OpenKeyTranslate</h1>'
         '<div class="typing" aria-label="Starting"><i></i><i></i><i></i></div>'
@@ -271,7 +394,7 @@ def _start_page() -> str:
 
 
 def _error_page(error: str) -> str:
-    return _PAGE.format(body=(
+    return _PAGE.format(scheme=_scheme_css(), body=(
         "<h1>OpenKeyTranslate could not start</h1>"
         f"<pre>{html.escape(error or 'unknown error')}</pre>"
         "<p>Details: the newest app.log / errors.log in %APPDATA%\\OpenKeyTranslate\\logs (and crash.log there).</p>"
@@ -293,12 +416,17 @@ def run(target, origin: str, *, devtools: bool = False, icon: str | None = None,
 
     _origin = origin.rstrip("/")
     _patch_edge()
+    _load_title()
+    try:
+        _patch_title_bar()
+    except Exception as e:          # a pywebview without that method: the bar simply follows Windows, as before
+        print(f"[WINDOW] title bar colours not patched: {type(e).__name__}: {e}")
     webview.settings["ALLOW_DOWNLOADS"] = True
     url = target if isinstance(target, str) else None
     window = webview.create_window(
         TITLE, url=url, html=None if url else _start_page(), width=1366, height=860, min_size=(900, 600),
         maximized=check is None, minimized=check is not None, text_select=True, zoomable=True,
-        background_color=_background())
+        background_color=_background(), js_api=_PAGE_API)
     _state["master"] = window
     outcome = {"failed": False}
 

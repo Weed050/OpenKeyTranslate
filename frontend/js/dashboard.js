@@ -283,7 +283,11 @@ document.getElementById("importBtn").addEventListener("click", async () => {
 
     try {
         const result = await api.projects.import(selectedPath, projectName);
-        statusMsg.textContent = result.message;
+        // the page's own words (result.message is the backend's English); the name differs when the folder name
+        // had to be changed (characters Windows does not allow, a name already taken)
+        statusMsg.textContent = result.name && result.name !== projectName.trim()
+            ? _("Project created - its folder is called \"{name}\". Open it in the list above.", { name: result.name })
+            : _("Project created - open it in the list above.");
         document.getElementById("projectName").value = "";
         selectedPath = "";
         nameSuggestions = [];

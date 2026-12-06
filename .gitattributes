@@ -3,3 +3,5 @@ docs/** linguist-documentation
 # Git hooks run in bash - CRLF would break them on Windows
 .githooks/* text eol=lf
 *.sh text eol=lf
+# batch files go into the zip of the exe: cmd.exe wants CRLF (with LF a line can be read wrong)
+*.bat text eol=crlf

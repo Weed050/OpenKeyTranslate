@@ -2,6 +2,72 @@
 
 All notable changes to OpenKeyTranslate. Versions follow `APP_VERSION` in `backend/core/config.py`.
 
+## [0.7.3] - 2026-12-04
+
+Polish after a tester's first run.
+
+### Changed
+- **No direct link to Google AI Studio any more.** For a Gemini key the app now says: type *Google AI Studio API
+  key* into a search engine, sign in, *Get API key* - the link sent people whose Google account is not confirmed as
+  an adult's (a school / work account, or no age set) to a page about the age requirement, and they did not know why.
+  Settings (quick start + a note about that page), Getting started, the start guide PDF and the "key rejected"
+  message say so.
+- **The first start asks the language** (Polski / English, the system's language first) before anything else; it
+  can be changed later in Settings > Appearance.
+- **Run OCR + translation explains its steps** (what reading, erasing and saving do; only the text goes to the AI
+  service), and the page opens as soon as it is read and cleaned: **the translation runs after that, with the page
+  usable** - the clean tools are no longer blocked while it waits. Re-OCR does the same; drafts it carried over are
+  not translated again.
+- **A failed or stopped translation is not started again by itself.** Back + Forward after an overloaded server or a
+  Stop used to send the same request again; the page now says when the last try failed and why, with *Translate
+  now*.
+- **The corner notice of the model download / loading can be made small** (the – button): a small pill with the
+  percentage stays for the session, a click opens it again. It no longer covers the sidebar.
+- **Getting started can be found again**: a *Getting started 4/6* link in the sidebar of every page while the guide
+  is on, and a *← Back to Getting started* bar on the page a step's button opened - on the key step it notices when
+  a key works and says the next step.
+- **Undo clean list: pointing at an entry brings its area into view** (the view glides there and back when the
+  pointer leaves the list); before, an area off screen was outlined where nobody could see it.
+- **Bubble list: the arrow keys keep the selected bubble in view**, with the next one visible below it.
+- Export (a page in the editor, pages from the page list): the message says the folder, with *Copy path* and *Show
+  file* / *Open folder*.
+- **The start guide is a step-by-step guide with pictures** (20 pages, Polish): first start, a key (a made-up one in
+  the pictures), a project, the first page from OCR to export, the AI clean add-on (install, what Redraw (AI) does,
+  remove), keyboard shortcuts, uninstall. The pictures are the real app on a made-up comic page
+  (`packaging/guide/make_screens.py`). In the zip it is called **"INSTRUKCJA (zacznij tutaj).pdf"**, and README.txt
+  starts by pointing to it - testers read README.txt (short English notes) instead of the guide.
+- **The window's title bar follows the app's theme** (dark app = dark title bar, also on a light Windows; on
+  Windows 11 in the page's own colours). The last theme is remembered, so the bar is right from the start.
+- **History in Polish** (and any interface language): filters, columns, the summary, the Research view.
+- The notices at the top of the pages (no usable key, server not reachable, WebView2 missing / not starting) are in
+  the interface language. On a fresh install "No usable translation key" no longer comes twice (once more as an
+  empty key row).
+- The progress card of a page run says all its steps in the interface language (two were still English).
+
+### Added
+- **Uninstall OpenKeyTranslate.bat** in the program folder (from the source code: `python launcher.py
+  --uninstall`): lists everything the app keeps on the computer with sizes - projects and the database listed but not
+  marked - and moves what stays marked to the **Recycle Bin** (Restore there brings it back), the program folder last.
+  Settings > Storage & uninstall says the same.
+- **Bring back the previous translations** after *Retranslate page* (in its message, and later in More ▾): a
+  retranslation clicked by mistake can be taken back; bubbles changed since keep the change. Until Re-OCR of the page
+  or a restart of the app.
+- **Polygon clean areas show their keys** in a bar at the bottom of the page: corners so far, Enter / double-click /
+  first corner closes, Backspace takes a corner back, Esc cancels.
+- **A one-time keyboard tip in the editor** (arrows = previous / next bubble, Ctrl+arrows = page, …) with a link to
+  Settings > Keyboard shortcuts.
+- Settings: an **"Advanced"** note on Correction memory, OCR engine and OCR: bubble handling - the defaults suit most
+  comics.
+
+### Fixed
+- **A clean area that changes nothing is not added to Undo clean** (Erase text over letters erased already, Fill
+  with background on a plain colour); the message says so. Erase text where no text is found says what to use
+  instead.
+- Settings > keys: the "Not usable yet" line under a key disappears as soon as the key is pasted (it stayed until the
+  page was opened again), and it says "no API key" (in Polish it said "no keyboard key" - the same English text as in
+  the shortcut list).
+- New project: the message after *Create project* is in the interface language.
+
 ## [0.7.2] - 2026-11-29
 
 ### Changed

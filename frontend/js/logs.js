@@ -16,12 +16,13 @@
  * Where by chapter; both groups fold with a click. Rows are DRAWN in chunks (50 / 100 / 250 / all) - the whole
  * history is loaded once, so filters, sorting and the summary always see every bubble.
  * Display only: nothing here changes what is logged.
+ * Texts: js/lang.js (_ / _n / _h); the badge words "exact" / "fuzzy" are the memory lanes of the study.
  */
 
 import { api } from "./api.js";
 import { renderSidebar } from "./nav.js";
 import { diffHtml as sharedDiffHtml } from "./diff.js";
-import { ready } from "./lang.js";
+import { ready, _, _n, _h, locale } from "./lang.js";
 
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
@@ -106,8 +107,8 @@ function applyResearch() {
     document.getElementById("logsSummary").classList.toggle("hidden", !isResearch() || !allRows.length);
     document.getElementById("studyResultsLink")?.classList.toggle("hidden", !isResearch());   // research.html (replay)
     document.getElementById("logsIntro").textContent = isResearch()
-        ? "Research view: every zero-shot vs. memory-injected pair the correction-memory experiment is evaluated from. Read-only - never fed back into translation. Click a column name to sort."
-        : "What the AI translated, where, what it was given as hints - and what the bubble says now. Click a column name to sort.";
+        ? _("Research view: every zero-shot vs. memory-injected pair the correction-memory experiment is evaluated from. Read-only - never fed back into translation. Click a column name to sort.")
+        : _("What the AI translated, where, what it was given as hints - and what the bubble says now. Click a column name to sort.");
     renderColumnMenu();
     renderHead();
 }
@@ -121,7 +122,7 @@ async function loadLogs() {
             api.corrections.listByProject(projectId).catch(() => []),     // only for the hit-rate table
         ]);
     } catch (e) {
-        tableBody.innerHTML = `<tr><td colspan="${visibleColumns().length}">Couldn't load logs: ${escapeHtml(e.message)}</td></tr>`;
+        tableBody.innerHTML = `<tr><td colspan="${visibleColumns().length}">${_h("Couldn't load the history: {error}", { error: escapeHtml(e.message) })}</td></tr>`;
         return;
     }
     const groups = new Map();
@@ -134,7 +135,7 @@ async function loadLogs() {
     allRows = [...groups.values()].filter((g) => g.zero_shot || g.memory_injected);
 
     const chapters = [...new Set(allRows.map((g) => base(g).chapter).filter(Boolean))].sort(natural);
-    document.getElementById("logsChapterSelect").innerHTML = '<option value="">All chapters</option>'
+    document.getElementById("logsChapterSelect").innerHTML = `<option value="">${_h("All chapters")}</option>`
         + chapters.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
     renderSummary(allRows);
     countFilterOptions();
@@ -218,38 +219,38 @@ function hintRank(g) {
  */
 function columns() {
     const cols = [
-        { id: "time", label: "Time", width: "78px", sort: { dir: "desc", cmp: (a, b) => natural(base(a).created_at, base(b).created_at) || base(a).id - base(b).id },
+        { id: "time", label: _("Time"), width: "78px", sort: { dir: "desc", cmp: (a, b) => natural(base(a).created_at, base(b).created_at) || base(a).id - base(b).id },
           cell: (g, ctx) => `<td class="logs-time">${timeCell(base(g).created_at, ctx.sortKey !== "time")}</td>` },
-        { id: "where", label: "Where", width: "180px",
+        { id: "where", label: _("Where"), width: "180px",
           sort: { dir: "asc", cmp: (a, b) => natural(base(a).chapter, base(b).chapter) || natural(base(a).file_name, base(b).file_name)
                                              || (base(a).bubble_no || 1e9) - (base(b).bubble_no || 1e9) },
-          title: "Chapter, page and the bubble's number on the page now - sorted by chapter, then page, then bubble",
+          title: _("Chapter, page and the bubble's number on the page now - sorted by chapter, then page, then bubble"),
           cell: (g) => `<td>${whereCell(base(g))}</td>` },
-        { id: "source", label: "Source (EN)", sort: { dir: "asc", cmp: (a, b) => natural(base(a).source_text, base(b).source_text) },
+        { id: "source", label: _("Source (EN)"), sort: { dir: "asc", cmp: (a, b) => natural(base(a).source_text, base(b).source_text) },
           cell: (g) => `<td>${escapeHtml(base(g).source_text)}</td>` },
     ];
     if (isResearch()) {
         cols.push(
-            { id: "zero", label: "Zero-shot (no memory)", cell: (g) => `<td>${zeroShotCell(g)}</td>` },
-            { id: "memory", label: "Memory-injected", cell: (g) => `<td>${memoryCell(g)}</td>` },
+            { id: "zero", label: _("Zero-shot (no memory)"), cell: (g) => `<td>${zeroShotCell(g)}</td>` },
+            { id: "memory", label: _("Memory-injected"), cell: (g) => `<td>${memoryCell(g)}</td>` },
         );
     } else {
-        cols.push({ id: "ai", label: "AI translation", cell: (g) => `<td>${escapeHtml(shownLog(g).output_text || "")}</td>` });
+        cols.push({ id: "ai", label: _("AI translation"), cell: (g) => `<td>${escapeHtml(shownLog(g).output_text || "")}</td>` });
     }
     cols.push(
-        { id: "now", label: "In the bubble now", title: "Sorted: edited, accepted, accepted with the page, not reviewed, bubble gone",
+        { id: "now", label: _("In the bubble now"), title: _("Sorted: edited, accepted, accepted with the page, not reviewed, bubble gone"),
           sort: { dir: "asc", cmp: (a, b) => STATUS_RANK[nowStatus(a)] - STATUS_RANK[nowStatus(b)] },
           cell: (g) => `<td>${nowCell(g)}</td>` },
-        { id: "hints", label: "Hints given to the AI", width: "21%",
-          title: "Sorted: memory + glossary, memory only, glossary only, no hints (then newest first)",
+        { id: "hints", label: _("Hints given to the AI"), width: "21%",
+          title: _("Sorted: memory + glossary, memory only, glossary only, no hints (then newest first)"),
           sort: { dir: "asc", cmp: (a, b) => hintRank(a) - hintRank(b) || natural(base(b).created_at, base(a).created_at) },
           cell: (g) => `<td>${injectionCell(shownLog(g))}</td>` },
-        { id: "model", label: "Model", width: "150px", hidden: { normal: true },
-          title: "Model that wrote the shown translation and the API key that served it (the A/B pair always uses the same key and model)",
+        { id: "model", label: _("Model"), width: "150px", hidden: { normal: true },
+          title: _("Model that wrote the shown translation and the API key that served it (the A/B pair always uses the same key and model)"),
           sort: { dir: "asc", cmp: (a, b) => natural(shownLog(a).model_used, shownLog(b).model_used) || natural(shownLog(a).key_label, shownLog(b).key_label) },
           cell: (g) => `<td class="logs-model">${modelCell(shownLog(g))}</td>` },
-        { id: "temp", label: "Temperature", width: "104px", hidden: { normal: true },
-          title: "Sampling temperature of the call (logged since 07.11.2026; \"filled in\" = older rows, value entered afterwards from the setting of that time; \"ignored\" = Gemini 3.6 Flash / 3.5 Flash-Lite or newer, the value had no effect). Split the A/B data by it when it changed",
+        { id: "temp", label: _("Temperature"), width: "104px", hidden: { normal: true },
+          title: _("Sampling temperature of the call (logged since 07.11.2026; \"filled in\" = older rows, value entered afterwards from the setting of that time; \"ignored\" = Gemini 3.6 Flash / 3.5 Flash-Lite or newer, the value had no effect). Split the A/B data by it when it changed"),
           sort: { dir: "asc", cmp: (a, b) => (temperatureOf(a) ?? 99) - (temperatureOf(b) ?? 99) || natural(base(b).created_at, base(a).created_at) },
           cell: (g) => `<td class="logs-temp">${temperatureCell(shownLog(g))}</td>` },
     );
@@ -284,12 +285,12 @@ function renderColumnMenu() {
     const choice = columnChoice();
     const cols = columns();
     const shownCount = cols.filter((c) => isShown(c, choice)).length;
-    pop.innerHTML = `<div class="cols-head">${isResearch() ? "Research view" : "Normal view"} columns</div>`
+    pop.innerHTML = `<div class="cols-head">${isResearch() ? _h("Research view columns") : _h("Normal view columns")}</div>`
         + cols.map((c) => {
             const on = isShown(c, choice);
             return `<label title="${escapeHtml(c.title || "")}"><input type="checkbox" data-col="${c.id}"${on ? " checked" : ""}${on && shownCount === 1 ? " disabled" : ""}> ${escapeHtml(c.label)}</label>`;
         }).join("")
-        + '<button type="button" id="colsReset">Default columns</button>';
+        + `<button type="button" id="colsReset">${_h("Default columns")}</button>`;
     pop.querySelectorAll("input[data-col]").forEach((box) => box.addEventListener("change", () => {
         const next = columnChoice();
         next[box.dataset.col] = box.checked;
@@ -319,13 +320,13 @@ function temperatureOf(g) {
 
 function temperatureCell(log) {
     const inj = log.injection || {};
-    if (typeof inj.temperature !== "number") return '<span class="cell-none" title="Not logged">-</span>';
+    if (typeof inj.temperature !== "number") return `<span class="cell-none" title="${_h("Not logged")}">-</span>`;
     const filled = inj.temperature_backfilled;
     if (inj.temperature_ignored) {
-        return withMeta(`${inj.temperature}`, `<span class="cell-none" title="The model that answered (Gemini 3.6 Flash, 3.5 Flash-Lite or newer) ignores the temperature: this is the setting, it had no effect">ignored</span>`);
+        return withMeta(`${inj.temperature}`, `<span class="cell-none" title="${_h("The model that answered (Gemini 3.6 Flash, 3.5 Flash-Lite or newer) ignores the temperature: this is the setting, it had no effect")}">${_h("ignored")}</span>`);
     }
     return filled
-        ? withMeta(`${inj.temperature}`, `<span class="cell-none" title="Translated before the temperature was logged: the value was entered afterwards (${escapeHtml(filled)}) from the setting of that time">filled in</span>`)
+        ? withMeta(`${inj.temperature}`, `<span class="cell-none" title="${_h("Translated before the temperature was logged: the value was entered afterwards ({date}) from the setting of that time", { date: escapeHtml(filled) })}">${_h("filled in")}</span>`)
         : `${inj.temperature}`;
 }
 
@@ -343,7 +344,8 @@ function renderHead() {
     const head = document.getElementById("logsHead");
     head.innerHTML = cols.map((c) => {
         const sorted = c.sort && sort.key === c.id;
-        const tip = c.sort ? `${c.title ? c.title + ". " : ""}Click to sort${sorted ? " (again: reverse)" : ""}` : c.title || "";
+        const click = sorted ? _("Click to sort (again: reverse)") : _("Click to sort");
+        const tip = c.sort ? (c.title ? `${c.title}. ${click}` : click) : c.title || "";
         return `<th data-col="${c.id}" class="${c.sort ? "sortable" : ""}${sorted ? " sorted" : ""}" title="${escapeHtml(tip)}">${escapeHtml(c.label)}${sorted
             ? `<span class="arrow">${sort.dir === "asc" ? "▴" : "▾"}</span>` : ""}</th>`;
     }).join("");
@@ -369,7 +371,7 @@ function sortedRows() {
 function groupLabel(g) {
     const { key } = loadSort();
     if (key === "time") return dayLabel(base(g).created_at);
-    if (key === "where") return base(g).chapter || "No chapter";
+    if (key === "where") return base(g).chapter || _("No chapter");
     return null;
 }
 
@@ -380,14 +382,14 @@ function renderRows() {
     const rows = sortedRows();
     const cols = visibleColumns();
     const span = cols.length;
-    document.getElementById("countBadge").textContent = `${rows.length} bubble${rows.length === 1 ? "" : "s"}`;
+    document.getElementById("countBadge").textContent = _n(rows.length, "{n} bubble", "{n} bubbles");
     document.getElementById("bandCount").textContent = document.getElementById("countBadge").textContent;
     const more = document.getElementById("logsMore");
     const note = document.getElementById("logsShownNote");
     if (!rows.length) {
         tableBody.innerHTML = `<tr><td colspan="${span}" class="text-muted">${allRows.length
-            ? "No bubbles match this filter."
-            : "No translations yet - process a page to fill the history."}</td></tr>`;
+            ? _h("No bubbles match this filter.")
+            : _h("No translations yet - process a page to fill the history.")}</td></tr>`;
         more.classList.add("hidden");
         note.textContent = "";
         return;
@@ -405,8 +407,10 @@ function renderRows() {
             const sep = document.createElement("tr");
             sep.className = "logs-group" + (folded.has(label) ? " folded" : "");
             const n = perGroup.get(label);
-            sep.innerHTML = `<td colspan="${span}"><span class="chev">&#9656;</span>${escapeHtml(label)}<span class="group-count">${n} bubble${n === 1 ? "" : "s"}</span></td>`;
-            sep.title = folded.has(label) ? `Click to show this ${key === "where" ? "chapter" : "day"}` : `Click to fold this ${key === "where" ? "chapter" : "day"}`;
+            sep.innerHTML = `<td colspan="${span}"><span class="chev">&#9656;</span>${escapeHtml(label)}<span class="group-count">${escapeHtml(_n(n, "{n} bubble", "{n} bubbles"))}</span></td>`;
+            sep.title = key === "where"
+                ? (folded.has(label) ? _("Click to show this chapter") : _("Click to fold this chapter"))
+                : (folded.has(label) ? _("Click to show this day") : _("Click to fold this day"));
             sep.addEventListener("click", () => {
                 if (folded.has(label)) folded.delete(label); else folded.add(label);
                 saveFolded();
@@ -419,41 +423,45 @@ function renderRows() {
     });
     const foldBtn = document.getElementById("foldAllBtn");
     foldBtn.disabled = !perGroup.size;
-    const noun = key === "where" ? "chapters" : "days";
-    foldBtn.textContent = perGroup.size && [...perGroup.keys()].every((d) => folded.has(d)) ? `Unfold all ${noun}` : `Fold all ${noun}`;
+    const allFolded = perGroup.size && [...perGroup.keys()].every((d) => folded.has(d));
+    foldBtn.textContent = key === "where"
+        ? (allFolded ? _("Unfold all chapters") : _("Fold all chapters"))
+        : (allFolded ? _("Unfold all days") : _("Fold all days"));
+    foldBtn.title = key === "where" ? _("Fold or unfold every chapter") : _("Fold or unfold every day");
     const left = rows.length - shown.length;
     more.classList.toggle("hidden", left <= 0);
     const step = pageSize() || left;
-    more.textContent = `Show ${Math.min(step, left)} more`;
+    more.textContent = _n(Math.min(step, left), "Show {n} more", "Show {n} more");
     more.onclick = () => { shownCount += step; renderRows(); };
-    note.textContent = left > 0 ? `${shown.length} of ${rows.length} shown` : `all ${rows.length} shown`;
+    note.textContent = left > 0 ? _("{shown} of {total} shown", { shown: shown.length, total: rows.length })
+        : _n(rows.length, "{n} shown", "all {n} shown");
 }
 
 function dayLabel(iso) {
-    if (!iso) return "Unknown date";
+    if (!iso) return _("Unknown date");
     const d = new Date(iso);
     const today = new Date();
     const yesterday = new Date(Date.now() - 864e5);
-    if (d.toDateString() === today.toDateString()) return "Today";
-    if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
-    return d.toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "long", day: "numeric" });
+    if (d.toDateString() === today.toDateString()) return _("Today");
+    if (d.toDateString() === yesterday.toDateString()) return _("Yesterday");
+    return d.toLocaleDateString(locale(), { weekday: "short", year: "numeric", month: "long", day: "numeric" });
 }
 
 /** Time of day; the date under it when the rows are not grouped by day (sorted by something else than Time). */
 function timeCell(iso, withDate) {
     if (!iso) return "";
     const d = new Date(iso);
-    const t = escapeHtml(d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
-    return withDate ? `${t}<div class="logs-date">${escapeHtml(d.toLocaleDateString(undefined, { day: "numeric", month: "short" }))}</div>` : t;
+    const t = escapeHtml(d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }));
+    return withDate ? `${t}<div class="logs-date">${escapeHtml(d.toLocaleDateString(locale(), { day: "numeric", month: "short" }))}</div>` : t;
 }
 
 function whereCell(b) {
     const page = (b.file_name || "").replace(/\.[^.]+$/, "");
-    const bubble = b.bubble_no ? `#${b.bubble_no}` : '<span title="Deleted, merged or split since">bubble gone</span>';
+    const bubble = b.bubble_no ? `#${b.bubble_no}` : `<span title="${_h("Deleted, merged or split since")}">${_h("bubble gone")}</span>`;
     const href = `editor.html?project=${encodeURIComponent(projectId)}&page=${b.page_id}${b.bubble_no ? `&bubble=${b.bubble_no - 1}` : ""}`;
     return `<div class="logs-where">
         <span class="w-chapter">${escapeHtml(b.chapter || "?")}</span>
-        <a class="w-open" href="${href}" title="Open this bubble in the editor">Open</a>
+        <a class="w-open" href="${href}" title="${_h("Open this bubble in the editor")}">${_h("Open")}</a>
         <span class="w-page">${escapeHtml(page)} &middot; ${bubble}</span>
     </div>`;
 }
@@ -464,32 +472,32 @@ const withMeta = (text, badges = "") => `<div>${text}</div><div class="cell-meta
 function zeroShotCell(g) {
     const ab = !!(g.memory_injected && g.zero_shot);
     return g.zero_shot
-        ? withMeta(escapeHtml(g.zero_shot.output_text), ab ? '<span class="badge" title="Same payload without memory (A/B counterfactual)">A/B</span>' : "")
+        ? withMeta(escapeHtml(g.zero_shot.output_text), ab ? `<span class="badge" title="${_h("Same payload without memory (A/B counterfactual)")}">A/B</span>` : "")
         : '<span class="cell-none">-</span>';
 }
 
 function memoryCell(g) {
     return g.memory_injected
         ? withMeta(escapeHtml(g.memory_injected.output_text), laneBadge(g) + similarityBadge(g.memory_injected.similarity_score))
-        : '<span class="cell-none" title="No memory entry was similar enough - only the zero-shot translation exists">-</span>';
+        : `<span class="cell-none" title="${_h("No memory entry was similar enough - only the zero-shot translation exists")}">-</span>`;
 }
 
 function nowCell(g) {
     const b = base(g);
     const status = nowStatus(g);
-    if (status === "gone") return '<span class="cell-none">bubble no longer on the page</span>';
+    if (status === "gone") return `<span class="cell-none">${_h("bubble no longer on the page")}</span>`;
     const ai = shownLog(g).output_text || "";
     const now = b.current_translation;
     const badge = {
-        open: '<span class="badge stage-badge" data-status="translated" title="Not reviewed in the editor yet">not reviewed</span>',
-        accepted: '<span class="badge stage-badge" data-status="reviewed" title="You accepted the AI text unchanged">accepted</span>',
-        page: '<span class="badge stage-badge" data-status="reviewed" title="Accepted together with the whole page (Accept page / review mode) - maybe not read on its own">accepted with page</span>',
-        edited: '<span class="badge stage-badge" data-status="checked" title="You edited the AI text">edited</span>',
+        open: `<span class="badge stage-badge" data-status="translated" title="${_h("Not reviewed in the editor yet")}">${_h("not reviewed")}</span>`,
+        accepted: `<span class="badge stage-badge" data-status="reviewed" title="${_h("The AI text was accepted unchanged")}">${_h("accepted")}</span>`,
+        page: `<span class="badge stage-badge" data-status="reviewed" title="${_h("Accepted together with the whole page (Accept page / review mode) - maybe not read on its own")}">${_h("accepted with page")}</span>`,
+        edited: `<span class="badge stage-badge" data-status="checked" title="${_h("The AI text was edited")}">${_h("edited")}</span>`,
     }[status];
     if (norm(now) === norm(ai)) {
-        return status === "open" ? withMeta('<span class="cell-none">same as the AI</span>', badge) : withMeta(escapeHtml(now), badge);
+        return status === "open" ? withMeta(`<span class="cell-none">${_h("same as the AI")}</span>`, badge) : withMeta(escapeHtml(now), badge);
     }
-    return withMeta(`<span title="Changes from the AI text to what the bubble says now">${sharedDiffHtml(ai, now, escapeHtml)}</span>`, badge);
+    return withMeta(`<span title="${_h("Changes from the AI text to what the bubble says now")}">${sharedDiffHtml(ai, now, escapeHtml)}</span>`, badge);
 }
 
 function logRow(group, cols, ctx) {
@@ -512,14 +520,14 @@ function injectionCell(log) {
     const chips = [];
 
     if (examples && examples.length) {
-        chips.push(`${examples.length} from memory`);
+        chips.push(_n(examples.length, "{n} from memory", "{n} from memory"));
         // one card per example: EN source, then the user's Polish - for a corrected one as a diff from the AI text
         // the user replaced (what the model was shown as "rejected"), so the change is visible at a glance
-        parts.push(`<div><div class="inj-label">Your earlier translations shown as examples (best first)</div>${examples.map((ex) => {
-            const meta = [ex.similarity != null ? `${Math.round(ex.similarity * 100)}% similar` : "",
-                          ex.kind === "corrected" ? "you corrected the AI" : ex.kind === "approved" ? "you approved it" : ex.kind || ""].filter(Boolean).join(" · ");
+        parts.push(`<div><div class="inj-label">${_h("Your earlier translations shown as examples (best first)")}</div>${examples.map((ex) => {
+            const meta = [ex.similarity != null ? _("{pct}% similar", { pct: Math.round(ex.similarity * 100) }) : "",
+                          ex.kind === "corrected" ? _("AI text corrected") : ex.kind === "approved" ? _("AI text approved") : ex.kind || ""].filter(Boolean).join(" · ");
             const pl = ex.rejected && ex.rejected !== ex.pl
-                ? `<span title="AI text you replaced -> your text">${sharedDiffHtml(ex.rejected, ex.pl || "", escapeHtml)}</span>`
+                ? `<span title="${_h("AI text that was replaced -> the final text")}">${sharedDiffHtml(ex.rejected, ex.pl || "", escapeHtml)}</span>`
                 : escapeHtml(ex.pl || "");
             return `<div class="inj-ex ${ex.kind === "corrected" ? "corrected" : ""}">
                 ${meta ? `<div class="ex-meta">${escapeHtml(meta)}</div>` : ""}
@@ -529,44 +537,48 @@ function injectionCell(log) {
         }).join("")}</div>`);
     }
     if (exact !== undefined && exact !== null) {
-        chips.push("exact phrase");
-        parts.push(`<div><div class="inj-label">Exact phrase from memory</div>${escapeHtml(exact)}</div>`);
+        chips.push(_("exact phrase"));
+        parts.push(`<div><div class="inj-label">${_h("Exact phrase from memory")}</div>${escapeHtml(exact)}</div>`);
     }
     if (glossary.length) {
-        chips.push(`${glossary.length} glossary`);
-        parts.push(`<div><div class="inj-label">Glossary</div>${glossary.map((t) =>
+        chips.push(_n(glossary.length, "{n} glossary term", "{n} glossary terms"));
+        parts.push(`<div><div class="inj-label">${_h("Glossary")}</div>${glossary.map((t) =>
             `${escapeHtml(t.source_term)} &rarr; ${escapeHtml(t.target_term)}`).join("<br>")}</div>`);
     }
     if (terms) {
         const missing = terms.missing || [];
         const pe = terms.postedit;
-        if (missing.length) chips.push(pe?.applied ? "term fixed" : "term missing");
-        parts.push(`<div><div class="inj-label">Terminology check</div>
-            ${missing.length ? `<span class="inj-missing">missing in model output: ${missing.map(escapeHtml).join(", ")}</span>` : "all terms used"}
-            ${pe ? `<div>post-edit ${pe.applied ? "applied" : "rejected (did not fix the term)"}:</div>
-                    <div class="text-muted">draft: ${escapeHtml(pe.draft || "")}</div>
-                    <div>result: ${escapeHtml(pe.result || "")}</div>
-                    ${pe.still_missing?.length ? `<div class="inj-missing">still missing: ${pe.still_missing.map(escapeHtml).join(", ")}</div>` : ""}` : ""}
-            ${terms.postedit_error ? `<div class="inj-missing">post-edit failed: ${escapeHtml(terms.postedit_error)}</div>` : ""}
+        if (missing.length) chips.push(pe?.applied ? _("term fixed") : _("term missing"));
+        parts.push(`<div><div class="inj-label">${_h("Terminology check")}</div>
+            ${missing.length ? `<span class="inj-missing">${_h("missing in model output: {terms}", { terms: missing.map(escapeHtml).join(", ") })}</span>` : _h("all terms used")}
+            ${pe ? `<div>${pe.applied ? _h("post-edit applied:") : _h("post-edit rejected (did not fix the term):")}</div>
+                    <div class="text-muted">${_h("draft: {text}", { text: escapeHtml(pe.draft || "") })}</div>
+                    <div>${_h("result: {text}", { text: escapeHtml(pe.result || "") })}</div>
+                    ${pe.still_missing?.length ? `<div class="inj-missing">${_h("still missing: {terms}", { terms: pe.still_missing.map(escapeHtml).join(", ") })}</div>` : ""}` : ""}
+            ${terms.postedit_error ? `<div class="inj-missing">${_h("post-edit failed: {error}", { error: escapeHtml(terms.postedit_error) })}</div>` : ""}
         </div>`);
     }
     if (inj.model_output !== undefined && inj.model_output !== log.output_text) {
-        parts.push(`<div><div class="inj-label">Raw model output</div>${escapeHtml(inj.model_output)}</div>`);
+        parts.push(`<div><div class="inj-label">${_h("Raw model output")}</div>${escapeHtml(inj.model_output)}</div>`);
     }
     const meta = [];
-    if (inj.case_normalized) { chips.push("CAPS"); meta.push("upper-cased to match the source"); }
-    if (inj.batch_size) meta.push(`batch of ${inj.batch_size} bubble(s)`);
-    if (inj.context_bubbles) meta.push(`${inj.context_bubbles} context bubble(s)`);
+    if (inj.case_normalized) { chips.push(_("CAPS")); meta.push(_("upper-cased to match the source")); }
+    if (inj.batch_size) meta.push(_n(inj.batch_size, "batch of {n} bubble", "batch of {n} bubbles"));
+    if (inj.context_bubbles) meta.push(_n(inj.context_bubbles, "{n} context bubble", "{n} context bubbles"));
     if (inj.ab) meta.push(`A/B: ${inj.ab.replace("_", " ")}`);
     if (log.model_used) meta.push(log.model_used);
-    if (typeof inj.temperature === "number") meta.push(`temperature ${inj.temperature}${inj.temperature_ignored ? " (ignored by the model)" : inj.temperature_backfilled ? " (filled in afterwards)" : ""}`);
-    if (inj.thinking_level) meta.push(`thinking ${inj.thinking_level}`);
-    else if (typeof inj.thinking_budget === "number") meta.push(`thinking budget ${inj.thinking_budget}`);
-    if (log.key_label) meta.push(`key ${log.key_label}`);
+    if (typeof inj.temperature === "number") {
+        const t = { t: inj.temperature };
+        meta.push(inj.temperature_ignored ? _("temperature {t} (ignored by the model)", t)
+            : inj.temperature_backfilled ? _("temperature {t} (filled in afterwards)", t) : _("temperature {t}", t));
+    }
+    if (inj.thinking_level) meta.push(_("thinking {level}", { level: inj.thinking_level }));
+    else if (typeof inj.thinking_budget === "number") meta.push(_("thinking budget {n}", { n: inj.thinking_budget }));
+    if (log.key_label) meta.push(_("key {name}", { name: log.key_label }));
     if (meta.length) parts.push(`<div class="inj-meta">${meta.map(escapeHtml).join(" · ")}</div>`);
 
     if (!chips.length && !parts.length) return '<span class="cell-none">-</span>';
-    return `<details class="inj"><summary class="${chips.length ? "" : "inj-empty"}" title="${chips.length ? "What the AI got with this bubble" : "No memory or glossary hints - click for the request details"}">${chips.length ? chips.map(escapeHtml).join(", ") : "no hints"}</summary>
+    return `<details class="inj"><summary class="${chips.length ? "" : "inj-empty"}" title="${chips.length ? _h("What the AI got with this bubble") : _h("No memory or glossary hints - click for the request details")}">${chips.length ? chips.map(escapeHtml).join(", ") : _h("no hints")}</summary>
         <div class="inj-body">${parts.join("")}</div></details>`;
 }
 
@@ -599,16 +611,16 @@ function renderSummary(rows) {
     const termMissing = rows.filter((g) => (shownLog(g).injection.terms?.missing || []).length).length;
     const termFixed = rows.filter((g) => postedited(g)).length;
     const pct = (n, of = rows.length) => of ? ` (${Math.round((100 * n) / of)}%)` : "";
-    const stat = (label, value, hint = "") => `<div title="${escapeHtml(hint)}"><div class="field-label">${label}</div><div>${value}</div></div>`;
+    const stat = (label, value, hint = "") => `<div title="${escapeHtml(hint)}"><div class="field-label">${escapeHtml(label)}</div><div>${value}</div></div>`;
     box.innerHTML = [
-        stat("Bubbles translated", rows.length),
-        stat("Memory: fuzzy examples", `${fuzzy.length}${pct(fuzzy.length)}`, "Bubbles that got EN->PL example pairs from the translation memory"),
-        stat("Memory: exact phrase", `${exact.length}${pct(exact.length)}`, "Short lines reused verbatim (YES -> TAK) - reported separately, they say little about the fuzzy memory"),
-        stat("Examples changed the output", `${changed.length}${paired.length ? ` / ${paired.length}` : ""}`, "Fuzzy-lane A/B pairs where the model output with memory differs from the output of the IDENTICAL payload without memory (same glossary and context). Compared before post-edit / CAPS, case-insensitive."),
-        stat("Similarity of examples", sims.length ? `${Math.min(...sims).toFixed(2)} - ${Math.max(...sims).toFixed(2)}` : "-", "min - max cosine similarity of the best example (fuzzy lane)"),
-        stat("Threshold(s) seen", thresholds.length ? thresholds.map((t) => t.toFixed(2)).join(", ") : "-"),
-        stat("Glossary fired", `${glossaryFired}${pct(glossaryFired)}`, "Bubbles with at least one glossary term injected"),
-        stat("Term missing / fixed", `${termMissing} / ${termFixed}`, "Bubbles whose model output missed a glossary term / of those, fixed by the terminology post-edit"),
+        stat(_("Bubbles translated"), rows.length),
+        stat(_("Memory: fuzzy examples"), `${fuzzy.length}${pct(fuzzy.length)}`, _("Bubbles that got EN->PL example pairs from the translation memory")),
+        stat(_("Memory: exact phrase"), `${exact.length}${pct(exact.length)}`, _("Short lines reused verbatim (YES -> TAK) - reported separately, they say little about the fuzzy memory")),
+        stat(_("Examples changed the output"), `${changed.length}${paired.length ? ` / ${paired.length}` : ""}`, _("Fuzzy-lane A/B pairs where the model output with memory differs from the output of the IDENTICAL payload without memory (same glossary and context). Compared before post-edit / CAPS, case-insensitive.")),
+        stat(_("Similarity of examples"), sims.length ? `${Math.min(...sims).toFixed(2)} - ${Math.max(...sims).toFixed(2)}` : "-", _("min - max cosine similarity of the best example (fuzzy lane)")),
+        stat(_("Threshold(s) seen"), thresholds.length ? thresholds.map((t) => t.toFixed(2)).join(", ") : "-"),
+        stat(_("Glossary fired"), `${glossaryFired}${pct(glossaryFired)}`, _("Bubbles with at least one glossary term injected")),
+        stat(_("Term missing / fixed"), `${termMissing} / ${termFixed}`, _("Bubbles whose model output missed a glossary term / of those, fixed by the terminology post-edit")),
     ].join("") + hitRateHtml(rows);
 }
 
@@ -649,33 +661,32 @@ function hitRateHtml(rows) {
     if (!used.length) return "";
     const pc = (n, of) => (of ? `${((100 * n) / of).toFixed(1)}%` : "-");
     const label = (b) => (b.hi === Infinity ? `${b.lo}+` : `${b.lo}-${b.hi - 1}`);
-    const sizeRows = used.map((b) => `<tr><td>${label(b)}${b.approx ? '<span class="text-muted" title="Some of these bubbles were translated before the memory size was logged - size estimated from the save times of the entries"> ≈</span>' : ""}</td>
+    const approxTip = _h("Some of these bubbles were translated before the memory size was logged - size estimated from the save times of the entries");
+    const sizeRows = used.map((b) => `<tr><td>${label(b)}${b.approx ? `<span class="text-muted" title="${approxTip}"> ≈</span>` : ""}</td>
         <td>${b.n}</td><td>${pc(b.fuzzy + b.exact, b.n)}</td><td>${pc(b.fuzzy, b.n)}</td><td>${pc(b.exact, b.n)}</td></tr>`).join("");
 
     const probed = rows.map((g) => shownLog(g).injection?.memory_probe).filter((p) => p && p.lane === "fuzzy" && p.candidates);
     const current = probed.length ? probed[probed.length - 1].threshold : null;
     const whatIf = probed.length ? `
-        <table class="hit-table"><caption>What if the similarity threshold were different?
-            <span class="hit-sub">${probed.length} longer bubbles also logged how similar their best memory entry was, even below the threshold.
-            Share of them that would have got examples at each threshold (cosine only; the current one is highlighted).</span></caption>
-            <tr><th>Threshold</th>${WHAT_IF.map((t) => `<th class="${current != null && Math.abs(t - current) < 0.026 ? "now" : ""}">${t.toFixed(2)}</th>`).join("")}</tr>
-            <tr><td>Would get examples</td>${WHAT_IF.map((t) => `<td>${pc(probed.filter((p) => p.best != null && p.best >= t).length, probed.length)}</td>`).join("")}</tr>
+        <table class="hit-table"><caption>${_h("What if the similarity threshold were different?")}
+            <span class="hit-sub">${_h("{n} longer bubbles also logged how similar their best memory entry was, even below the threshold. Share of them that would have got examples at each threshold (cosine only; the current one is highlighted).", { n: probed.length })}</span></caption>
+            <tr><th>${_h("Threshold")}</th>${WHAT_IF.map((t) => `<th class="${current != null && Math.abs(t - current) < 0.026 ? "now" : ""}">${t.toFixed(2)}</th>`).join("")}</tr>
+            <tr><td>${_h("Would get examples")}</td>${WHAT_IF.map((t) => `<td>${pc(probed.filter((p) => p.best != null && p.best >= t).length, probed.length)}</td>`).join("")}</tr>
         </table>`
-        : `<p class="text-muted hit-note"><b>What if the threshold were different?</b> - no data in this project yet. Bubbles translated since
-            v0.3.1 (05.11.2026) also log how similar their best memory entry was, even below the threshold; once there are some,
-            a table here shows how many would have got examples at a lower or a higher threshold.</p>`;
+        : `<p class="text-muted hit-note"><b>${_h("What if the threshold were different?")}</b> ${_h("No data in this project yet. Bubbles translated since v0.3.1 (05.11.2026) also log how similar their best memory entry was, even below the threshold; once there are some, a table here shows how many would have got examples at a lower or a higher threshold.")}</p>`;
     return `<div class="hit-rate">
-        <table class="hit-table"><caption>Does the memory help more often as it grows?
-            <span class="hit-sub">Bubbles grouped by how many entries the project memory had when they were translated; the %
-            columns = share of those bubbles that got something from memory. ≈ = memory size estimated (translated before it was logged).</span></caption>
-            <tr><th>Memory size</th><th>Bubbles</th><th>Got memory</th><th>Examples (fuzzy)</th><th>Exact phrase</th></tr>${sizeRows}
+        <table class="hit-table"><caption>${_h("Does the memory help more often as it grows?")}
+            <span class="hit-sub">${_h("Bubbles grouped by how many entries the project memory had when they were translated; the % columns = share of those bubbles that got something from memory. ≈ = memory size estimated (translated before it was logged).")}</span></caption>
+            <tr><th>${_h("Memory size")}</th><th>${_h("Bubbles")}</th><th>${_h("Got memory")}</th><th>${_h("Examples (fuzzy)")}</th><th>${_h("Exact phrase")}</th></tr>${sizeRows}
         </table>${whatIf}</div>`;
 }
 
 function laneBadge(group) {
     const l = lane(group);
     if (!l) return "";
-    return ` <span class="badge" title="${l === "exact" ? "Exact phrase reused from memory" : "Fuzzy EN->PL examples from memory"}">${l}</span>`;
+    return l === "exact"
+        ? ` <span class="badge" title="${_h("Exact phrase reused from memory")}">${_h("exact")}</span>`
+        : ` <span class="badge" title="${_h("Fuzzy EN->PL examples from memory")}">${_h("fuzzy")}</span>`;
 }
 
 function similarityBadge(score) {
@@ -685,7 +696,7 @@ function similarityBadge(score) {
 
 function keyBadge(label) {
     if (!label) return "";
-    return ` <span class="badge" title="API key used">${escapeHtml(label)}</span>`;
+    return ` <span class="badge" title="${_h("API key used")}">${escapeHtml(label)}</span>`;
 }
 
 function escapeHtml(text) {

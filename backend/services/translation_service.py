@@ -205,7 +205,7 @@ def translate_bubbles(
     # hints; the glossary still applies. Logged as memory_probe {"off": true} - such rows are not "no match" rows.
     memory_on = bool(get_setting("memory_on", True))
     if memory_enabled:
-        run_progress.note("looking for similar lines in your corrections and glossary")   # editor progress panel
+        run_progress.note("looking for similar lines in your corrections and glossary", code="memory_lookup")   # editor progress panel
         glossary_terms = load_glossary(project_id, db)
         tm_entries = db.query(Correction).filter(Correction.project_id == project_id).all()
         for b in bubbles:

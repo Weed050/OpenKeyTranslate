@@ -118,6 +118,30 @@ const FIX_LINKS = {
     webview2_failed: { href: "https://developer.microsoft.com/microsoft-edge/webview2/", label: _("Download WebView2"), external: true },
 };
 
+/**
+ * The notice in the interface language: the backend writes English (backend/core/startup_checks.py), so the common ones
+ * are said here from their code and fields; any other is shown as sent.
+ */
+function healthText(i) {
+    switch (i.code) {
+        case "no_api_key":
+            return _("No usable translation key - translation will fail. Paste a key (or switch one on) in Settings > Translation & API keys (saved at once, no restart).");
+        case "empty_key_slot":
+            return i.keys ? _("Switched on but not usable (no key, model or server address): {keys} - fix, switch off or remove them in Settings > Translation & API keys.", { keys: i.keys.join(", ") }) : i.message;
+        case "api_unreachable":
+            if (!i.hosts) return i.message;
+            return i.all
+                ? _("Can't reach {hosts}. No internet / DNS / VPN? OCR still works; translation will fail until this is fixed.", { hosts: i.hosts.join(", ") })
+                : _("Can't reach {hosts} - keys on that server are skipped, the others still work.", { hosts: i.hosts.join(", ") });
+        case "webview2_missing":
+            return _("OpenKeyTranslate opened in the browser because the Microsoft Edge WebView2 Runtime is not installed (it gives the app its own window; Windows 11 has it, Windows 10 gets it with Edge). Everything works in the browser too. To get the window: install the free runtime and start the app again.");
+        case "webview2_failed":
+            return i.reason ? _("The app window did not start ({reason}), so the browser is used. Installing the Microsoft Edge WebView2 Runtime again usually fixes it; start the app with --browser to skip the window.", { reason: i.reason }) : i.message;
+        default:
+            return i.message;
+    }
+}
+
 async function renderHealthBanner() {
     if (document.getElementById("healthBanner")) return;
     let issues;
@@ -138,7 +162,7 @@ async function renderHealthBanner() {
         row.className = `health-row ${i.level}`;
         row.dataset.code = i.code;   // a passing check can remove its own row (Settings > Correction memory > Test)
         const text = document.createElement("span");
-        text.textContent = i.message;
+        text.textContent = healthText(i);
         const fix = FIX_LINKS[i.code];
         if (fix && (fix.external || !location.pathname.endsWith("settings.html"))) {   // straight to the field that fixes it
             const a = document.createElement("a");
@@ -181,6 +205,89 @@ async function renderHealthBanner() {
     document.body.appendChild(banner);
 }
 
+/*
+ * "Getting started" away from the project list (tester 04.12.2026: sent to Settings for the key, the user did not know
+ * how to get back to the steps - and after pasting the key nothing pointed to the rest). Keys of js/getting-started.js:
+ * okt-getting-started ("" = the guide is on), okt-getting-started-count ("3/6"), okt-gs-trail (session: the step whose
+ * button led here).
+ */
+function guideOn() {
+    try { return (localStorage.getItem("okt-getting-started") || "") === ""; } catch { return false; }
+}
+
+/** Sidebar: "Getting started 3/6" above Projects / Settings while the guide is on (not skipped, not finished). */
+function renderGuideLink() {
+    const footer = document.querySelector(".sidebar-footer");
+    document.getElementById("gsSidebarLink")?.remove();
+    if (!footer || !guideOn() || location.pathname.endsWith("index.html") || /\/app\/?$/.test(location.pathname)) return;
+    let count = "";
+    try { count = localStorage.getItem("okt-getting-started-count") || ""; } catch { /* private mode */ }
+    const a = document.createElement("a");
+    a.id = "gsSidebarLink";
+    a.className = "sidebar-link gs-sidebar-link";
+    a.href = "index.html#gettingStarted";
+    a.title = _("The first steps: language, models, translation key, project, first page - on the project list");
+    a.textContent = _("Getting started");
+    if (count) {
+        const c = document.createElement("span");
+        c.className = "gs-count";
+        c.textContent = count;
+        a.appendChild(c);
+    }
+    footer.prepend(a);
+}
+
+/**
+ * The page a step's button led to: a bar "Back to Getting started" on top of it. On Settings for the key step it
+ * follows the keys (GET /system/setup every few seconds): once one is usable it says so and points to the next step.
+ */
+async function renderBackToSteps() {
+    let trail = "";
+    try { trail = sessionStorage.getItem("okt-gs-trail") || ""; } catch { /* private mode */ }
+    const main = document.querySelector(".main-content");
+    if (!trail || !main || !guideOn() || document.getElementById("gsBack")) return;
+    const bar = document.createElement("div");
+    bar.id = "gsBack";
+    bar.className = "gs-back";
+    bar.setAttribute("role", "status");
+    bar.innerHTML = `<span class="gs-back-text"></span>
+        <a class="btn" href="index.html#gettingStarted">${_h("← Back to Getting started")}</a>
+        <button type="button" class="icon-btn" title="${_h("Close")}" aria-label="${_h("Close")}">&times;</button>`;
+    const text = bar.querySelector(".gs-back-text");
+    const back = bar.querySelector("a");
+    bar.querySelector("button").addEventListener("click", () => {
+        try { sessionStorage.removeItem("okt-gs-trail"); } catch { /* private mode */ }
+        bar.remove();
+    });
+    const keysPage = trail === "keys" && location.pathname.endsWith("settings.html");
+    // Settings opens scrolled to the card of the step: the bar goes into that card, else under the page title
+    const card = keysPage ? document.querySelector("#translation > h2") : null;
+    const header = main.querySelector(".page-header");
+    if (card) card.after(bar);
+    else if (header) header.after(bar);
+    else main.prepend(bar);
+    const say = (ready) => {
+        bar.classList.toggle("done", !!ready);
+        back.classList.toggle("primary", !!ready);
+        text.textContent = !keysPage ? _("Getting started: when you are done here, the next steps are on the project list.")
+            : ready ? _("✓ A translation key works. The next step - your first project - is in Getting started.")
+                : _("Getting started: add a key below (+ Add key, paste it, Test). When the test passes, go back to the steps.");
+    };
+    say(false);
+    if (!keysPage) return;
+    const check = async () => {
+        if (!bar.isConnected) return;
+        let ready = false;
+        try {
+            const keys = (await api.system.setup()).translation || {};
+            ready = keys.on === false || (keys.usable_keys || 0) > 0;
+        } catch { /* backend busy: the next check */ }
+        say(ready);
+        if (!ready) setTimeout(check, 3000);
+    };
+    check();
+}
+
 let sidebarProject = null;           // the project the page shows (drawn again after a rename / archive / delete)
 
 window.addEventListener(PROJECTS_CHANGED, (e) => {
@@ -198,6 +305,8 @@ export async function renderSidebar(currentProjectId) {
     sidebarProject = currentProjectId;
     renderHealthBanner();
     watchOcrLoad();
+    renderGuideLink();
+    renderBackToSteps();
  
     const archivedSection = document.getElementById("sidebarArchivedSection");
     const archivedEl = document.getElementById("sidebarArchived");

@@ -31,10 +31,20 @@
  *     is chosen; at most ~3 s, then English).
  * The choice is localStorage "okt-lang" (per browser origin, like the theme; the Backup takes it with the other
  * "okt-*" preferences) and applies to pages opened after the change.
+ *
+ * First start (04.12.2026, tester: "people will not find the language in Settings"): with no choice made yet
+ * ("okt-lang" and "okt-lang-asked" both empty) the first page asks once - Polski / English, the system's language
+ * first - before its texts are filled in (the page modules wait for `ready`, so nothing has to be reloaded).
  */
 (function () {
     "use strict";
     const KEY = "okt-lang";
+    const ASKED_KEY = "okt-lang-asked";            // "1" = the first-start question was answered (or Settings used)
+    // languages offered by the first-start question (the built-in files; more can be added in Settings later)
+    const FIRST_CHOICES = [
+        { code: "pl", label: "Polski", hint: "Interfejs po polsku" },
+        { code: "en", label: "English", hint: "Interface in English" },
+    ];
     const SOURCE = { code: "en", language: "English", locale: "en-GB" };
     const CODE_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
     const TIMEOUT_MS = 3000;
@@ -253,7 +263,81 @@
         document.addEventListener("readystatechange", check);
     });
 
-    const ready = Promise.all([loadStrings().catch((e) => console.warn("[i18n]", e)), domReady]).then(() => {
+    function mustAsk() {
+        // launcher --smoke-test opens the projects page with ?first-lang=skip: a fresh profile (the build machine) must
+        // load the list without anybody to answer, and nothing is stored for the real first start
+        if (/[?&]first-lang=skip(&|$)/.test(location.search)) return false;
+        try { return !localStorage.getItem(KEY) && !localStorage.getItem(ASKED_KEY); } catch { return false; }
+    }
+
+    /** The first-start question: a small dialog over the page (texts in both languages). Resolves with the code. */
+    function askLanguage() {
+        return domReady.then(() => new Promise((resolve) => {
+            const sys = (navigator.languages || [navigator.language || ""]).map((l) => String(l).toLowerCase());
+            const choices = [...FIRST_CHOICES].sort((a, b) => {
+                const rank = (c) => { const i = sys.findIndex((l) => l === c.code || l.startsWith(`${c.code}-`)); return i < 0 ? 99 : i; };
+                return rank(a) - rank(b);
+            });
+            const wrap = document.createElement("div");
+            wrap.className = "lang-first";
+            wrap.setAttribute("role", "dialog");
+            wrap.setAttribute("aria-modal", "true");
+            wrap.setAttribute("aria-labelledby", "langFirstTitle");
+            wrap.innerHTML = `<div class="lang-first-box">
+                    <img src="img/okt-logo.svg" alt="" class="lang-first-logo">
+                    <h2 id="langFirstTitle">Język / Language</h2>
+                    <p>Wybierz język programu · Choose the language of the app</p>
+                    <div class="lang-first-choices"></div>
+                    <p class="lang-first-note">Zmienisz go w Ustawienia &rsaquo; Wygląd · Change it in Settings &rsaquo; Appearance</p>
+                </div>`;
+            const row = wrap.querySelector(".lang-first-choices");
+            for (const c of choices) {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.dataset.code = c.code;
+                b.innerHTML = `<b></b><span></span>`;
+                b.querySelector("b").textContent = c.label;
+                b.querySelector("span").textContent = c.hint;
+                b.addEventListener("click", () => {
+                    try {
+                        if (c.code === SOURCE.code) localStorage.removeItem(KEY); else localStorage.setItem(KEY, c.code);
+                        localStorage.setItem(ASKED_KEY, "1");
+                    } catch { /* storage blocked: asked again next time */ }
+                    wrap.remove();
+                    resolve(c.code);
+                });
+                row.appendChild(b);
+            }
+            const style = document.createElement("style");
+            style.textContent = `
+                .lang-first { position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center; padding: 16px;
+                    background: rgba(10, 12, 16, .55); }
+                .lang-first-box { width: min(440px, 100%); padding: 26px 26px 18px; text-align: center; color: var(--text-primary, #222);
+                    background: var(--bg-panel, #fff); border: 1px solid var(--border-strong, #ccc); border-radius: 10px;
+                    box-shadow: 0 18px 50px rgba(0,0,0,.35); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+                .lang-first-logo { width: 44px; height: 44px; }
+                .lang-first-box h2 { margin: 8px 0 4px; font-size: 20px; }
+                .lang-first-box p { margin: 0 0 16px; color: var(--text-secondary, #555); }
+                .lang-first-choices { display: flex; gap: 10px; }
+                .lang-first-choices button { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; cursor: pointer;
+                    color: inherit; background: var(--bg-panel-2, #f3f3f3); border: 1px solid var(--border-strong, #bbb); border-radius: 8px; font: inherit; }
+                .lang-first-choices button:first-child { border-color: var(--accent, #4a6cf7); box-shadow: 0 0 0 1px var(--accent, #4a6cf7); }
+                .lang-first-choices button:hover, .lang-first-choices button:focus-visible { background: var(--bg-hover, #e8e8e8); outline: none; }
+                .lang-first-choices b { font-size: 17px; }
+                .lang-first-choices span { font-size: 12px; color: var(--text-muted, #777); }
+                .lang-first-box .lang-first-note { margin: 14px 0 0; font-size: 11.5px; color: var(--text-muted, #777); }`;
+            wrap.appendChild(style);
+            document.body.appendChild(wrap);
+            row.querySelector("button")?.focus();
+        }));
+    }
+
+    // a first start: the language is asked before the texts are loaded (the page waits for `ready` anyway)
+    const chosen = mustAsk()
+        ? askLanguage().then((c) => { code = c; }).catch((e) => console.warn("[i18n]", e))
+        : Promise.resolve();
+
+    const ready = Promise.all([chosen.then(loadStrings).catch((e) => console.warn("[i18n]", e)), domReady]).then(() => {
         root.lang = code;
         try { translateDom(document); } catch (e) { console.warn("[i18n]", e); }
         root.removeAttribute("data-i18n-pending");

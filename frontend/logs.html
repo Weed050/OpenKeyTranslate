@@ -7,7 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="img/okt-logo.svg" type="image/svg+xml">
     <link rel="alternate icon" href="img/okt.ico">
-    <title>OpenKeyTranslate - Translation history</title>
+    <title data-i18n>OpenKeyTranslate - Translation history</title>
     <link rel="stylesheet" href="css/tokens.css">
     <script src="js/theme.js"></script>
     <script src="js/i18n.js"></script>
@@ -156,41 +156,41 @@
  
         <main class="main-content">
             <div class="page-header">
-                <h1>Translation history</h1>
+                <h1 data-i18n>Translation history</h1>
                 <div style="display:flex; align-items:center; gap:8px;">
-                    <a href="research.html" id="studyResultsLink" class="hidden" title="Results of the replay of examples (thesis study), read from the research folder">Study results &rarr;</a>
-                    <button id="exportLogsBtn">Export JSON</button>
+                    <a href="research.html" id="studyResultsLink" class="hidden" title="Results of the replay of examples (thesis study), read from the research folder" data-i18n data-i18n-attr="title">Study results &rarr;</a>
+                    <button id="exportLogsBtn" data-i18n>Export JSON</button>
                     <span class="badge" id="countBadge"></span>
                 </div>
             </div>
             <p class="text-muted" id="logsIntro"></p>
  
-            <div id="noProject" class="hidden text-muted">Open a project from the sidebar first.</div>
+            <div id="noProject" class="hidden text-muted" data-i18n>Open a project from the sidebar first.</div>
             <div class="card hidden" id="logsSummary" style="font-size:12px; display:flex; gap:20px; flex-wrap:wrap;"></div>
             <div class="logs-band-sentinel" id="logsBandSentinel"></div>
             <div class="logs-band" id="logsBand">
             <div class="logs-filter">
-                <span class="band-title">History</span>
-                <input type="text" id="logsSearchInput" placeholder="Search text or page..." spellcheck="false">
-                <select id="logsChapterSelect"><option value="">All chapters</option></select>
+                <span class="band-title" data-i18n>History</span>
+                <input type="text" id="logsSearchInput" placeholder="Search text or page..." spellcheck="false" data-i18n-attr="placeholder">
+                <select id="logsChapterSelect"><option value="" data-i18n>All chapters</option></select>
                 <select id="logsFilterSelect">
-                    <option value="all">All bubbles</option>
-                    <option value="changed">Changed by you</option>
-                    <option value="unreviewed">Not reviewed yet</option>
-                    <option value="memory">With memory (any lane)</option>
-                    <option value="fuzzy">Memory: fuzzy examples</option>
-                    <option value="exact">Memory: exact phrase</option>
-                    <option value="ab">With A/B pair</option>
-                    <option value="glossary">With glossary terms</option>
-                    <option value="postedit">Terminology post-edited</option>
+                    <option value="all" data-i18n>All bubbles</option>
+                    <option value="changed" data-i18n>Changed by you</option>
+                    <option value="unreviewed" data-i18n>Not reviewed yet</option>
+                    <option value="memory" data-i18n>With memory (any lane)</option>
+                    <option value="fuzzy" data-i18n>Memory: fuzzy examples</option>
+                    <option value="exact" data-i18n>Memory: exact phrase</option>
+                    <option value="ab" data-i18n>With A/B pair</option>
+                    <option value="glossary" data-i18n>With glossary terms</option>
+                    <option value="postedit" data-i18n>Terminology post-edited</option>
                 </select>
-                <button type="button" id="foldAllBtn" title="Fold or unfold every day">Fold all days</button>
+                <button type="button" id="foldAllBtn" title="Fold or unfold every day" data-i18n-attr="title">Fold all days</button>
                 <details class="cols-menu" id="colsMenu">
-                    <summary title="Show or hide columns. The normal and the research view remember their own set.">Columns</summary>
+                    <summary title="Show or hide columns. The normal and the research view remember their own set." data-i18n data-i18n-attr="title">Columns</summary>
                     <div class="cols-pop" id="colsPop"></div>
                 </details>
-                <label class="research-switch" title="Thesis columns: zero-shot vs memory-injected output (A/B), model, temperature, memory lane, similarity, API key and the experiment summary">
-                    <input type="checkbox" id="researchToggle"> Research view</label>
+                <label class="research-switch" title="Thesis columns: zero-shot vs memory-injected output (A/B), model, temperature, memory lane, similarity, API key and the experiment summary" data-i18n-attr="title">
+                    <input type="checkbox" id="researchToggle"> <span data-i18n>Research view</span></label>
                 <span class="badge band-count" id="bandCount"></span>
             </div>
             </div>
@@ -204,12 +204,12 @@
             </div>
             <div class="logs-more">
                 <button id="logsMore" class="hidden"></button>
-                <label class="text-muted" for="logsPageSize">Rows at a time</label>
-                <select id="logsPageSize" title="How many bubbles are drawn at once - the filters, sorting and summary always use all of them">
+                <label class="text-muted" for="logsPageSize" data-i18n>Rows at a time</label>
+                <select id="logsPageSize" title="How many bubbles are drawn at once - the filters, sorting and summary always use all of them" data-i18n-attr="title">
                     <option value="50">50</option>
                     <option value="100">100</option>
                     <option value="250">250</option>
-                    <option value="0">all</option>
+                    <option value="0" data-i18n>all</option>
                 </select>
                 <span class="text-muted" id="logsShownNote"></span>
             </div>

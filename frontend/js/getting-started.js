@@ -19,6 +19,11 @@ import { api } from "./api.js";
 import { _, _h } from "./lang.js";
 
 const KEY = "okt-getting-started";          // "" = shown, "hidden" = skipped by the user, "done" = finished and closed
+// how far the guide is ("3/6") - js/nav.js shows it in the sidebar on every page while the guide is on
+export const COUNT_KEY = "okt-getting-started-count";
+// a step's button was used (session): js/nav.js shows "Back to Getting started" on the page it led to - a user sent
+// to Settings for the key did not know how to get back to the steps (tester 04.12.2026)
+export const TRAIL_KEY = "okt-gs-trail";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } };
@@ -46,7 +51,7 @@ function steps(setup) {
     const anyRead = projects.some((p) => (p.progress?.processed || 0) > 0);
     const anyExported = projects.some((p) => (p.progress?.stages?.exported || 0) > 0 || (p.progress?.exported_draft || 0) > 0);
     let lang = "";
-    try { lang = localStorage.getItem("okt-lang") || ""; } catch { /* private mode */ }
+    try { lang = localStorage.getItem("okt-lang") || localStorage.getItem("okt-lang-asked") || ""; } catch { /* private mode */ }
     const models = modelsStep(setup);
     return [
         {
@@ -64,7 +69,7 @@ function steps(setup) {
         {
             id: "keys", done: keys.on === false || (keys.usable_keys || 0) > 0,
             title: _("A key for translation"),
-            text: _("A free key from Groq (console.groq.com/keys) or Google AI Studio (aistudio.google.com/apikey): sign in, Create API key, paste it in Settings > Translation & API keys, press Test. A strong computer can use its own model instead (Ollama / LM Studio). Without a key pages are still read and cleaned."),
+            text: _("A free key from Groq (console.groq.com/keys), or for Gemini search the web for \"Google AI Studio API key\" (needs the Google account of an adult): sign in, create the key, paste it in Settings > Translation & API keys, press Test. A strong computer can use its own model instead (Ollama / LM Studio). Without a key pages are still read and cleaned."),
             action: { label: _("Add a key"), href: "settings.html#translation" }, help: "settings",
         },
         {
@@ -113,6 +118,7 @@ function draw() {
     const doneCount = list.filter((s) => s.done).length;
     const allDone = doneCount === list.length;
     const mode = stored();
+    try { localStorage.setItem(COUNT_KEY, `${doneCount}/${list.length}`); } catch { /* private mode */ }
     headerLink(list, doneCount);
     if (mode === "done" || mode === "hidden") { box.classList.add("hidden"); box.innerHTML = ""; box.dataset.sig = ""; return; }
     box.classList.remove("hidden");
@@ -138,7 +144,7 @@ function draw() {
                     <div class="gs-detail">
                         <p>${esc(s.text)}</p>
                         <div class="gs-actions">
-                            ${s.action ? `<a class="btn${open ? " primary" : ""}" href="${esc(s.action.href)}">${esc(s.action.label)}</a>` : ""}
+                            ${s.action ? `<a class="btn${open ? " primary" : ""}" href="${esc(s.action.href)}" data-gs-go="${s.id}">${esc(s.action.label)}</a>` : ""}
                             ${s.help ? `<button type="button" class="link-btn" data-gs-help="${s.help}">${_h("More in Help")}</button>` : ""}
                         </div>
                     </div>
@@ -147,6 +153,11 @@ function draw() {
 }
 
 document.addEventListener("click", (e) => {
+    const go = e.target.closest?.("#gettingStarted [data-gs-go]");
+    if (go) {                                   // the page it leads to offers the way back (js/nav.js)
+        try { sessionStorage.setItem(TRAIL_KEY, go.dataset.gsGo); } catch { /* private mode */ }
+        return;
+    }
     const t = e.target.closest?.("#gettingStarted [data-gs], #gettingStarted [data-gs-toggle], #gettingStarted [data-gs-help]");
     if (!t) return;
     if (t.dataset.gs === "skip") { store("hidden"); draw(); return; }
@@ -161,6 +172,7 @@ document.addEventListener("click", (e) => {
 /** Draw (or update) the guide for these projects (each with .progress from GET /projects/{id}/progress). */
 export async function renderGettingStarted(projects) {
     lastProjects = projects || [];
+    try { sessionStorage.removeItem(TRAIL_KEY); } catch { /* back at the steps: no "back" link needed */ }
     try { setupCache = await api.system.setup(); } catch { setupCache = null; }
     draw();
     // the models / keys can change while the page is open (download finishing, key added in another window)

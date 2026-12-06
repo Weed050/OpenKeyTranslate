@@ -7,7 +7,7 @@
  */
 
 import { api } from "./api.js";
-import { state, el, showToast, escapeHtml, groupByChapter, compareChapterNames } from "./editor-shared.js";
+import { state, el, showToast, showExported, escapeHtml, groupByChapter, compareChapterNames } from "./editor-shared.js";
 import { openImportDialog } from "./import-dialog.js";
 import { openReplaceDialog } from "./replace-dialog.js";
 import { askOk, notify } from "./dialogs.js";
@@ -664,7 +664,14 @@ async function exportTranslatedPages() {
             }
             if (job.state === "done") {
                 const where = job.result?.path;
-                showToast(job.message, 8000, where ? { label: _("Open"), run: () => api.system.openPath(where).catch((e) => notify(e.message)) } : null);
+                // where it went, with Copy path + Open (tester 04.12.2026: people did not know where the export went)
+                const r = job.result || {};
+                const notes = [r.skipped ? _n(r.skipped, "{n} without translation skipped", "{n} without translation skipped") : "",
+                               r.unreviewed ? _n(r.unreviewed, "{n} not reviewed skipped", "{n} not reviewed skipped") : ""].filter(Boolean);
+                if (where) {
+                    showExported(where, [], { fileToShow: /\.zip$/i.test(where) ? where : null,
+                        what: _n(r.written || 0, "{n} page", "{n} pages"), note: notes.join(", ") });
+                } else showToast(job.message, 8000);
                 if (trackExported()) showPagePicker();          // the pages just exported change stage
             }
             else notify(_("Export failed: {error}", { error: job.message }));

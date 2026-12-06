@@ -183,11 +183,12 @@ export const api = {
         originalUrl: (pageId) => `${API_BASE}/pages/${pageId}/original`,
         // the page with the translation typeset into the bubbles (rendered on every request)
         renderUrl: (pageId, download = false) => `${API_BASE}/pages/${pageId}/render${download ? "?download=true" : ""}`,
-        process: (pageId) => request(`/pages/${pageId}/process`, { method: "POST" }),
+        // translateLater: OCR + cleaning only - the editor translates the page right after it opens (pending_translation)
+        process: (pageId, translateLater = false) => request(`/pages/${pageId}/process?translate_later=${translateLater}`, { method: "POST" }),
         // translate=false: prefetch OCR + inpainting only; the page is translated when opened (fresh memory/glossary)
         processAsync: (pageId, translate = true) => request(`/pages/${pageId}/process-async?translate=${translate}`, { method: "POST" }),
         // detectRotation: true / false = the page's own whole-page-rotation choice; null = keep the stored one
-        reocr: (pageId, detectRotation = null) => request(`/pages/${pageId}/reocr`, {
+        reocr: (pageId, detectRotation = null, translateLater = false) => request(`/pages/${pageId}/reocr?translate_later=${translateLater}`, {
             method: "POST", body: detectRotation === null ? undefined : JSON.stringify({ detect_rotation: detectRotation }),
         }),
         reinpaint: (pageId) => request(`/pages/${pageId}/reinpaint`, { method: "POST" }),
@@ -244,8 +245,11 @@ export const api = {
         status: (pageId) => request(`/pages/${pageId}/status`),
         // stop waiting for the translation of the run going on (page run / page retranslation): {cancelled: bool}
         cancelRun: (pageId) => request(`/pages/${pageId}/run/cancel`, { method: "POST" }),
-        retranslate: (pageId, overwriteEdited = false) =>
-            request(`/pages/${pageId}/retranslate?overwrite_edited=${overwriteEdited}`, { method: "POST" }),
+        // pending: the waiting page's own translation (only the bubbles its page run left; a failure is noted in the page)
+        retranslate: (pageId, overwriteEdited = false, pending = false) =>
+            request(`/pages/${pageId}/retranslate?overwrite_edited=${overwriteEdited}&pending=${pending}`, { method: "POST" }),
+        // the last "Retranslate page": the translations it replaced come back -> {restored, kept}
+        undoRetranslate: (pageId) => request(`/pages/${pageId}/retranslate/undo`, { method: "POST" }),
         deleteBubble: (pageId, bubbleId) =>
             request(`/pages/${pageId}/bubbles/${bubbleId}`, { method: "DELETE" }),
         // page-level review: {layout: true|false, accept: true, unaccept: [bubble ids]} (js/editor-review.js)

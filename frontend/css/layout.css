@@ -326,6 +326,17 @@ a.sidebar-label-link:hover { color: var(--accent); text-decoration: none; }
 .project-menu button { width: 100%; text-align: left; }
 .project-menu hr { border: 0; border-top: 1px solid var(--border); margin: 2px 0; width: 100%; }
 
+/* ---------- "Getting started" outside the project list (js/nav.js): sidebar entry + the way back to the steps ---------- */
+.sidebar-link.gs-sidebar-link { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.gs-sidebar-link::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.gs-sidebar-link .gs-count { margin-left: auto; font-size: 11px; color: var(--text-muted); }
+.gs-back { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 var(--space-md); padding: 8px 12px;
+  font-size: 13px; background: var(--bg-panel); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm); }
+.gs-back.done { border-left-color: var(--success); }
+.gs-back .gs-back-text { flex: 1; min-width: 200px; }
+.gs-back .icon-btn { margin-left: -4px; }
+
 /* ---------- the OCR model loading in the background (js/ocr-status.js): a notice in the bottom-left corner ---------- */
 .ocr-notice {
   position: fixed;
@@ -381,7 +392,20 @@ html[data-keys="none"] [data-needs-keys] { opacity: .5; cursor: help; }
 html[data-keys="none"] .process-nokeys { display: block; }
 
 /* several things at once (OCR model + memory model downloading): one row each (js/ocr-status.js) */
-.ocr-notice.models { flex-direction: column; gap: 14px; }
+.ocr-notice.models { flex-direction: column; gap: 14px; padding-right: 30px; }
+.ocr-notice-rows { display: flex; flex-direction: column; gap: 14px; width: 100%; }
+/* not over the sidebar (Settings / Projects links at its bottom) - next to it */
+body:has(.sidebar) .ocr-notice { left: calc(var(--sidebar-w) + 12px); }
+/* "Make it smaller" -> a pill with the progress; a click shows the whole notice again */
+.ocr-notice-min { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; padding: 0; border: none;
+  background: transparent; color: var(--text-muted); font-size: 18px; line-height: 1; border-radius: var(--radius-sm); }
+.ocr-notice-min:hover { color: var(--text-primary); background: var(--bg-hover); }
+.ocr-notice.mini { width: auto; padding: 0; border-left-width: 1px; border-radius: 999px; }
+.ocr-mini { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border: none; background: transparent;
+  color: var(--text-primary); font-size: 12.5px; border-radius: 999px; cursor: pointer; }
+.ocr-mini:hover { background: var(--bg-hover); }
+.ocr-mini .ocr-spinner { width: 14px; height: 14px; border-width: 2px; margin: 0; }
+.ocr-mini-up { color: var(--text-muted); font-size: 11px; }
 .ocr-notice-row { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
 .ocr-notice-row + .ocr-notice-row { padding-top: 12px; border-top: 1px solid var(--border); }
 .ocr-notice-row > div { flex: 1; min-width: 0; }

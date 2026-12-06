@@ -110,6 +110,24 @@
 
     function onChange(cb) { listeners.push(cb); }
 
+    /* The app window (backend/app_window.py): Windows draws its title bar, so the window is told the scheme and the
+       colours of the pages (panel background, text) - else the bar follows only the Windows setting. window.pywebview
+       exists only in that window, from the "pywebviewready" event on; in a browser nothing happens. Probed through an
+       element: the tokens can be color-mix()/oklch(), the computed colour is plain rgb(). */
+    function tellWindow() {
+        const api = window.pywebview && window.pywebview.api;
+        if (printing || !api || typeof api.title_bar !== "function") return;
+        const probe = document.createElement("i");
+        probe.style.cssText = "position:absolute;width:0;height:0;background:var(--bg-panel);color:var(--text-primary)";
+        document.documentElement.appendChild(probe);
+        const style = getComputedStyle(probe);
+        const colours = [style.backgroundColor, style.color];
+        probe.remove();
+        Promise.resolve(api.title_bar(resolved() === "dark", colours[0], colours[1])).catch(() => {});
+    }
+    listeners.push(tellWindow);
+    window.addEventListener("pywebviewready", tellWindow);
+
     media.addEventListener("change", () => { if (get() === "system") apply(); });
     // another tab changed a preference
     const OWN_KEYS = [KEY, OLD_PALETTE_KEY, PALETTE_KEYS.light, PALETTE_KEYS.dark, TINT_KEY];

@@ -187,7 +187,8 @@
                 <div class="quick-start">
                     <b data-i18n>Quick start</b>
                     <ol>
-                        <li data-i18n>Get a free key: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a> or <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio (Gemini)</a> - or use any OpenAI-compatible service, or a local Ollama / LM Studio.</li>
+                        <li data-i18n>Get a free key: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">Groq</a>, or for Gemini type <b>Google AI Studio API key</b> into a search engine, sign in and press <i>Get API key</i> - or use any OpenAI-compatible service, or a local Ollama / LM Studio.</li>
+                        <li class="text-muted" data-i18n>Google shows a page about the age requirement instead of AI Studio? AI Studio only works with the Google account of an adult (not a school or work account, and with its age confirmed) - sign in with another account there, or take a Groq key.</li>
                         <li data-i18n><i>+ Add key</i> (or the empty row), pick the provider and paste the key.</li>
                         <li data-i18n>Press <i>Test</i> next to the key - the result appears right under it. Everything is saved when you leave a field, no restart.</li>
                         <li data-i18n>No key, or working offline: a model on this computer (Ollama) - <a href="#" data-help="local-model">step by step, with what to expect</a>.</li>
@@ -249,6 +250,7 @@
 
             <div class="card" id="memory">
                 <h2><span data-i18n>Correction memory</span> <button type="button" class="help-q" data-help="settings-memory" title="What these settings do - with examples" data-i18n-attr="title">?</button></h2>
+                <p class="setting-warn" data-i18n><b>Advanced.</b> The defaults suit most comics - change these only if you know what they do (the ? button explains each one).</p>
                 <label class="memory-on-switch">
                     <input type="checkbox" id="memoryOnCheckbox"> <b data-i18n>Use the correction memory</b>
                 </label>
@@ -314,6 +316,7 @@
 
             <div class="card" id="ocr-engine">
                 <h2 data-toc="OCR engine" data-i18n-attr="data-toc"><span data-i18n>OCR engine (CPU / GPU)</span> <button type="button" class="help-q" data-help="settings-ocr" title="What the OCR engine is and what these options change" data-i18n-attr="title">?</button></h2>
+                <p class="setting-warn" data-i18n><b>Advanced.</b> The defaults suit most comics - change these only if you know what they do (the ? button explains each one).</p>
                 <p class="text-muted" style="margin-top:0;" data-i18n>The OCR engine (PaddleOCR, runs on this computer) turns the page image into text: one network <b>finds</b> where the lines of text are (detection), another <b>reads</b> the letters in them (recognition). These options choose where it runs and which detection network it uses.</p>
                 <p class="text-muted" id="ocrRuntimeNow" data-i18n>Loading what the OCR uses now…</p>
                 <div class="row">
@@ -357,6 +360,7 @@
 
             <div class="card" id="ocr-bubbles">
                 <h2><span data-i18n>OCR: bubble handling</span> <button type="button" class="help-q" data-help="settings-ocr" title="Every option explained with an example" data-i18n-attr="title">?</button></h2>
+                <p class="setting-warn" data-i18n><b>Advanced.</b> The defaults suit most comics - change these only if you know what they do (the ? button explains each one).</p>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Joins line-wrap hyphenation (SQUAD- RON) and fixes L/U confusions (LNIT). Stutters like TH-THEN are never touched. The raw OCR text is kept per bubble." data-i18n-attr="title">
                         <input type="checkbox" id="ocrTextfixCheckbox"> <span data-i18n>Clean OCR text (join wrapped words, fix LNIT-style mistakes)</span>
@@ -537,13 +541,13 @@
                     <summary data-i18n>Uninstalling OpenKeyTranslate</summary>
                     <ol>
                         <li data-i18n>If you may come back: <a href="#backup">Export all data</a> - one zip with projects, memory, glossary and settings.</li>
-                        <li data-i18n>Delete the model caches above (they lie outside the app folders), unless another program uses PaddleOCR.</li>
-                        <li data-i18n>Close the app: stop the backend (its console window, Ctrl+C).</li>
-                        <li><span data-i18n>Delete these folders by hand:</span>
+                        <li data-i18n>Close OpenKeyTranslate (its window; started from the source code: its console too).</li>
+                        <li data-i18n>Double-click <b>Uninstall OpenKeyTranslate.bat</b> in the program folder (from the source code: <code>python launcher.py --uninstall</code>). It lists everything below with its size - your projects and the database are listed but not marked. What stays marked goes to the Recycle Bin after you confirm (Restore there brings it back); the program folder goes last.</li>
+                        <li><span data-i18n>Or by hand - these folders (the model caches only when no other program uses PaddleOCR):</span>
                             <div id="uninstallFolders" class="uninstall-folders"><span class="text-muted" data-i18n>Press Check sizes.</span></div>
                         </li>
                     </ol>
-                    <p class="text-muted" data-i18n>A packaged version's uninstaller removes the program; the data folders stay unless you delete them - so a reinstall finds your projects again.</p>
+                    <p class="text-muted" data-i18n>What you leave (projects, database) stays where it is - a reinstall finds your projects again.</p>
                 </details>
             </div>
 

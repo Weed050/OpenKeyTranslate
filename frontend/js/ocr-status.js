@@ -142,6 +142,40 @@ function rows() {
     return out;
 }
 
+/*
+ * "Make smaller" (tester 04.12.2026: the notice covered Settings in the sidebar for the whole first download): the
+ * notice shrinks to a small pill with the progress ("OCR model 43%"), kept so on every page of this session
+ * (sessionStorage); a click on the pill shows it whole again. An error always shows the whole notice.
+ */
+const MIN_KEY = "okt-ocr-notice-min";
+let minimized = (() => { try { return sessionStorage.getItem(MIN_KEY) === "1"; } catch { return false; } })();
+
+function setMinimized(on) {
+    minimized = on;
+    try { on ? sessionStorage.setItem(MIN_KEY, "1") : sessionStorage.removeItem(MIN_KEY); } catch { /* private mode */ }
+    const el = document.getElementById("ocrNotice");
+    if (el) el.innerHTML = "";                  // rebuilt in the other form
+    draw();
+}
+
+/** One short line for the pill: what is going on, with a number when there is one. */
+function pillText() {
+    const o = setup?.ocr || {};
+    const m = setup?.memory || {};
+    const share = (f) => (f?.total ? Math.round(100 * Math.min(1, f.done / f.total)) : null);
+    if (o.files?.state === "paused" || m.files?.state === "paused") return _("Download paused");
+    if (o.files?.state === "downloading") {
+        const p = share(o.files);
+        return p === null ? _("OCR model: download") : _("OCR model {p}%", { p });
+    }
+    if (m.on && m.files?.state === "downloading") {
+        const p = share(m.files);
+        return p === null ? _("Memory model: download") : _("Memory model {p}%", { p });
+    }
+    if (o.state === "loading") return _("OCR loading {time}", { time: fmt(o.elapsed || 0) });
+    return _("Models");
+}
+
 function draw() {
     const o = setup?.ocr || {};
     document.documentElement.dataset.ocr = o.state || "loading";
@@ -161,20 +195,38 @@ function draw() {
     }
     shownBusy = true;
     const box = card();
-    box.className = `ocr-notice models${list.some((r) => r.error) ? " error" : ""}`;
-    const current = [...box.children];
+    const error = list.some((r) => r.error);
+    if (minimized && !error) {
+        box.className = "ocr-notice mini";
+        let pill = box.querySelector(":scope > .ocr-mini");
+        if (!pill) {
+            box.innerHTML = `<button type="button" class="ocr-mini" data-act="expand" title="${_h("Show the details (download, Pause)")}">
+                <span class="ocr-spinner" aria-hidden="true"></span><span data-part="pill"></span><span class="ocr-mini-up" aria-hidden="true">&#9652;</span></button>`;
+            pill = box.querySelector(".ocr-mini");
+        }
+        pill.querySelector('[data-part="pill"]').textContent = pillText();
+        return;
+    }
+    box.className = `ocr-notice models${error ? " error" : ""}`;
+    let rowsBox = box.querySelector(":scope > .ocr-notice-rows");
+    if (!rowsBox) {
+        box.innerHTML = `<button type="button" class="ocr-notice-min" data-act="minimize" title="${_h("Make it smaller - the download goes on")}" aria-label="${_h("Make it smaller")}">&ndash;</button>
+            <div class="ocr-notice-rows"></div>`;
+        rowsBox = box.querySelector(".ocr-notice-rows");
+    }
+    const current = [...rowsBox.children];
     const same = current.length === list.length && current.every((c, i) => c.dataset.sig === list[i].sig);
     if (same) {
         list.forEach((r, i) => r.update?.(current[i]));
         return;
     }
-    box.innerHTML = "";
+    rowsBox.innerHTML = "";
     list.forEach((r) => {
         const part = document.createElement("div");
         part.className = "ocr-notice-row";
         part.dataset.sig = r.sig;
         part.innerHTML = r.html;
-        box.appendChild(part);
+        rowsBox.appendChild(part);
     });
 }
 
@@ -182,6 +234,7 @@ async function act(e) {
     const btn = e.target.closest?.("#ocrNotice [data-act]");
     if (!btn) return;
     const { act: what, key } = btn.dataset;
+    if (what === "minimize" || what === "expand") { setMinimized(what === "minimize"); return; }
     btn.disabled = true;
     try {
         if (what === "hide") { hidden = true; document.getElementById("ocrNotice")?.remove(); return; }
@@ -241,7 +294,8 @@ document.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
     hidden = false;
-    draw();
+    if (minimized) setMinimized(false);                     // the user needs the details now
+    else draw();
     const el = document.getElementById("ocrNotice");
     el?.classList.remove("nudge");
     void el?.offsetWidth;                                   // restart the animation

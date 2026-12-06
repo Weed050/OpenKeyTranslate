@@ -9,6 +9,8 @@ GET /system/health, which the frontend uses to show a banner. Checks never crash
 user must still be able to open Settings / Projects to fix things; they only report.
 
 level: "error" = translation will not work, "warn" = works but suspicious, "info" = FYI.
+The messages are English; the banner (frontend/js/nav.js healthText) says the common ones in the interface language
+from their code and the extra fields (keys, hosts, reason, url) - a new field there = a new text in nav.js.
 """
 
 import re
@@ -39,8 +41,8 @@ def run_checks(check_network: bool = True) -> list[dict]:
     MEMORY_TOP_K = get_setting("memory_top_k", 3)
     OCR_IGNORE_PATTERNS = get_setting("ocr_ignore_patterns", []) or []
 
-    def add(level: str, code: str, message: str):
-        issues.append({"level": level, "code": code, "message": message})
+    def add(level: str, code: str, message: str, **fields):
+        issues.append({"level": level, "code": code, "message": message, **fields})
 
     if not TRANSLATION_ON:
         add("info", "translation_off", "translation_on=false: pages are OCR'd but not translated.")
@@ -60,21 +62,26 @@ def run_checks(check_network: bool = True) -> list[dict]:
             add("info", "keys_ok", f"{len(usable)} key(s) in the translation pool ("
                 + ", ".join(f"{n} {p}" for p, n in kinds.items()) + ").")
         broken = [e for e in switched_on if unusable_reason(e)]
-        if broken:
+        # a fresh install has one empty key row: with no usable key at all, "no_api_key" above says it already (the
+        # tester's first start showed both, in a row) - a row with a key pasted is still reported
+        if broken and (usable or any(e["api_key"] for e in broken)):
             add("warn", "empty_key_slot", "Switched on but not usable: "
                 + ", ".join(f"{e['label']} ({e['provider']}: {unusable_reason(e)})" for e in broken)
-                + " - fix, switch off or remove them in Settings > Translation & API keys.")
+                + " - fix, switch off or remove them in Settings > Translation & API keys.",
+                keys=[f"{e['label']} ({e['provider']})" for e in broken])
 
         hosts = sorted({host_of(e) for e in usable} - {""} - set(_LOCAL_HOSTS))
         if check_network and hosts:
             failed = [(h, err) for h in hosts for ok, err in [_dns_ok(h)] if not ok]
+            names = [h for h, _ in failed]
             if failed and len(failed) == len(hosts):
                 add("error", "api_unreachable",
-                    f"Can't resolve {', '.join(h for h, _ in failed)} ({failed[0][1]}). No internet / DNS / VPN? "
-                    f"OCR still works; translation will fail until this is fixed.")
+                    f"Can't resolve {', '.join(names)} ({failed[0][1]}). No internet / DNS / VPN? "
+                    f"OCR still works; translation will fail until this is fixed.", hosts=names, all=True)
             elif failed:
                 add("warn", "api_unreachable",
-                    f"Can't resolve {', '.join(h for h, _ in failed)} - keys on that server are skipped, the others still work.")
+                    f"Can't resolve {', '.join(names)} - keys on that server are skipped, the others still work.",
+                    hosts=names, all=False)
 
     from core.launch_info import window_problem, WEBVIEW2_URL
     if window_problem:
@@ -84,12 +91,12 @@ def run_checks(check_network: bool = True) -> list[dict]:
                 "OpenKeyTranslate opened in the browser because the Microsoft Edge WebView2 Runtime is not installed "
                 "(it gives the app its own window; Windows 11 has it, Windows 10 gets it with Edge). Everything works "
                 f"in the browser too. To get the window: install the free runtime ({WEBVIEW2_URL}, \"Evergreen "
-                "Bootstrapper\") and start the app again.")
+                "Bootstrapper\") and start the app again.", url=WEBVIEW2_URL)
         elif window_problem["code"] == "window_failed":
             add("warn", "webview2_failed",
                 f"The app window did not start ({window_problem['reason']}), so the browser is used. Installing "
                 f"the Microsoft Edge WebView2 Runtime again usually fixes it ({WEBVIEW2_URL}); start the app "
-                "with --browser to skip the window.")
+                "with --browser to skip the window.", url=WEBVIEW2_URL, reason=window_problem["reason"])
         else:
             add("info", "window_library", f"The app runs in the browser: {window_problem['reason']}.")
 

@@ -714,7 +714,7 @@ def _process_image(image_bgr: np.ndarray, protected_terms=()) -> dict:
     # Bubble geometry fixes (merge bubbles OCR cut into pieces, re-read half-detected ones). Optional and fail-safe:
     # whatever goes wrong here must not cost the user the OCR result.
     if get_setting("ocr_refine", True):
-        run_progress.note("checking the bubbles: pieces to join, lines to read again")
+        run_progress.note("checking the bubbles: pieces to join, lines to read again", code="refine")
         partial = {"items": items, "lines": grouped_lines, "bubbles": bubbles}
         try:
             stats = refine_bubbles(image_scaled, partial, ocr_region, scan=get_setting("ocr_scan_missed_bubbles", False))

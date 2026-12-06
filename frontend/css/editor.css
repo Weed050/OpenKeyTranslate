@@ -300,6 +300,7 @@
   transition: opacity 0.2s, transform 0.2s;
 }
 .save-toast.show{ opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.save-toast > span{ overflow-wrap: anywhere; user-select: text; }   /* a long export path wraps and can be selected */
 .toast-action{ padding: 2px 10px; font-size: 12px; flex-shrink: 0; }
 .toast-close{ flex-shrink: 0; border: none; background: transparent; color: var(--text-muted); font-size: 16px; line-height: 1;
   padding: 2px 6px; cursor: pointer; }
@@ -414,6 +415,25 @@ button.danger-quiet:hover{ color: var(--danger); border-color: var(--danger); ba
 @keyframes run-spin{ to{ transform: rotate(360deg); } }
 .run-count{ color: var(--text-secondary); font-weight: 400; margin-left: 4px; }
 .run-detail{ font-size: 12px; font-weight: 400; color: var(--text-secondary); margin-top: 1px; overflow-wrap: anywhere; }
+/* what a step does (always shown, small) + where the translation went (js/editor-progress.js) */
+.run-what{ font-size: 11.5px; font-weight: 400; color: var(--text-muted); line-height: 1.35; margin-top: 1px; }
+.run-steps li.now .run-what{ color: var(--text-secondary); }
+.run-later{ margin: 6px 0 0; font-size: 12px; line-height: 1.4; }
+/* the polygon clean shape: its keys stay on the page while it is clicked (js/editor.js renderPolygonHint) */
+.draw-hint{ position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 31; max-width: calc(100% - 32px);
+  padding: 7px 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-primary); background: var(--bg-panel);
+  border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); border-radius: var(--radius-sm);
+  box-shadow: 0 6px 18px var(--shadow); pointer-events: none; text-align: center; }
+.draw-hint kbd, .keys-tip-list kbd{ display: inline-block; min-width: 1.6em; padding: 0 5px; font: 11.5px/1.6 inherit;
+  text-align: center; background: var(--bg-panel-2); border: 1px solid var(--border-strong); border-bottom-width: 2px;
+  border-radius: 4px; }
+/* keyboard tip (js/editor.js offerShortcutsTip): right side, the tall-page tip uses the left */
+.editor-tip.tip-right{ left: auto; right: 16px; }
+.keys-tip-list{ display: grid; grid-template-columns: max-content 1fr; gap: 5px 12px; margin: 8px 0 8px; font-size: 12.5px;
+  align-items: center; }
+.keys-tip-list dt{ margin: 0; white-space: nowrap; }
+.keys-tip-list dd{ margin: 0; color: var(--text-secondary); }
+.editor-tip p.text-muted{ font-size: 12px; }
 .run-time{ font-size: 12px; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .run-foot{ font-size: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .run-skip{ margin-left: auto; font-size: 12px; padding: 3px 10px; }   /* "Skip translation" while a key keeps it waiting */

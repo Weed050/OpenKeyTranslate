@@ -19,7 +19,7 @@
  */
 
 import { api, API_BASE } from "./api.js";
-import { pageId, state, el, escapeHtml, showToast } from "./editor-shared.js";
+import { pageId, state, el, escapeHtml, showToast, showExported } from "./editor-shared.js";
 import { askOk } from "./dialogs.js";
 import { _, _n, _h, escHtml } from "./lang.js";
 
@@ -254,9 +254,11 @@ export async function exportPage(folder = "") {
     const opts = { ...exportOptions(), path: folder || "" };
     try {
         const r = await api.pages.exportPage(pageId, opts);
-        // the file is selected in Explorer: the exported folder lives in the project folder (AppData by default)
-        showToast(_("Exported: {files}", { files: (r.files || []).map((f) => f.split(/[\\/]/).pop()).join(", ") }), 7000,
-                  r.files?.length ? { label: _("Show file"), run: () => api.system.openPath(r.files[0]).catch((e) => showToast(e.message, 4000)) } : null);
+        // where it went, with Copy path + Show file (selected in Explorer): the exported folder lives in the project
+        // folder (AppData by default) - people did not know where to look (tester 04.12.2026)
+        const files = r.files || [];
+        if (files.length) showExported(files[0].replace(/[\\/][^\\/]*$/, ""), files, { fileToShow: files[0] });
+        else showToast(_("Exported"), 4000);
         renderModeBar();
     } catch (e) {
         showToast(_("Export failed: {error}", { error: e.message }), 6000);

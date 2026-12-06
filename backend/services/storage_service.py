@@ -164,7 +164,9 @@ def _items() -> list[dict]:
         {"id": "program", "group": "program", "title": "The program",
          "what": "The app itself with its Python environment (backend\\.venv: Paddle, PyTorch...).",
          "paths": [program_dir], "folder": program_dir, "deletable": False,
-         "keep": "Delete the folder by hand after closing the app (a packaged version: its uninstaller)."},
+         "keep": "Close the app, then run \"Uninstall OpenKeyTranslate.bat\" in the program folder - it moves what you "
+                 "choose to the Recycle Bin, this folder last. From the source code: python launcher.py --uninstall "
+                 "clears the rest, the code folder you delete by hand."},
     ]
 
 

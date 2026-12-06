@@ -45,22 +45,25 @@ export function escapeHtml(text) {
  * A short message at the top of the editor (under the toolbar). It stays at least as long as it takes to read
  * (a longer text stays longer than `ms`), does not go away while the mouse is over it, and has a close button -
  * at the bottom, small and for 2-3 s, messages like "the OCR read the same text" were gone before they were read.
- * `action` {label, run}: one button in the message (e.g. Undo).
+ * `action` {label, run}: a button in the message (e.g. Undo) - or a list of them; `keep: true` = the message stays
+ * after the click (run(button) may change the button, e.g. "Copied").
  */
 export function showToast(message, ms = 1800, action = null) {
     const toast = el.saveToast;
     const hide = () => { clearTimeout(showToast._t); toast.classList.remove("show"); };
+    const actions = Array.isArray(action) ? action.filter(Boolean) : action ? [action] : [];
     toast.textContent = "";
     const text = document.createElement("span");
     text.textContent = message;
     toast.append(text);
-    if (action) {
+    for (const a of actions) {
         const btn = document.createElement("button");
         btn.className = "toast-action";
-        btn.textContent = action.label;
-        btn.addEventListener("click", () => { hide(); action.run(); }, { once: true });
+        btn.textContent = a.label;
+        btn.addEventListener("click", () => { if (!a.keep) hide(); a.run(btn); }, { once: !a.keep });
         toast.append(btn);
     }
+    action = actions.length ? actions[0] : null;
     const close = document.createElement("button");
     close.className = "toast-close";
     close.textContent = "×";
@@ -126,6 +129,43 @@ export function translationErrorText(info, fallback = "") {
         default:
             return fallback;
     }
+}
+
+/** Copy a text: navigator.clipboard, or the old hidden-textarea way when the browser / app window refuses it. -> copied? */
+export async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.setAttribute("readonly", "");
+        Object.assign(area.style, { position: "fixed", opacity: "0", left: "-9999px" });
+        document.body.appendChild(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand("copy"); } catch { ok = false; }
+        area.remove();
+        return ok;
+    }
+}
+
+/**
+ * The message after an export: WHERE the files went (the whole folder path - people did not know where the export
+ * went, tester 04.12.2026), with Copy path and Open folder / Show file.
+ */
+export function showExported(folder, files = [], { fileToShow = null, what = "", note = "" } = {}) {
+    const names = files.map((f) => String(f).split(/[\\/]/).pop());
+    what = what || (names.length === 1 ? names[0] : names.length ? names.join(", ") : "");
+    const message = (what ? _("Exported {what} to: {folder}", { what, folder }) : _("Exported to: {folder}", { folder }))
+        + (note ? ` (${note})` : "");
+    showToast(message, 12000, [
+        { label: _("Copy path"), keep: true, run: async (btn) => {
+            const ok = await copyText(folder);
+            btn.textContent = ok ? _("Copied") : _("Copy failed - select the path in the message");
+        } },
+        { label: fileToShow ? _("Show file") : _("Open folder"), run: () => api.system.openPath(fileToShow || folder).catch((e) => notify(e.message)) },
+    ]);
 }
 
 export async function openOrAlert(path) {

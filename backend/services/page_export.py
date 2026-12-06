@@ -41,7 +41,7 @@ def page_json_lock(json_path: str) -> threading.RLock:
         return lock
 
 
-def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_translation: bool = False,
+def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_translation: bool | list = False,
                   detect_rotation: bool | None = None, cleanups: list | None = None,
                   bubble_order: str | None = None, manual_ops: list | None = None, trim: dict | None = None) -> str:
     """
@@ -123,7 +123,10 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
         ],
     }
     if pending_translation:
-        payload["pending_translation"] = True   # prefetched: the editor translates when the page is opened
+        # prefetched / translation left to the editor: it translates when the page is opened. A list = only those
+        # bubble ids (a Re-OCR's new / changed bubbles, since 04.12.2026); True = every bubble (older pages)
+        payload["pending_translation"] = (list(pending_translation) if isinstance(pending_translation, (list, tuple))
+                                          else True)
     if detect_rotation is not None:
         payload["detect_rotation"] = bool(detect_rotation)   # the page's own choice (Re-OCR dialog), see ocr_pipeline.PageOCR
     if cleanups:

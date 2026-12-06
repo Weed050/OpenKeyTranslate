@@ -1,18 +1,21 @@
 <!doctype html>
 <!--
   packaging/guide/instrukcja_uruchomienia.html - the step-by-step start guide (Polish), printed to
-  OpenKeyTranslate_instrukcja.pdf by packaging/guide/build_pdf.py (headless Edge) and shipped in the zip of the exe.
-  Pictures are drawn here (inline SVG) - never pages of a real comic. Change the text here, then run build_pdf.py.
+  OpenKeyTranslate_instrukcja.pdf by packaging/guide/build_pdf.py (headless Edge) and shipped in the zip of the exe
+  as "INSTRUKCJA (zacznij tutaj).pdf".
+  The screenshots in img/ are taken by packaging/guide/make_screens.py (the real app on throw-away data, a made-up
+  comic drawn by comic_pages.py, a made-up key) - never pages of a real comic, never the user's data.
+  After a change of the interface: make_screens.py, then build_pdf.py; commit img/, this file and the PDF.
 -->
 <html lang="pl">
 <head>
 <meta charset="utf-8">
-<title>OpenKeyTranslate – instrukcja uruchomienia</title>
+<title>OpenKeyTranslate – instrukcja krok po kroku</title>
 <style>
-  @page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+  @page { size: A4; margin: 14mm 14mm 14mm 14mm; }
   :root {
     --ink: #1f2330; --muted: #5d6270; --line: #d9dbe3; --soft: #f3f4f8; --accent: #3552d4; --accent-soft: #e8ecfd;
-    --ok: #1a6b41; --ok-soft: #e3f3ea; --warn: #8a5a00; --warn-soft: #fdf1d8; --tile: #1b1f2a;
+    --ok: #1a6b41; --ok-soft: #e3f3ea; --warn: #8a5a00; --warn-soft: #fdf1d8; --mark: #f0560f;
   }
   * { box-sizing: border-box; }
   html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -23,6 +26,8 @@
   code { background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
   kbd { background: #fff; border: 1px solid #b9bcc8; border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
   b.ui { font-weight: 600; color: var(--accent); }
+  .num-mark { display: inline-block; width: 17px; height: 17px; border-radius: 50%; background: var(--mark); color: #fff;
+    font-size: 8.5pt; font-weight: 700; line-height: 17px; text-align: center; vertical-align: 1px; }
   a { color: var(--accent); text-decoration: none; }
 
   /* cover */
@@ -33,35 +38,60 @@
   .intro { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; margin-bottom: 12px; }
   .box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--soft); }
   .box h3 { font-size: 10.5pt; margin-bottom: 6px; }
-  .box ul { margin: 0; padding-left: 16px; }
+  .box ul, .box ol { margin: 0; padding-left: 16px; }
   .box li { margin: 2px 0; }
   .path { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 9.5pt; }
   .path span { background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
   .path i { color: var(--muted); font-style: normal; }
+  .toc { columns: 2; column-gap: 18px; font-size: 9.6pt; margin: 0; padding-left: 18px; }
+  .toc li { margin: 1px 0; break-inside: avoid; }
 
-  /* steps */
-  .step { display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 10px 0 12px; border-top: 1px solid var(--line); break-inside: avoid; }
-  .num { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 12pt;
-    display: grid; place-items: center; margin-top: 1px; }
-  .step h2 { font-size: 13pt; font-weight: 650; margin-bottom: 4px; }
+  /* parts and steps */
+  /* Parts flow on (a new page for each part left pages half empty). Chromium ignores break-after: avoid here, so
+     what must stay together is wrapped in .keep: the part heading (inside the first step of the part), the step
+     heading and its text up to the first picture; a sentence and the picture it introduces. The step number sits in
+     the gutter next to its <h2>, so a part heading can come before it inside the same step. */
+  .step { position: relative; padding: 10px 0 12px 46px; border-top: 1px solid var(--line); }
+  .step.opens-part { border-top: none; padding-top: 0; }
+  .step.keep, .keep { break-inside: avoid; }
+  .part { display: flex; align-items: baseline; gap: 10px; font-size: 15pt; font-weight: 700; margin: 18px 0 10px -46px;
+    color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: 5px; }
+  .part small { font-size: 10pt; font-weight: 400; color: var(--muted); }
+  .step h2 { position: relative; font-size: 13pt; font-weight: 650; margin-bottom: 4px; }
+  .num { position: absolute; left: -46px; top: -4px; width: 30px; height: 30px; border-radius: 50%; background: var(--accent);
+    color: #fff; font-weight: 700; font-size: 12pt; display: grid; place-items: center; }
   .step ol, .step ul { margin: 4px 0 6px; padding-left: 18px; }
   .step li { margin: 2px 0; }
   .row { display: grid; grid-template-columns: 1fr 210px; gap: 14px; align-items: start; }
   .pic { border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 6px; }
   .pic svg { display: block; width: 100%; height: auto; }
-  .pic figcaption { font-size: 8.5pt; color: var(--muted); text-align: center; margin-top: 3px; }
   figure { margin: 0; }
-  .note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 6px 10px; border-radius: 0 6px 6px 0; margin: 6px 0; font-size: 9.8pt; }
+  figcaption { font-size: 8.5pt; color: var(--muted); margin-top: 3px; }
+  .pic figcaption { text-align: center; }
+  .shot { margin: 8px 0 6px; break-inside: avoid; }
+  .shot img { display: block; max-width: 100%; height: auto; border: 1px solid #c9ccd6; border-radius: 6px; }
+  .shot.full img { width: 100%; }
+  .shot.center img { margin: 0 auto; }
+  h3.sub { font-size: 11.5pt; font-weight: 650; margin: 12px 0 4px; }
+  .shot.ai img { width: 88%; margin: 0 auto; }
+  .shot.ai figcaption { width: 88%; margin: 0 auto; }
+  .shot.center figcaption { text-align: center; }
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+  .shots .shot { margin: 6px 0; }
+  .note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 6px 10px; border-radius: 0 6px 6px 0; margin: 6px 0; font-size: 9.8pt; break-inside: avoid; }
   .note.ok { border-color: var(--ok); background: var(--ok-soft); }
   .note.warn { border-color: #d39a1c; background: var(--warn-soft); }
   .page-break { break-before: page; }
 
-  /* troubleshooting table */
+  /* tables, console */
   table { width: 100%; border-collapse: collapse; font-size: 9.6pt; margin-top: 6px; }
   th, td { border: 1px solid var(--line); padding: 5px 8px; vertical-align: top; text-align: left; }
   th { background: var(--soft); font-weight: 600; }
   tr { break-inside: avoid; }
   .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .console { background: #0c0c0c; color: #cccccc; font: 7.8pt/1.3 Consolas, "Cascadia Mono", monospace; border-radius: 6px;
+    padding: 8px 10px; white-space: pre; overflow: hidden; break-inside: avoid; margin: 6px 0; }
+  .console b { color: #fff; font-weight: 400; }
   footer { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: 8.5pt; }
 </style>
 </head>
@@ -71,7 +101,7 @@
   <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1b1f2a"/><path d="M25 8h14c10.5 0 19 7.6 19 17.5S49.5 43 39 43H27l-11 10 2.5-11.2C11 39.6 6 33.2 6 25.5 6 15.6 14.5 8 25 8z" fill="#fff"/><g fill="none" stroke="#1b1f2a" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="17.5" cy="25.5" rx="5" ry="7"/><path d="M28 18.5v14M36 18.5l-7.2 7 7.2 7"/><path d="M40 18.5h11M45.5 18.5v14"/></g></svg>
   <div>
     <h1>OpenKeyTranslate</h1>
-    <div class="sub">Instrukcja uruchomienia krok po kroku · Windows 10 / 11 · wersja exe (CPU)</div>
+    <div class="sub">Instrukcja krok po kroku, z obrazkami · Windows 10 / 11 · wersja exe (CPU)</div>
   </div>
 </div>
 
@@ -88,18 +118,46 @@
   <div class="box">
     <h3>Cała droga w skrócie</h3>
     <div class="path">
-      <span>pobierz zip</span><i>→</i><span>rozpakuj</span><i>→</i><span>uruchom exe</span><i>→</i><span>skrót na pulpit</span><i>→</i>
-      <span>klucz API</span><i>→</i><span>projekt z folderu</span><i>→</i><span>OCR + tłumaczenie</span><i>→</i><span>przegląd</span><i>→</i><span>Skład</span><i>→</i><span>eksport</span>
+      <span>pobierz zip</span><i>→</i><span>rozpakuj</span><i>→</i><span>uruchom exe</span><i>→</i><span>klucz API</span><i>→</i>
+      <span>projekt z folderu</span><i>→</i><span>OCR + tłumaczenie</span><i>→</i><span>poprawki</span><i>→</i><span>czyszczenie</span><i>→</i><span>Skład</span><i>→</i><span>eksport</span>
     </div>
     <p style="margin-top:8px; font-size:9.5pt; color:var(--muted);">Obrazy stron nie opuszczają komputera: OCR, czyszczenie
     i skład działają lokalnie. Do dostawcy tłumaczenia trafia tylko odczytany tekst.</p>
   </div>
 </div>
 
-<section class="step">
-  <div class="num">1</div>
+<div class="box" style="margin-bottom:6px;">
+  <h3>Co jest w tej instrukcji</h3>
+  <ol class="toc">
+    <li>Pobierz program</li>
+    <li>Rozpakuj</li>
+    <li>Pierwsze uruchomienie</li>
+    <li>Skrót na pulpicie</li>
+    <li>Klucz API do tłumaczenia</li>
+    <li>Folder ze skanami</li>
+    <li>Utwórz projekt</li>
+    <li>Otwórz stronę i uruchom OCR</li>
+    <li>Tłumaczenie w tle</li>
+    <li>Popraw tłumaczenie</li>
+    <li>Napis, który ma zostać: Pomiń</li>
+    <li>Resztki liter: Wyczyść obszar</li>
+    <li>Akceptuj stronę i Skład</li>
+    <li>Eksport</li>
+    <li>Dodatek AI: instalacja</li>
+    <li>Przerysuj (AI)</li>
+    <li>Dodatek AI: usuwanie</li>
+    <li>Skróty klawiszowe</li>
+  </ol>
+  <p style="margin:6px 0 0; font-size:9pt; color:var(--muted);">Potem: <b>Gdy coś nie działa</b> i <b>Dane, kopia,
+  odinstalowanie</b>. Obrazki pokazują prawdziwy program na <b>wymyślonej</b> stronie komiksu i z <b>przykładowym</b>
+  (nieprawdziwym) kluczem. Pełny opis każdego przycisku: <b>Pomoc</b> w programie (klawisz <kbd>?</kbd>).</p>
+</div>
+
+<!-- ======================================================================================= part 1 -->
+<section class="step opens-part keep">
   <div>
-    <h2>Pobierz program</h2>
+    <div class="part">Część 1 <small>instalacja i pierwsze uruchomienie</small></div>
+    <h2><span class="num">1</span>Pobierz program</h2>
     <p>Wejdź na <a href="https://github.com/Weed050/OpenKeyTranslate/releases">github.com/Weed050/OpenKeyTranslate/releases</a>
     i przy najnowszej wersji pobierz plik <code>OpenKeyTranslate-&lt;wersja&gt;-windows-cpu.zip</code> (ok. 0,5 GB).</p>
     <div class="note">Opcjonalnie – sprawdzenie, czy plik jest oryginalny: w PowerShell
@@ -108,29 +166,32 @@
   </div>
 </section>
 
-<section class="step">
-  <div class="num">2</div>
+<section class="step keep">
   <div class="row">
     <div>
-      <h2>Rozpakuj</h2>
+      <h2><span class="num">2</span>Rozpakuj</h2>
       <ol>
         <li>Prawy klik na pobranym zipie → <b>Wyodrębnij wszystkie…</b></li>
         <li>Wybierz miejsce, np. <code>Dokumenty</code> → <b>Wyodrębnij</b>.</li>
         <li>Powstanie folder <code>OpenKeyTranslate</code> – trzymaj jego zawartość razem (folder <code>_internal</code> to biblioteki programu).</li>
       </ol>
       <div class="note warn">Nie uruchamiaj exe prosto z okna zipa – najpierw rozpakuj cały folder.</div>
+      <p style="font-size:9.6pt;"><code>README.txt</code> to tylko krótkie notatki techniczne po angielsku – do pracy
+      wystarczy ta instrukcja.</p>
     </div>
     <figure class="pic">
-      <svg viewBox="0 0 200 118" font-family="Segoe UI, sans-serif" font-size="9">
-        <rect x="0" y="0" width="200" height="118" fill="#fff"/>
+      <svg viewBox="0 0 200 138" font-family="Segoe UI, sans-serif" font-size="8.6">
+        <rect x="0" y="0" width="200" height="138" fill="#fff"/>
         <g fill="#1f2330">
-          <path d="M8 10h14l3 3h18v12H8z" fill="#f2c14e"/><text x="48" y="22" font-weight="600">OpenKeyTranslate</text>
-          <path d="M22 34h12l2.5 2.5H50v9H22z" fill="#f2c14e"/><text x="56" y="44">_internal</text>
-          <rect x="22" y="53" width="13" height="13" rx="3" fill="#1b1f2a"/><path d="M26 56.5h5a3 3 0 0 1 0 6h-2l-2 2 .5-2a3 3 0 0 1-1.5-6z" fill="#fff"/>
-          <text x="41" y="63" font-weight="700" fill="#3552d4">OpenKeyTranslate.exe</text>
-          <rect x="22" y="72" width="13" height="13" rx="2" fill="#d9dbe3"/><text x="41" y="82">Create desktop shortcut.bat</text>
-          <rect x="22" y="91" width="13" height="13" rx="2" fill="#d9dbe3"/><text x="41" y="101">README.txt, instrukcja (PDF)</text>
-          <path d="M14 26v74M14 41h7M14 60h7M14 79h7M14 98h7" stroke="#b9bcc8" fill="none"/>
+          <path d="M8 8h14l3 3h18v12H8z" fill="#f2c14e"/><text x="48" y="20" font-weight="600">OpenKeyTranslate</text>
+          <path d="M22 30h12l2.5 2.5H50v9H22z" fill="#f2c14e"/><text x="56" y="40">_internal</text>
+          <rect x="22" y="48" width="13" height="13" rx="2" fill="#d9dbe3"/><text x="41" y="58">Create desktop shortcut.bat</text>
+          <rect x="22" y="65" width="13" height="13" rx="2" fill="#e03a3a"/><text x="41" y="75" font-weight="700" fill="#b3261e">INSTRUKCJA (zacznij tutaj).pdf</text>
+          <rect x="22" y="82" width="13" height="13" rx="3" fill="#1b1f2a"/><path d="M26 85.5h5a3 3 0 0 1 0 6h-2l-2 2 .5-2a3 3 0 0 1-1.5-6z" fill="#fff"/>
+          <text x="41" y="92" font-weight="700" fill="#3552d4">OpenKeyTranslate.exe</text>
+          <rect x="22" y="99" width="13" height="13" rx="2" fill="#d9dbe3"/><text x="41" y="109">README.txt</text>
+          <rect x="22" y="116" width="13" height="13" rx="2" fill="#d9dbe3"/><text x="41" y="126">Uninstall OpenKeyTranslate.bat</text>
+          <path d="M14 24v98M14 36h7M14 55h7M14 72h7M14 89h7M14 106h7M14 122h7" stroke="#b9bcc8" fill="none"/>
         </g>
       </svg>
       <figcaption>Zawartość rozpakowanego folderu</figcaption>
@@ -139,95 +200,91 @@
 </section>
 
 <section class="step">
-  <div class="num">3</div>
-  <div class="row">
-    <div>
-      <h2>Pierwsze uruchomienie</h2>
-      <ol>
-        <li>Dwuklik <code>OpenKeyTranslate.exe</code>.</li>
-        <li>Windows może pokazać <b>„System Windows ochronił ten komputer”</b> (program nie ma płatnego podpisu kodu).
-          Kliknij <b>Więcej informacji</b> → <b>Uruchom mimo to</b>. To pytanie pojawia się tylko za pierwszym razem.</li>
-        <li>Otworzy się okno aplikacji z logo, a po kilku sekundach lista projektów.</li>
-        <li>W lewym dolnym rogu widać powiadomienie <b>„Pierwsze uruchomienie: pobieranie modelu OCR”</b> z paskiem, MB
-          i pozostałym czasem (ok. 120 MB razem z modelem pamięci, zwykle 1–3 minuty; <b>Wstrzymaj</b> / <b>Wznów</b>).
-          W tym czasie można już ustawiać program (kroki 4–7); czeka tylko odczyt stron.</li>
-        <li>Na liście projektów jest panel <b>Pierwsze kroki</b> – te same kroki co tutaj, odhaczane same, z przyciskiem
-          do miejsca, gdzie się je robi. <b>Pomiń przewodnik</b> go chowa.</li>
-      </ol>
-      <div class="note">Zamknięcie okna zamyka program. Kolejne uruchomienia trwają kilka sekund, a model OCR doczytuje się
-        w tle (powiadomienie odlicza czas).</div>
+  <div>
+    <div class="keep"><div class="row">
+      <div>
+        <h2><span class="num">3</span>Pierwsze uruchomienie</h2>
+        <ol>
+          <li>Dwuklik <code>OpenKeyTranslate.exe</code>.</li>
+          <li>Windows może pokazać <b>„System Windows ochronił ten komputer”</b> (program nie ma płatnego podpisu kodu).
+            Kliknij <b>Więcej informacji</b> → <b>Uruchom mimo to</b>. To pytanie pojawia się tylko za pierwszym razem.</li>
+          <li>Otworzy się okno programu. Pierwsze pytanie: <b>język</b> – wybierz <b class="ui">Polski</b> (zmiana później:
+            <b class="ui">Ustawienia › Wygląd › Język</b>).</li>
+        </ol>
+      </div>
+      <figure class="pic">
+        <svg viewBox="0 0 200 128" font-family="Segoe UI, sans-serif" font-size="8.5">
+          <rect width="200" height="128" fill="#0f5ea8"/>
+          <text x="12" y="24" fill="#fff" font-size="12" font-weight="600">System Windows ochronił</text>
+          <text x="12" y="39" fill="#fff" font-size="12" font-weight="600">ten komputer</text>
+          <text x="12" y="56" fill="#dce8f5">Filtr SmartScreen uniemożliwił</text>
+          <text x="12" y="67" fill="#dce8f5">uruchomienie nierozpoznanej aplikacji…</text>
+          <text x="12" y="84" fill="#fff" text-decoration="underline" font-weight="600">Więcej informacji</text>
+          <circle cx="96" cy="81" r="9" fill="none" stroke="#f2c14e" stroke-width="2"/>
+          <rect x="92" y="100" width="98" height="20" fill="#fff" fill-opacity=".15" stroke="#fff"/>
+          <text x="104" y="114" fill="#fff" font-weight="600">Uruchom mimo to</text>
+          <text x="12" y="114" fill="#dce8f5">potem →</text>
+        </svg>
+        <figcaption>Okno SmartScreen przy pierwszym uruchomieniu</figcaption>
+      </figure>
     </div>
-    <figure class="pic">
-      <svg viewBox="0 0 200 128" font-family="Segoe UI, sans-serif" font-size="8.5">
-        <rect width="200" height="128" fill="#0f5ea8"/>
-        <text x="12" y="24" fill="#fff" font-size="12" font-weight="600">System Windows ochronił</text>
-        <text x="12" y="39" fill="#fff" font-size="12" font-weight="600">ten komputer</text>
-        <text x="12" y="56" fill="#dce8f5">Filtr SmartScreen uniemożliwił</text>
-        <text x="12" y="67" fill="#dce8f5">uruchomienie nierozpoznanej aplikacji…</text>
-        <text x="12" y="84" fill="#fff" text-decoration="underline" font-weight="600">Więcej informacji</text>
-        <circle cx="96" cy="81" r="9" fill="none" stroke="#f2c14e" stroke-width="2"/>
-        <rect x="92" y="100" width="98" height="20" fill="#fff" fill-opacity=".15" stroke="#fff"/>
-        <text x="104" y="114" fill="#fff" font-weight="600">Uruchom mimo to</text>
-        <text x="12" y="114" fill="#dce8f5">potem →</text>
-      </svg>
-      <figcaption>Okno SmartScreen przy pierwszym uruchomieniu</figcaption>
-    </figure>
+    <figure class="shot center"><img src="img/01_jezyk.png" alt="" style="width:105mm;"><figcaption>Pierwsze pytanie programu: język interfejsu.</figcaption></figure></div>
+    <div class="keep"><ol start="4">
+      <li>Lista projektów z panelem <b>Pierwsze kroki</b> – te same kroki co w tej instrukcji, odhaczane same, z przyciskiem
+        do miejsca, gdzie się je robi (<b class="ui">Pomiń przewodnik</b> go chowa).</li>
+      <li>W lewym dolnym rogu: <b>pobieranie modeli</b> (OCR i pamięć poprawek, razem ok. 120 MB, zwykle 1–3 minuty;
+        <b class="ui">Wstrzymaj</b> / <b class="ui">Wznów</b>). W tym czasie można już ustawiać program – czeka tylko odczyt stron.</li>
+      <li>Czerwone powiadomienie w prawym górnym rogu mówi, że nie ma jeszcze klucza do tłumaczenia – to krok 5.</li>
+    </ol>
+    <figure class="shot full"><img src="img/02_pierwsze_kroki.png" alt=""><figcaption>Pierwsze uruchomienie: panel Pierwsze kroki i pobieranie modeli (zaznaczone).</figcaption></figure></div>
+    <div class="note">Zamknięcie okna zamyka program. Kolejne uruchomienia trwają kilka sekund, a model OCR doczytuje się
+      w tle (powiadomienie w rogu odlicza czas).</div>
   </div>
 </section>
 
-<section class="step">
-  <div class="num">4</div>
+<section class="step keep">
   <div>
-    <h2>Skrót na pulpicie (wygodne uruchamianie)</h2>
+    <h2><span class="num">4</span>Skrót na pulpicie (wygodne uruchamianie)</h2>
     <p>W folderze programu kliknij dwukrotnie <code>Create desktop shortcut.bat</code> – na pulpicie pojawi się
-    <b>OpenKeyTranslate</b> z ikoną programu. To samo robi przycisk w aplikacji: <b class="ui">Ustawienia › O programie ›
+    <b>OpenKeyTranslate</b> z ikoną programu. To samo robi przycisk w programie: <b class="ui">Ustawienia › O programie ›
     Utwórz skrót na pulpicie</b>.</p>
+    <figure class="shot"><img src="img/27_skrot_pulpit.png" alt="" style="width:150mm;"><figcaption>Ustawienia › O programie › Utwórz skrót na pulpicie.</figcaption></figure>
     <div class="note">Gotowego skrótu nie ma w zipie, bo skrót zapisuje pełną ścieżkę, a folder rozpakowuje się
       w dowolnym miejscu. Po przeniesieniu folderu utwórz skrót jeszcze raz.</div>
   </div>
 </section>
 
-<section class="step">
-  <div class="num">5</div>
-  <div class="row">
-    <div>
-      <h2>Język i klucz API do tłumaczenia</h2>
-      <ol>
-        <li>Język interfejsu: <b class="ui">Ustawienia › Wygląd › Język</b> → <b>Polski</b>.</li>
-        <li>Darmowy klucz: <a href="https://console.groq.com/keys">console.groq.com/keys</a> (Groq) albo
-          <a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a> (Gemini). Zaloguj się, <b>Create API key</b>, skopiuj.</li>
-        <li><b class="ui">Ustawienia › Tłumaczenie i klucze API</b>: wybierz dostawcę (Groq / Gemini) i wklej klucz –
-          zapisuje się sam. Kolejne klucze: <b class="ui">+ Dodaj klucz</b>.</li>
-        <li>Naciśnij <b class="ui">Test</b> – pod kluczem pojawi się przetłumaczona linia, czyli działa.</li>
-      </ol>
-      <div class="note ok">Kilka kluczy (Groq + Gemini) można mieszać: gdy jeden wyczerpie dzienny limit, tłumaczy następny.</div>
-      <div class="note">Bez klucza albo bez internetu: model na tym komputerze. Zainstaluj Ollamę (ollama.com), w terminalu
-        <code>ollama pull &lt;model&gt;</code>, potem <b class="ui">+ Dodaj klucz</b> → dostawca <b>Zgodne z OpenAI</b>, adres
-        <i>Ollama (local)</i>, klucz pusty, model z <code>ollama list</code> → <b class="ui">Test</b>. Karta z 4 GB uciągnie
-        tylko mały model (np. Bielik 4.5B Q4 – krótkie strony, częste błędy); z ≥ 8 GB jest wyraźnie lepiej. Zwykle wolniej
-        i słabiej niż w chmurze. Krok po kroku i zmierzone ograniczenia: <b class="ui">Pomoc › Model lokalny (Ollama)</b>.</div>
-    </div>
-    <figure class="pic">
-      <svg viewBox="0 0 200 110" font-family="Segoe UI, sans-serif" font-size="8.5">
-        <rect width="200" height="110" rx="6" fill="#f3f4f8"/>
-        <text x="10" y="17" font-weight="700" fill="#1f2330">Tłumaczenie i klucze API</text>
-        <rect x="10" y="26" width="180" height="40" rx="5" fill="#fff" stroke="#d9dbe3"/>
-        <rect x="16" y="33" width="8" height="8" rx="2" fill="#1a6b41"/><text x="29" y="40" fill="#1f2330">Gemini · gemini-flash</text>
-        <rect x="16" y="46" width="118" height="13" rx="3" fill="#fff" stroke="#b9bcc8"/><text x="20" y="56" fill="#5d6270" font-family="Consolas, monospace">AIza••••••••••••</text>
-        <rect x="140" y="46" width="44" height="13" rx="3" fill="#3552d4"/><text x="153" y="56" fill="#fff" font-weight="600">Test</text>
-        <rect x="10" y="72" width="180" height="16" rx="4" fill="#e3f3ea"/><text x="16" y="83" fill="#1a6b41">✓ działa: „CZEŚĆ, JAK SIĘ MASZ?”</text>
-        <text x="10" y="102" fill="#3552d4" font-weight="600">+ Dodaj klucz</text>
-      </svg>
-      <figcaption>Klucz wklejony i sprawdzony</figcaption>
-    </figure>
+<!-- ======================================================================================= part 2 -->
+<section class="step opens-part">
+  <div>
+    <div class="keep"><div class="part">Część 2 <small>klucz do tłumaczenia i projekt</small></div>
+    <h2><span class="num">5</span>Klucz API do tłumaczenia</h2>
+    <ol>
+      <li>Darmowy klucz: <a href="https://console.groq.com/keys">console.groq.com/keys</a> (Groq) albo dla Gemini
+        wpisz w wyszukiwarkę <b>Google AI Studio API key</b>. Zaloguj się, <b>Get API key</b> / <b>Create API key</b>, skopiuj.
+        AI Studio działa tylko z kontem Google osoby dorosłej – zamiast niego pokazuje stronę o wymaganym wieku.</li>
+      <li><b class="ui">Ustawienia › Tłumaczenie i klucze API</b> (albo link z czerwonego powiadomienia). Jest tam już pusty
+        wiersz klucza; kolejne: <b class="ui">+ Dodaj klucz</b>.</li>
+      <li><span class="num-mark">1</span> wybierz dostawcę (Groq / Gemini), <span class="num-mark">2</span> wklej klucz –
+        zapisuje się sam, po wyjściu z pola (pokazuje się już tylko koniec klucza: <code>••••0000</code>).</li>
+      <li><span class="num-mark">3</span> <b class="ui">Test</b> – <span class="num-mark">4</span> pod kluczem pojawia się
+        przetłumaczona linia, czyli klucz działa.</li>
+    </ol>
+    <figure class="shot full"><img src="img/03_klucz.png" alt=""><figcaption>Klucz Gemini dodany i sprawdzony (na obrazku klucz przykładowy).</figcaption></figure></div>
+    <div class="note ok">Kilka kluczy (Groq + Gemini) można mieszać: gdy jeden wyczerpie dzienny limit, tłumaczy następny.
+      Nazwa klucza (pierwsze pole) jest widoczna w historii tłumaczeń.</div>
+    <div class="note">Bez klucza albo bez internetu: model na tym komputerze. Zainstaluj Ollamę (ollama.com), w terminalu
+      <code>ollama pull &lt;model&gt;</code>, potem <b class="ui">+ Dodaj klucz</b> → dostawca <b>OpenAI-compatible</b>, adres
+      <i>Ollama (local)</i>, klucz pusty, model z <code>ollama list</code> → <b class="ui">Test</b>. Karta z 4 GB uciągnie
+      tylko mały model (np. Bielik 4.5B Q4 – krótkie strony, częste błędy); z ≥ 8 GB jest wyraźnie lepiej. Zwykle wolniej
+      i słabiej niż w chmurze. Krok po kroku i zmierzone ograniczenia: <b class="ui">Pomoc › Model lokalny (Ollama)</b>.</div>
   </div>
 </section>
 
-<section class="step">
-  <div class="num">6</div>
+<section class="step keep">
   <div class="row">
     <div>
-      <h2>Przygotuj folder ze skanami</h2>
+      <h2><span class="num">6</span>Przygotuj folder ze skanami</h2>
       <p>Jedna seria = jeden folder. W nim <b>osobny podfolder na każdy rozdział</b>, a w podfolderach strony jako obrazy
       (kolejność stron = kolejność nazw plików, więc najlepiej <code>001.jpg</code>, <code>002.jpg</code>…).</p>
       <p>Kolejne rozdziały można dodać później (lista stron › <b class="ui">Importuj nowe rozdziały…</b>).</p>
@@ -247,47 +304,232 @@
 </section>
 
 <section class="step">
-  <div class="num">7</div>
   <div>
-    <h2>Utwórz projekt</h2>
+    <div class="keep"><h2><span class="num">7</span>Utwórz projekt</h2>
     <ol>
-      <li><b class="ui">Projekty</b> → <b class="ui">+ Nowy projekt</b> (formularz pod listą).</li>
-      <li><b class="ui">Wybierz folder...</b> → wskaż folder serii z kroku 6 (albo jeden folder rozdziału).</li>
-      <li>Nazwa projektu podpowiada się sama – popraw ją w razie potrzeby → <b class="ui">Utwórz projekt</b>.</li>
+      <li><b class="ui">Projekty</b> → formularz <b>Utwórz nowy projekt</b> pod listą (przycisk <b class="ui">+ Nowy projekt</b> do niego przewija).</li>
+      <li><span class="num-mark">1</span> <b class="ui">Wybierz folder...</b> → wskaż folder serii z kroku 6 (albo jeden folder rozdziału).</li>
+      <li><span class="num-mark">2</span> nazwa projektu podpowiada się sama – popraw ją w razie potrzeby →
+        <span class="num-mark">3</span> <b class="ui">Utwórz projekt</b>.</li>
     </ol>
-    <p>Pliki projektu (kopie stron, tłumaczenia) są w <code>%APPDATA%\OpenKeyTranslate\projects_workspace</code>, nie w folderze
-    programu – nowa wersja programu może go po prostu zastąpić. Menu <b>⋯</b> przy projekcie: zmiana nazwy, archiwum, usunięcie.</p>
+    <figure class="shot full"><img src="img/04_nowy_projekt.png" alt=""><figcaption>Nowy projekt z folderu „Lighthouse” (wymyślony komiks z jednym rozdziałem).</figcaption></figure></div>
+    <div class="keep"><p>Projekt pojawia się na liście; <b class="ui">Otwórz</b> prowadzi do listy jego stron. Pliki projektu (kopie stron,
+    tłumaczenia) są w <code>%APPDATA%\OpenKeyTranslate\projects_workspace</code>, nie w folderze programu – nowa wersja
+    programu może go po prostu zastąpić. Menu <b>⋯</b> przy projekcie: zmiana nazwy, archiwum, usunięcie.</p>
+    <figure class="shot full"><img src="img/05_projekty.png" alt=""><figcaption>Lista projektów: Pierwsze kroki odhaczone do kroku 4, projekt gotowy do otwarcia.</figcaption></figure></div>
+  </div>
+</section>
+
+<!-- ======================================================================================= part 3 -->
+<section class="step opens-part">
+  <div>
+    <div class="keep"><div class="part">Część 3 <small>pierwsza strona, krok po kroku</small></div>
+    <h2><span class="num">8</span>Otwórz pierwszą stronę i uruchom OCR</h2>
+    <p>Lista stron: kliknij rozdział, żeby go rozwinąć, potem stronę. Kolorowe etykiety mówią, na jakim etapie jest
+    strona (nierozpoczęta → po OCR → przetłumaczona (AI) → przejrzana → wyeksportowana); kliknięcie etykiety nad listą
+    filtruje strony.</p>
+    <figure class="shot full"><img src="img/06_lista_stron.png" alt=""><figcaption>Lista stron projektu z rozwiniętym rozdziałem.</figcaption></figure></div>
+    <div class="keep"><p>Nieprzetworzona strona pokazuje kartę z przyciskiem <b class="ui">Uruchom OCR + tłumaczenie</b>. Po naciśnięciu
+    karta pokazuje kroki: otwieranie obrazu, odczyt tekstu (OCR), wymazywanie oryginalnych liter, zapis. Na procesorze
+    to ok. 10–60 s na stronę mangi (na karcie graficznej kilka sekund).</p>
+    <div class="shots">
+      <figure class="shot"><img src="img/07_uruchom.png" alt=""><figcaption>Strona jeszcze nieprzetworzona.</figcaption></figure>
+      <figure class="shot"><img src="img/08_postep.png" alt=""><figcaption>Po naciśnięciu: postęp, tu odczyt tekstu.</figcaption></figure>
+    </div></div>
   </div>
 </section>
 
 <section class="step">
-  <div class="num">8</div>
   <div>
-    <h2>Tłumacz, przeglądaj, składaj, eksportuj</h2>
-    <div class="cols">
-      <ol>
-        <li>Kliknij projekt → lista stron → otwórz pierwszą stronę.</li>
-        <li><b class="ui">Uruchom OCR + tłumaczenie</b>: tekst jest odczytywany, wymazywany i tłumaczony
-          (na CPU ok. 20 s na stronę). Kolejne strony przygotowują się w tle.</li>
-        <li>Przejdź dymki po kolei: popraw tłumaczenie i <b class="ui">Zapisz</b> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) albo przejdź
-          dalej strzałką. Poprawki trafiają do pamięci i pomagają przy kolejnych stronach.</li>
-      </ol>
-      <ol start="4">
-        <li>Przełącznik pod obrazem: <b class="ui">Skład</b> – ustawienie tekstu w dymkach (rozmiar, czcionka, krycie).</li>
-        <li><b class="ui">Eksportuj stronę</b> albo na liście stron <b class="ui">Eksportuj strony...</b> – gotowe obrazy trafiają do
-          folderu projektu <code>exported</code> (albo wybranego folderu / ZIP).</li>
-        <li>Coś nie wyszło? Klawisz <kbd>?</kbd> otwiera <b>Pomoc</b> – grupa <b>Jak naprawić…</b> ma przepisy krok po kroku.</li>
-      </ol>
-    </div>
+    <div class="keep"><h2><span class="num">9</span>Tłumaczenie w tle</h2>
+    <p>Po OCR strona od razu się otwiera, a tłumaczenie idzie w tle – <b>pasek nad stroną</b> pokazuje, na co czeka
+    (klucz, model, czas) i ma <b class="ui">Zatrzymaj</b>. W tym czasie można już czyścić i edytować stronę.</p>
+    <figure class="shot full"><img src="img/09_tlumaczenie_w_tle.png" alt=""><figcaption>Strona po OCR; tłumaczenie w toku (pasek u góry). Ramki z numerami = znalezione dymki, lista po prawej.</figcaption></figure></div>
+    <div class="keep"><p>Program sam wymazał oryginalne litery z dymków. Ramki i numery to tylko nakładka edytora – nie trafiają do eksportu.</p>
+    <figure class="shot center"><img src="img/k1_ocr_przed_po.png" alt="" style="width:132mm;"><figcaption style="text-align:center;">Oryginał i ta sama strona po OCR (bez nakładki edytora). Napis „MAPS” na tablicy też został przeczytany i wymazany – krok 11.</figcaption></figure></div>
+    <div class="note">Kolejne strony rozdziału przygotowują się w tle, gdy pracujesz – następna zwykle jest gotowa od razu.</div>
   </div>
 </section>
 
-<section class="step page-break" style="border-top:none; padding-top:0;">
-  <div class="num">?</div>
+<section class="step">
   <div>
-    <h2>Gdy coś nie działa</h2>
+    <div class="keep"><h2><span class="num">10</span>Popraw tłumaczenie</h2>
+    <ol>
+      <li><span class="num-mark">1</span> kliknij dymek na liście (albo na stronie) – pod listą widać tekst oryginalny i tłumaczenie.</li>
+      <li><span class="num-mark">2</span> popraw tłumaczenie w polu <b>Tekst przetłumaczony</b>.</li>
+      <li><span class="num-mark">3</span> <b class="ui">Zapisz</b> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>). Dymek dostaje ołówek
+        na liście (= poprawiony). Strzałka <kbd>→</kbd> przechodzi do następnego dymka.</li>
+    </ol>
+    <figure class="shot full"><img src="img/12_poprawka.png" alt=""><figcaption>„GDZIE MY TERAZ IDZIEMY?” poprawione na „DOKĄD TERAZ IDZIEMY?”.</figcaption></figure></div>
+    <div class="note ok"><b>Pamięć poprawek:</b> zapisana poprawka trafia do pamięci projektu. Przy kolejnych stronach
+      podobne zdania dostają ją jako przykład dla AI, a nazwy poprawiane kilka razy program proponuje dodać do
+      <b>glosariusza</b> (okno „Dodać do glosariusza?”). Podgląd: <b class="ui">Pamięć</b> w pasku bocznym.</div>
+    <p style="font-size:9.6pt;">Inne narzędzia dymka (pod polem tłumaczenia): <b class="ui">Przywróć tekst AI</b>,
+    <b class="ui">Przetłumacz dymek</b>, <b class="ui">OCR dymka ponownie</b>, <b class="ui">Scal z ↑ / ↓</b>,
+    <b class="ui">Rozdziel...</b>, <b class="ui">Przesuń dymek w górę / w dół listy</b> (kolejność czytania).</p>
+  </div>
+</section>
+
+<section class="step">
+  <div>
+    <div class="keep"><h2><span class="num">11</span>Napis, który ma zostać: Pomiń</h2>
+    <p>OCR czyta też napisy na rysunku (szyldy, tablice, odgłosy). Gdy taki napis ma zostać po angielsku:
+    <span class="num-mark">1</span> wybierz dymek → <span class="num-mark">2</span> <b class="ui">Pomiń</b> → potwierdź.
+    Dymek nie jest tłumaczony, a na stronę wracają oryginalne piksele (tu: tablica „MAPS”, którą automatyczne wymazywanie
+    trochę zniszczyło). <b class="ui">Nie pomijaj</b> to odwraca.</p>
+    <figure class="shot full"><img src="img/13_pomin.png" alt=""><figcaption>Dymek 4 („MAPS” na tablicy) – Pomiń.</figcaption></figure></div>
+  </div>
+</section>
+
+<section class="step">
+  <div>
+    <div class="keep"><h2><span class="num">12</span>Resztki liter: Wyczyść obszar</h2>
+    <p>Czasem po automatycznym wymazywaniu zostają ślady (tu: dwie kropki z „THAT NIGHT…”). Strzałka obok przycisku
+    <b class="ui">Wyczyść obszar</b> otwiera narzędzia czyszczenia:</p>
+    <div class="shots">
+      <figure class="shot"><img src="img/14_narzedzia_czyszczenia.png" alt=""></figure>
+      <div>
+        <ul style="font-size:9.8pt;">
+          <li><b class="ui">Wymaż tekst</b> – same litery w obszarze; rysunek i raster między nimi zostają. Na tekst na rysunku.</li>
+          <li><b class="ui">Wyczyść obszar</b> – resztki liter, duchy, plamki; linie przecinające krawędź obszaru zostają.</li>
+          <li><b class="ui">Wypełnij tłem</b> – cały obszar jednym kolorem tła (jednolite tło).</li>
+          <li><b class="ui">Przerysuj (AI)</b>, <b class="ui">Wymaż tekst (AI)</b> – po zainstalowaniu dodatku (krok 15).</li>
+          <li>Kształt: prostokąt, elipsa (owalne dymki) albo wielokąt (ukośne pasy).</li>
+        </ul>
+        <p style="font-size:9.8pt;">Wybierz narzędzie i <b>przeciągnij prostokąt</b> na stronie (klawisz <kbd>C</kbd> = ostatnie
+        narzędzie). <b class="ui">Cofnij czyszczenie</b> odwraca – lista pokazuje każdy obszar.</p>
+      </div>
+    </div></div>
+    <figure class="shot center"><img src="img/15_wyczysc_rysowanie.png" alt="" style="width:110mm;"><figcaption>Rysowanie obszaru (niebieska ramka) na kropkach.</figcaption></figure>
+    <figure class="shot full"><img src="img/k2_wyczysc_przed_po.png" alt=""><figcaption>Przed i po (bez nakładki edytora).</figcaption></figure>
+  </div>
+</section>
+
+<section class="step">
+  <div>
+    <div class="keep"><h2><span class="num">13</span>Akceptuj stronę i Skład</h2>
+    <p>Dymki, których tłumaczenie jest dobre, nie trzeba zapisywać po kolei: <b class="ui">Akceptuj stronę (n)</b> pod
+    obrazem zatwierdza wszystkie jeszcze nieprzejrzane (komunikat ma <b>Cofnij</b>).</p>
+    <figure class="shot full"><img src="img/16_akceptuj.png" alt=""><figcaption>Akceptuj stronę – 4 dymki jeszcze nieprzejrzane (2 poprawiony, 4 pominięty).</figcaption></figure></div>
+    <div class="keep"><p>Przełącznik <span class="num-mark">1</span> <b class="ui">Tłumaczenie / Skład</b> (<kbd>Alt</kbd>+<kbd>L</kbd>) –
+    w trybie Skład widać polski tekst na stronie, a po prawej ustawienia wybranego dymka: linie, obszar,
+    <span class="num-mark">2</span> <b>rozmiar czcionki</b>, czcionka, wyrównanie, obrót, krycie. Ramkę tekstu można
+    przeciągać i zmieniać jej rozmiar na stronie.</p>
+    <figure class="shot full"><img src="img/17_sklad.png" alt=""><figcaption>Tryb Skład.</figcaption></figure></div>
+    <div class="keep"><p>Tekst nie mieści się w dymku? Mniejszy rozmiar czcionki (wpisz liczbę albo <b>−</b>), własne łamanie w polu
+    <b>Linie</b> albo większa ramka.</p>
+    <div class="shots">
+      <figure class="shot"><img src="img/17a_sklad_za_duzy.png" alt="" style="width:62mm;"><figcaption>Rozmiar automatyczny – tekst wychodzi poza dymek.</figcaption></figure>
+      <figure class="shot"><img src="img/17b_sklad_mniejszy.png" alt="" style="width:62mm;"><figcaption>Rozmiar czcionki 24 – mieści się.</figcaption></figure>
+    </div></div>
+  </div>
+</section>
+
+<section class="step">
+  <div>
+    <div class="keep"><h2><span class="num">14</span>Eksport</h2>
+    <p><b class="ui">Eksportuj stronę</b> (<kbd>Alt</kbd>+<kbd>E</kbd>) zapisuje gotowy obraz w folderze projektu
+    <code>exported</code>; komunikat ma <b class="ui">Kopiuj ścieżkę</b> i <b class="ui">Pokaż plik</b>. Strzałka obok
+    przycisku: wersja czysta (bez tekstu), PNG / JPG, inny folder. Cały rozdział naraz: lista stron ›
+    <b class="ui">Eksportuj strony...</b> (też do ZIP).</p>
+    <figure class="shot"><img src="img/18_eksport.png" alt="" style="width:130mm;"></figure></div>
+    <figure class="shot center"><img src="img/k4_gotowa_strona.png" alt="" style="width:140mm;"><figcaption style="text-align:center;">Oryginał i wyeksportowana strona (z odgłosem przerobionym w kroku 16).</figcaption></figure>
+    <div class="note">Coś nie wyszło? Klawisz <kbd>?</kbd> otwiera <b>Pomoc</b> – grupa <b>Jak naprawić…</b> ma przepisy
+      krok po kroku (które narzędzie czyszczenia do jakiego tła, scalanie i rozdzielanie dymków, brakujący tekst,
+      tekst, który się nie mieści, wysokie strony webtoonów).</div>
+  </div>
+</section>
+
+<!-- ======================================================================================= part 4 -->
+<section class="step opens-part">
+  <div>
+    <div class="keep"><div class="part">Część 4 <small>dodatek AI do czyszczenia (opcjonalny)</small></div>
+    <h2><span class="num">15</span>Instalacja dodatku: Przerysuj (AI)</h2>
+    <p>Tekst na rysunku, wzorze albo fakturze (odgłos na murze, napis na ekranie, dopisek grupy tłumaczy na tle) trudno
+    wymazać zwykłymi narzędziami. Dodatek
+    <b>big-LaMa</b> (196 MB, działa na tym komputerze) przerysowuje to, co jest pod zaznaczonym obszarem. Nie jest
+    potrzebny do tłumaczenia i nigdy nie działa sam – tylko na obszarze, który zaznaczysz.</p>
+    <p><b class="ui">Ustawienia › Dodatki</b> → <b class="ui">Zainstaluj (196 MB)</b>. Pobieranie pokazuje pasek
+    (można dalej pracować, <b class="ui">Anuluj</b> przerywa); plik jest sprawdzany po pobraniu.</p>
+    <figure class="shot full"><img src="img/19_dodatki.png" alt=""></figure></div>
+    <figure class="shot full"><img src="img/20_lama_pobieranie.png" alt=""></figure>
+    <figure class="shot full"><img src="img/21_lama_gotowe.png" alt=""><figcaption>Przed instalacją, w trakcie, po instalacji.</figcaption></figure>
+  </div>
+</section>
+
+<section class="step">
+  <div>
+    <div class="keep"><h2><span class="num">16</span>Przerysuj (AI)</h2>
+    <p>Tu: odgłos „WHOOSH” na murze z cegieł. OCR go przeczytał, ale automatyczne wymazywanie nie ruszyło liter, a
+    zwykłe narzędzia zostawiłyby jednolitą plamę. Przerysuj (AI) dorysowuje cegły i fugi pod literami:</p>
+    <figure class="shot full"><img src="img/k3_przerysuj_przed_po.png" alt=""><figcaption>Przed i po Przerysuj (AI).</figcaption></figure></div>
+    <div class="keep"><p>Jak: w edytorze strzałka obok <b class="ui">Wyczyść obszar</b> ma teraz <b class="ui">Przerysuj (AI)</b> i
+    <b class="ui">Wymaż tekst (AI)</b>. Wybierz <b class="ui">Przerysuj (AI)</b> i przeciągnij prostokąt na odgłos. Na
+    procesorze to kilka sekund.</p>
+    <div class="shots">
+      <figure class="shot"><img src="img/22_menu_ai.png" alt=""><figcaption>Narzędzia czyszczenia z dodatkiem AI.</figcaption></figure>
+      <div>
+        <figure class="shot"><img src="img/23_przerysuj_rysowanie.png" alt=""><figcaption>Obszar zaznaczony na odgłosie (w trybie Skład).</figcaption></figure>
+        <p style="font-size:9.8pt;"><b class="ui">Wymaż tekst (AI)</b> wymazuje tylko litery (jak Wymaż tekst), ale
+        dziury pod nimi dorysowuje model – gdy Wymaż tekst zostawił widoczny wzór (przerwane linie rysunku, gradient).</p>
+      </div>
+    </div></div>
+    <div class="keep"><p>Polski odgłos „SZUU” (dymek 6) ma w Składzie większą czcionkę (110) i pogrubienie <b>B</b> – efekt na
+    wyeksportowanej stronie w kroku 14.</p>
+    <figure class="shot center"><img src="img/23b_przerysuj_sklad.png" alt="" style="width:110mm;"></figure></div>
+    <div class="keep"><h3 class="sub">Co jeszcze potrafi</h3>
+    <p>Model najlepiej radzi sobie z tym, co się powtarza: cegły, deski, siatki, linie, faktury. Przykłady poniżej to
+    wymyślone obrazki, ale wynik jest z modelu programu.</p>
+    <figure class="shot full ai"><img src="img/ai_mur.png" alt=""><figcaption><b class="ui">Przerysuj (AI)</b> na murze: cegły
+      i fugi są odtworzone w miejscu napisu.</figcaption></figure>
+    <figure class="shot full ai"><img src="img/ai_deski.png" alt=""><figcaption><b class="ui">Przerysuj (AI)</b> na
+      rozmytych deskach: znika napis grupy tłumaczy, a szczeliny między deskami dalej biegną ukośnie.</figcaption></figure></div>
+    <div class="keep"><figure class="shot full ai"><img src="img/ai_ekran.png" alt=""><figcaption><b class="ui">Wymaż tekst
+      (AI)</b> na ekranie z siatką: wymazane są tylko litery z poświatą, a model dorysowuje pod nimi siatkę i krzyżyki.</figcaption></figure>
+    <figure class="shot full ai"><img src="img/ai_raster.png" alt=""><figcaption>Raster (kropki) na zasłonie: w środku
+      <b class="ui">Przerysuj (AI)</b> na całym prostokącie – kropki się rozmywają; po prawej <b class="ui">Wymaż tekst
+      (AI)</b> – model uzupełnia tylko miejsca po literach, więc raster zostaje. Na rastrze wybieraj Wymaż tekst
+      albo Wymaż tekst (AI).</figcaption></figure></div>
+    <div class="note warn">Na białych dymkach i gładkim papierze model potrafi zmyślić fakturę albo „duchy” tekstu – tam
+      lepsze są zwykłe narzędzia. <b class="ui">Cofnij czyszczenie</b> zawsze odwraca.</div>
+  </div>
+</section>
+
+<section class="step keep">
+  <div>
+    <h2><span class="num">17</span>Usuwanie dodatku</h2>
+    <p><b class="ui">Ustawienia › Dodatki › Usuń</b> → potwierdź. Obszary już przerysowane zostają, dopóki obraz strony
+    nie zostanie zbudowany od nowa (wtedy są czyszczone jak Wyczyść obszar). <b class="ui">Zainstaluj</b> przywraca model.
+    Model jest też na liście w <b class="ui">Ustawienia › Miejsce na dysku i odinstalowanie</b>.</p>
+    <figure class="shot center"><img src="img/24_lama_usun.png" alt="" style="width:120mm;"></figure>
+  </div>
+</section>
+
+<!-- ======================================================================================= part 5 -->
+<section class="step opens-part">
+  <div>
+    <div class="keep"><div class="part">Część 5 <small>skróty klawiszowe</small></div>
+    <h2><span class="num">18</span>Skróty klawiszowe</h2>
+    <p>Przy pierwszej otwartej stronie edytor pokazuje najważniejsze klawisze (okno <b>Klawiaturą szybciej</b>, zamyka je
+    <b class="ui">Rozumiem</b>):</p>
+    <figure class="shot center"><img src="img/10_klawiatura.png" alt="" style="width:95mm;"></figure></div>
+    <div class="keep"><p>Własny klawisz: <b class="ui">Ustawienia › Skróty klawiszowe</b> → przy czynności <b class="ui">Zmień</b> → naciśnij
+    nowy klawisz albo kombinację (<kbd>Esc</kbd> anuluje, <kbd>Backspace</kbd> = bez klawisza). Zmieniony skrót ma znaczek
+    <b>własny</b>; <b class="ui">Domyślny</b> go przywraca. Program nie pozwoli wziąć klawisza zajętego przez inną czynność
+    ani przez przeglądarkę. Skróty działają na stronach otwartych po zmianie.</p>
+    <figure class="shot full"><img src="img/25_skrot_zmien.png" alt=""><figcaption>Zmień przy „Wyczyść obszar (rysowanie)” – program czeka na klawisz.</figcaption></figure></div>
+    <figure class="shot full"><img src="img/26_skrot_gotowy.png" alt=""><figcaption>Nowy klawisz <kbd>E</kbd> zamiast <kbd>C</kbd>.</figcaption></figure>
+    <div class="note">Skróty są zapisane w oknie programu – przenosi je <b class="ui">Kopia zapasowa</b> albo
+      <b class="ui">Eksport / Import</b> na tej samej karcie (plik JSON).</div>
+  </div>
+</section>
+
+<!-- ======================================================================================= problems -->
+<section class="step">
+  <div>
+    <h2><span class="num">?</span>Gdy coś nie działa</h2>
     <table>
-      <tr><th style="width:34%">Objaw</th><th>Co zrobić</th></tr>
+      <thead><tr><th style="width:34%">Objaw</th><th>Co zrobić</th></tr></thead>
       <tr><td>„System Windows ochronił ten komputer”</td><td>Więcej informacji → Uruchom mimo to (krok 3). Plik można sprawdzić sumą SHA-256 (krok 1).</td></tr>
       <tr><td>Zamiast okna otwiera się przeglądarka</td><td>Brak Microsoft Edge WebView2 Runtime (jest w Windows 11 i w aktualnym Edge) – program mówi to w powiadomieniu z linkiem <b>Pobierz WebView2</b>. W przeglądarce działa wszystko; po instalacji runtime (developer.microsoft.com/microsoft-edge/webview2) uruchom program ponownie.</td></tr>
       <tr><td>Pierwsze uruchomienie: pobieranie modeli</td><td>Raz, ok. 120 MB (model OCR i model pamięci poprawek). Powiadomienie w lewym dolnym rogu pokazuje MB, prędkość i pozostały czas; <b>Wstrzymaj</b> / <b>Wznów</b> – pobrana część zostaje, także po zamknięciu programu. W tym czasie można korzystać z reszty programu.</td></tr>
@@ -295,7 +537,8 @@
       <tr><td>Przyciski OCR są przyciemnione</td><td>Model OCR jeszcze się wczytuje (powiadomienie w lewym dolnym rogu) – zwykle kilkanaście sekund.</td></tr>
       <tr><td>Strony się odczytują, ale nie tłumaczą</td><td>Nie ma jeszcze klucza: strony są odczytywane i czyszczone, a tłumaczenie czeka. Dodaj klucz (krok 5) – strona przetłumaczy się przy otwarciu.</td></tr>
       <tr><td>„Żaden klucz nie przetłumaczył…”</td><td>Ustawienia › Tłumaczenie i klucze API › <b>Test</b> przy każdym kluczu. „Limit wyczerpany” – poczekaj albo dodaj drugi klucz; „odrzucony” – wklej klucz ponownie; „brak połączenia” – internet.</td></tr>
-      <tr><td>Strona tłumaczy się bardzo długo</td><td>Przeciążony serwer modelu: pasek nad stroną pokazuje czas i ma <b>Zatrzymaj</b>. W tym czasie można pracować dalej. Inny model / klucz: Ustawienia.</td></tr>
+      <tr><td>Strona tłumaczy się bardzo długo</td><td>Przeciążony serwer modelu: pasek nad stroną pokazuje czas i ma <b>Zatrzymaj</b>. W tym czasie można pracować dalej. Nieudane tłumaczenie: pasek z <b>Przetłumacz teraz</b> (program nie ponawia sam). Inny model / klucz: Ustawienia.</td></tr>
+      <tr><td>Skład: „dymków jeszcze nieprzejrzanych”</td><td>Skład jest dla stron po przeglądzie: popraw / zapisz dymki albo <b>Akceptuj stronę</b> (krok 13). <b>Pokaż go</b> w komunikacie przechodzi do pierwszego nieprzejrzanego dymka.</td></tr>
       <tr><td>OCR jest wolny</td><td>Na CPU ok. 20 s na stronę mangi, dłużej na laptopie i dla długich pasków webtoonu. Ustawienia › Silnik OCR: model detekcji <b>Mobile</b> jest ok. 3× szybszy.</td></tr>
       <tr><td>Program się zamyka albo OCR się wysypuje</td><td>Ustawienia › Silnik OCR – raport testu; test z wiersza poleceń: <code>OpenKeyTranslate.exe --ocr-selftest</code>. Logi: <code>%APPDATA%\OpenKeyTranslate\logs</code> (też Ustawienia › O programie › Pokaż ostatnie).</td></tr>
       <tr><td>Bez internetu</td><td>Działa wszystko poza tłumaczeniem: projekty, OCR, czyszczenie, edycja, skład, eksport. Tłumaczenie można uruchomić później (Przetłumacz stronę).</td></tr>
@@ -304,35 +547,80 @@
 </section>
 
 <section class="step">
-  <div class="num">i</div>
-  <div class="cols">
-    <div>
-      <h2>Dane, kopia, odinstalowanie</h2>
-      <ul>
-        <li>Projekty, baza, ustawienia (z kluczami) i logi: <code>%APPDATA%\OpenKeyTranslate</code>.</li>
-        <li>Przeniesienie na inny komputer: Ustawienia › <b>Kopia zapasowa</b> – jeden plik ZIP.</li>
-        <li>Odinstalowanie: usuń folder programu; Ustawienia › <b>Miejsce na dysku i odinstalowanie</b> wymienia pozostałe foldery z rozmiarami.</li>
-        <li>Nowa wersja: rozpakuj nowy zip w miejsce starego folderu – dane zostają.</li>
-      </ul>
-    </div>
-    <div>
-      <h2>Dla zaawansowanych: OCR na karcie NVIDIA</h2>
-      <p style="font-size:9.4pt;"><b>Nie jest to potrzebne do pracy</b> – wersja z zipa robi wszystko, tylko OCR liczy na
-      procesorze (ok. 20 s na stronę). Z kartą NVIDIA OCR jest kilka razy szybszy, ale wymaga uruchomienia programu
-      z kodu źródłowego (Python 3.12 z python.org i Git). W wierszu poleceń, po kolei:</p>
-      <ol style="font-size:8.8pt; line-height:1.4; margin-top:0;">
-        <li><code>git clone https://github.com/Weed050/OpenKeyTranslate.git</code></li>
-        <li><code>cd OpenKeyTranslate\backend</code></li>
-        <li><code>python -m venv .venv</code>, potem <code>.venv\Scripts\activate</code></li>
-        <li>pakiety dla karty NVIDIA – dwa polecenia z części <b>B</b> pliku <code>setup\pip_install_instruction.txt</code></li>
-        <li><code>python launcher.py</code> – program otwiera się jak wersja exe, dane są te same</li>
-      </ol>
-    </div>
+  <div>
+    <div class="keep"><h2><span class="num">i</span>Dane, kopia, odinstalowanie</h2>
+    <ul>
+      <li>Projekty, baza, ustawienia (z kluczami) i logi: <code>%APPDATA%\OpenKeyTranslate</code>.</li>
+      <li>Przeniesienie na inny komputer: Ustawienia › <b>Kopia zapasowa</b> – jeden plik ZIP.</li>
+      <li>Nowa wersja: rozpakuj nowy zip w miejsce starego folderu – dane zostają.</li>
+    </ul>
+    <p><b>Odinstalowanie:</b> zamknij program i kliknij dwukrotnie <code>Uninstall OpenKeyTranslate.bat</code> w folderze
+    programu. Otworzy się okno z listą wszystkiego, co program trzyma na komputerze, z rozmiarami:</p>
+    <div class="console"> OpenKeyTranslate - odinstalowanie
+ =================================
+
+ To wszystko, co OpenKeyTranslate trzyma na tym komputerze. Pozycje oznaczone [x] zostaną przeniesione
+ do Kosza - można je stamtąd odzyskać (Kosz &gt; zaznacz &gt; Przywróć). Nic nie zostanie przeniesione przed
+ potwierdzeniem.
+
+ Twoja praca - nieoznaczona, zostaje, chyba że ją oznaczysz:
+  [ ]  1. Projekty  -  1,2 GB
+          strony, odczyty OCR, oczyszczone strony i eksporty wszystkich projektów
+          C:\Users\Ola\AppData\Roaming\OpenKeyTranslate\projects_workspace
+  [ ]  2. Baza danych  -  6,1 MB
+          pamięć poprawek, glosariusz, historia tłumaczeń (z dawnymi kopiami)
+          …
+
+ Ustawienia, pobrane pliki i program:
+  [x]  3. Ustawienia i klucze API  -  12,0 KB
+          settings.json z kluczami, jego zapasowe kopie, liczniki użycia kluczy
+          …
+  [x]  4. Logi i pamięć podręczna  -  3,4 MB
+  [x]  5. Dane okna programu (WebView2)  -  41,7 MB
+  [x]  6. Modele OCR  -  233,0 MB
+  [x]  7. Model pamięci poprawek  -  87,6 MB
+  [x]  8. Skrót na pulpicie  -  1,4 KB
+  [x]  9. Program  -  1,3 GB
+          folder z OpenKeyTranslate.exe (na końcu, po zamknięciu tego okna)
+          …
+
+ Oznaczone: 7 poz., 1,6 GB.
+
+ Numer oznacza / odznacza pozycję (też kilka: 1 2 5), W = oznacz wszystko, N = nic, Enter = dalej,
+ Q = wyjdź (nic nie zostanie przeniesione)
+ &gt; <b>_</b></div></div>
+    <ol>
+      <li>Projekty i baza są na liście, ale <b>nieoznaczone</b> – zostają, chyba że wpiszesz ich numery.</li>
+      <li>Numer zmienia oznaczenie, <kbd>Enter</kbd> przechodzi dalej, potem <kbd>T</kbd> potwierdza.</li>
+      <li>Oznaczone rzeczy trafiają do <b>Kosza</b> (nie są kasowane) – <b>Przywróć</b> w Koszu odkłada je na miejsce.
+        Folder programu idzie na końcu, po zamknięciu okna (Windows zapyta jeszcze raz).</li>
+    </ol>
+    <p style="font-size:9.6pt;">Ta sama lista folderów: <b class="ui">Ustawienia › Miejsce na dysku i odinstalowanie</b>
+    (tam też usuwanie samych logów i cache). W przykładzie liczby są zmyślone, a opisy i foldery pozycji skrócone
+    („…”); na liście jest tylko to, co naprawdę jest na dysku.</p>
+  </div>
+</section>
+
+<section class="step keep">
+  <div>
+    <h2><span class="num">⚙</span>Dla zaawansowanych: OCR na karcie NVIDIA</h2>
+    <p style="font-size:9.4pt;"><b>Nie jest to potrzebne do pracy</b> – wersja z zipa robi wszystko, tylko OCR liczy na
+    procesorze (ok. 20 s na stronę). Z kartą NVIDIA OCR jest kilka razy szybszy, ale wymaga uruchomienia programu
+    z kodu źródłowego (Python 3.12 z python.org i Git). W wierszu poleceń, po kolei:</p>
+    <ol style="font-size:8.8pt; line-height:1.4; margin-top:0;">
+      <li><code>git clone https://github.com/Weed050/OpenKeyTranslate.git</code></li>
+      <li><code>cd OpenKeyTranslate\backend</code></li>
+      <li><code>python -m venv .venv</code>, potem <code>.venv\Scripts\activate</code></li>
+      <li>pakiety dla karty NVIDIA – dwa polecenia z części <b>B</b> pliku <code>setup\pip_install_instruction.txt</code></li>
+      <li><code>python launcher.py</code> – program otwiera się jak wersja exe, dane są te same
+        (odinstalowanie: <code>python launcher.py --uninstall</code>)</li>
+    </ol>
   </div>
 </section>
 
 <footer>OpenKeyTranslate – narzędzie do tłumaczenia mangi i webtoonów EN → PL w modelu Human-in-the-Loop · licencja Apache 2.0 ·
-github.com/Weed050/OpenKeyTranslate · Pełny opis przycisków: Pomoc w programie (klawisz ?).</footer>
+github.com/Weed050/OpenKeyTranslate · Pełny opis przycisków: Pomoc w programie (klawisz ?). Obrazki: wymyślona strona
+komiksu, przykładowy klucz.</footer>
 
 </body>
 </html>

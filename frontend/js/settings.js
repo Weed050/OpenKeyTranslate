@@ -465,6 +465,7 @@ function initLanguage() {
         try {
             if (code === "en") localStorage.removeItem(LANG_PREF_KEY);
             else localStorage.setItem(LANG_PREF_KEY, code);
+            localStorage.setItem("okt-lang-asked", "1");        // js/i18n.js: the first-start question is answered
         } catch { /* storage blocked: nothing to keep */ }
         status.textContent = _("Saved - pages opened from now on use it (this one after a reload, F5).");
     });
@@ -1205,7 +1206,19 @@ function keyId(row) {
 function rowProblem(row) {
     if (!(row.model.trim() || defaultModel(row.provider))) return _("no model");
     if (row.provider === "openai_compat") return row.base_url.trim() ? "" : _("no server address");
-    return row.api_key.trim() ? "" : _("no key");
+    // "no API key", not "no key": the shortcut list says "no key" too, and one English text = one translation
+    // (Polish: "bez klawisza" there, "brak klucza API" here)
+    return row.api_key.trim() ? "" : _("no API key");
+}
+
+/** The "Not usable yet: ..." line of a key row, kept up to date while the fields are typed in. */
+function showRowProblem(row) {
+    const warn = row._problem;
+    if (!warn) return;
+    const problem = rowProblem(row);
+    warn.classList.toggle("hidden", !problem);
+    warn.textContent = !problem ? "" : row.enabled ? _("Not usable yet: {problem}.", { problem })
+        : _("Switched off - and {problem}.", { problem });
 }
 
 function fillTranslationForm() {
@@ -1394,13 +1407,14 @@ function keyRowElement(row, i) {
         wrap.appendChild(extra);
     }
 
-    const problem = rowProblem(row);
-    if (problem) {
-        const warn = document.createElement("div");
-        warn.className = "key-problem";
-        warn.textContent = row.enabled ? _("Not usable yet: {problem}.", { problem }) : _("Switched off - and {problem}.", { problem });
-        wrap.appendChild(warn);
-    }
+    const warn = document.createElement("div");
+    warn.className = "key-problem";
+    wrap.appendChild(warn);
+    row._problem = warn;
+    showRowProblem(row);
+    // a pasted key / model / address clears the line at once (it stayed until the next render - 04.12.2026)
+    wrap.addEventListener("input", () => showRowProblem(row));
+    on.addEventListener("change", () => showRowProblem(row));
 
     const usage = document.createElement("div");
     usage.className = "key-usage hidden";

@@ -23,7 +23,7 @@ import { initOcrDebug, renderOcrDebug, invalidateOcrDebug } from "./editor-ocrde
 import { initTrim, startTrim, stopTrim, renderTrim } from "./editor-trim.js";
 import { openReplaceDialog } from "./replace-dialog.js";
 import { choose, wordDiff, askOk, notify } from "./dialogs.js";
-import { ready, _, _n, _h, escHtml } from "./lang.js";
+import { ready, _, _n, _h, escHtml, locale } from "./lang.js";
 import { watchRun, progressHtml, shortLabel, formatElapsed, progressDetail } from "./editor-progress.js";
 import { showRunBar, showFailureBar, showNoteBar, hideRunBar, runBarState } from "./editor-runbar.js";
 import { watchOtherRuns } from "./editor-otherruns.js";
@@ -270,6 +270,7 @@ async function loadPage() {
     state.bubbleOrder = data.bubble_order || "ttb";
     state.layoutCheckedAt = data.layout_checked_at || null;     // "Layout checked" (js/editor-review.js)
     state.trim = data.trim || null;                             // "Crop page": rows left out of the export
+    state.retranslateUndo = data.retranslate_undo || 0;         // the last Retranslate page can still be taken back
     stopTrim();
     document.getElementById("orderSelect").value = state.bubbleOrder;
     renderCleanupButton();
@@ -293,12 +294,19 @@ async function loadPage() {
         state.preview = !state.letteringTextHidden;
     }
     loadImage();
-    // prefetched page: translate NOW, with the corrections made since (unless that already runs - followRunOnLoad below)
-    if (data.pending_translation && !running) translatePendingPage();
+    // prefetched page: translate NOW, with the corrections made since (unless that already runs - followRunOnLoad below).
+    // Its last try failed or was stopped: ask instead - Back + Forward used to send the same request again by itself
+    // (a server that was overloaded a minute ago, a tight daily limit; user 04.12.2026)
+    state.pendingOffered = false;
+    if (data.pending_translation && !running) {
+        if (data.pending_failed) offerPendingTranslation(data.pending_failed);
+        else translatePendingPage();
+    }
     renderBubbleList();
     renderBubbleDetail();
     prefetchNextPage();
- 
+    offerShortcutsTip();                // once: the keys of the editor (nobody looks for them in Settings)
+
     if (state.bubbles.length && (enterAt === "first" || enterAt === "last")) {
         selectBubble(enterAt === "first" ? 0 : state.bubbles.length - 1, { scroll: false });
     } else if (state.bubbles.length && resumeBubbleIndex !== null) {
@@ -338,7 +346,7 @@ async function translatePendingPage() {
     showRunBar({ kind: "retranslate", step: "translate", elapsed: 0, step_elapsed: 0 }, "pending");
     const stop = watchRun(pageId, (p) => { if (p) showRunBar(p, "pending"); });
     try {
-        const result = await api.pages.retranslate(pageId);
+        const result = await api.pages.retranslate(pageId, false, true);
         stop();
         hideRunBar();
         state.translating.clear();
@@ -359,6 +367,22 @@ async function translatePendingPage() {
         ownRuns -= 1;
         if (followAfter) followRunOnLoad();
     }
+}
+
+/**
+ * A waiting page whose last translation failed or was stopped (pending_failed {at, kind} in the page): not started
+ * again by itself - the bar says why it waits and translates on a click. The user decides: the server may have been
+ * overloaded a minute ago, the key's daily limit may be tight, or it was stopped on purpose (user 04.12.2026).
+ */
+function offerPendingTranslation(failed) {
+    state.pendingOffered = true;             // reportLastRun: the same failure is not reported a second time
+    const at = failed?.at ? new Date(failed.at) : null;
+    const time = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : "";
+    const message = failed?.kind === "cancelled"
+        ? (time ? _("This page waits for its translation - it was stopped at {time}.", { time }) : _("This page waits for its translation - it was stopped."))
+        : (time ? _("This page waits for its translation - the last try at {time} failed: {reason}", { time, reason: translationErrorText(failed, _("an error (details in the app log)")) })
+                : _("This page waits for its translation - the last try failed: {reason}", { reason: translationErrorText(failed, _("an error (details in the app log)")) }));
+    showFailureBar(message, { label: _("Translate now"), run: () => translatePendingPage() });
 }
 
 /** Translations of this page this editor started and waits for itself (followRunOnLoad leaves those alone). */
@@ -407,9 +431,12 @@ function retranslatedText(r) {
  */
 function reportTranslationError(e, { pending = false, bubbleId = null } = {}) {
     if (e.kind === "cancelled") {
-        showNoteBar(bubbleId ? _("Translation stopped - the bubble kept its text.")
-            : pending ? _("Translation stopped - the page has the text read by the OCR. Retranslate page translates it.")
-            : _("Translation stopped - the page is as it was."));
+        if (pending) {                      // it waits for a click now - also when the page is opened again
+            showNoteBar(_("Translation stopped - the page has the text read by the OCR. It is not started again by itself."), 12000,
+                        { label: _("Translate now"), run: () => translatePendingPage() });
+        } else {
+            showNoteBar(bubbleId ? _("Translation stopped - the bubble kept its text.") : _("Translation stopped - the page is as it was."));
+        }
         markRunSeen();
         return;
     }
@@ -420,6 +447,7 @@ function reportTranslationError(e, { pending = false, bubbleId = null } = {}) {
     const reason = translationErrorText(e.info, e.message);
     const retry = bubbleId
         ? { label: _("Retranslate bubble"), run: () => retranslateBubbleById(bubbleId) }
+        : pending ? { label: _("Translate now"), run: () => translatePendingPage() }
         : { label: _("Retranslate page"), run: () => runRetranslate(false, true) };
     showFailureBar(pending ? _("This page was not translated: {reason}", { reason })
         : _("Retranslate failed: {error}", { error: reason }), retry);
@@ -486,6 +514,7 @@ function followRun(first) {
 /** How a run of this page ended (GET /status last_run), once: a failure stays in the bar, a success is a message. */
 function reportLastRun(last, { fresh = false } = {}) {
     if (!last || alreadySeen(last)) return;
+    if (!fresh && state.pendingOffered && last.kind === "retranslate") { rememberSeen(last); return; }
     rememberSeen(last);
     const err = last.error;
     if (err?.kind === "cancelled") {
@@ -685,6 +714,7 @@ function renderPageTools() {
         <button class="copy-btn" id="openFolderBtn" title="${_h("Open this page's folder in the file explorer")}">${_h("Open folder")}</button>
         <button class="copy-btn" id="openJsonBtn" title="${_h("Reveal the translation JSON in the file explorer")}">${_h("Open JSON")}</button>
         <button class="copy-btn" id="replaceBtn" title="${_h("Find & replace in the translations of every page of the project (e.g. a term you changed your mind about) - preview first")}">${_h("Find & replace...")}</button>
+        ${state.retranslateUndo ? `<button class="copy-btn" id="undoRetranslateBtn" title="${_h("The last Retranslate page of this page replaced these translations - put them back (bubbles you changed since keep your change)")}">${escapeHtml(_n(state.retranslateUndo, "Bring back the previous translation ({n})", "Bring back the previous translations ({n})"))}</button>` : ""}
         <button class="copy-btn" id="openRawBtn" title="${_h("Reveal the ORIGINAL page file (raw folder) in the file explorer - the Original button shows it here")}">${_h("Show original file")}</button>
         <button class="copy-btn danger" id="excludePageBtn" title="${_h("Remove this page from the list without deleting the file (for stray/junk scans)")}">${_h("Delete page")}</button>
     `;
@@ -710,6 +740,7 @@ function renderPageTools() {
         openReplaceDialog(state.projectId, { initialFind: typed, onDone: reloadAfterReplace() });
     });
     document.getElementById("excludePageBtn").addEventListener("click", excludeCurrentPage);
+    document.getElementById("undoRetranslateBtn")?.addEventListener("click", undoRetranslate);
 }
  
 async function excludeCurrentPage() {
@@ -742,10 +773,12 @@ async function runProcess() {
     el.processBtn.disabled = true;
     el.processStatus.textContent = "";
     // until the backend's first answer: the first step, so something moves at once
-    showRunProgress({ step: "load", steps: ["load", "ocr", "translate", "clean", "save"], elapsed: 0, step_elapsed: 0 });
+    showRunProgress({ step: "load", steps: ["load", "ocr", "clean", "save"], elapsed: 0, step_elapsed: 0 });
     const stop = watchRun(pageId, (p) => { if (p) showRunProgress(p); });
     try {
-        const result = await api.pages.process(pageId);
+        // read + clean only: the page opens and is translated there (bar above the page, Stop) - the cleaning used to
+        // wait for the translation, up to 2 minutes on an overloaded server (user 04.12.2026)
+        const result = await api.pages.process(pageId, true);
         stop();
         el.processStatus.textContent = _("Done - opening the page...");
         await loadPage();
@@ -845,7 +878,12 @@ async function runRetranslate(overwriteEdited = false, skipConfirm = false) {
         hideRunBar();
         state.translating.clear();
         await loadPage();
-        showToast(retranslatedText(result), 3500);
+        if (result.undo) {                  // clicked by mistake? the replaced translations can come back (one step)
+            showNoteBar(retranslatedText(result), 30000, { label: _n(result.undo, "Bring back the previous translation ({n})",
+                "Bring back the previous translations ({n})"), run: undoRetranslate });
+        } else {
+            showToast(retranslatedText(result), 3500);
+        }
     } catch (e) {
         stop();
         if (runBarState() === "run") hideRunBar();
@@ -858,6 +896,24 @@ async function runRetranslate(overwriteEdited = false, skipConfirm = false) {
         btn.disabled = false;
         btn.textContent = originalText;
         btn.title = originalTitle;
+    }
+}
+
+/**
+ * Take the last "Retranslate page" back: the translations it replaced come back (bubbles edited since keep the edit).
+ * Offered in the bar after the retranslation and in More while the backend still has it (POST /retranslate/undo).
+ */
+async function undoRetranslate() {
+    if (!(await saveIfChanged())) return;
+    try {
+        const r = await api.pages.undoRetranslate(pageId);
+        await loadPage();
+        showToast(r.kept
+            ? _n(r.restored, "{n} bubble has its previous translation again; {kept} changed since kept the change",
+                "{n} bubbles have their previous translation again; {kept} changed since kept the change", { kept: r.kept })
+            : _n(r.restored, "{n} bubble has its previous translation again", "{n} bubbles have their previous translation again"), 5000);
+    } catch (e) {
+        showToast(_("Couldn't bring the previous translations back: {error}", { error: e.message }), 6000);
     }
 }
 
@@ -963,10 +1019,23 @@ async function runReocr() {
         btn.title = `${detail}${detail ? " - " : ""}${_("running for {time}", { time: formatElapsed(p.elapsed) })}`;
         if (p.elapsed >= 2 || p.cancel) showRunBar(p, "reocr");
     });
+    let released = false;
+    const release = () => {                 // the page is read: its tools are free again (also while it translates)
+        if (released) return;
+        released = true;
+        stop();
+        unlockTools();
+        ownRuns -= 1;
+        btn.disabled = false;
+        btn.textContent = originalText;
+        btn.title = originalTitle;
+    };
     try {
-        const result = await api.pages.reocr(pageId, options.detectRotation);
+        // new / changed bubbles are translated after the page is shown again (bar above the page), not inside the run
+        const result = await api.pages.reocr(pageId, options.detectRotation, true);
         stop();
         hideRunBar();
+        release();
         await loadPage();
         if (result.translation_error) showTranslationFailure(result.translation_error_info, result.message);
         else showToast(_n(result.bubble_count, "Re-OCR done: {n} bubble, translation kept: {kept}",
@@ -976,12 +1045,7 @@ async function runReocr() {
         hideRunBar();
         notify(_("Re-OCR failed: {error}", { error: e.message }) + "\n" + _("(The previous result is untouched.)"));
     } finally {
-        stop();
-        unlockTools();
-        ownRuns -= 1;
-        btn.disabled = false;
-        btn.textContent = originalText;
-        btn.title = originalTitle;
+        release();
     }
 }
 
@@ -1175,6 +1239,44 @@ function fitToWidth() {
     setZoom(widthFactor());
     localStorage.setItem(zoomStorageKey(), "width");
     closeFitWidthTip();
+}
+
+/* ---- keyboard tip: shown once (the first page opened in the editor) - nobody looks for shortcuts in Settings ---- */
+const KEYS_TIP_KEY = "okt-tip-shortcuts";            // "off" = seen and closed
+
+function offerShortcutsTip() {
+    try { if (localStorage.getItem(KEYS_TIP_KEY) === "off") return; } catch { return; }
+    if (document.getElementById("keysTip") || document.getElementById("tallPageTip")) return;
+    const keys = currentBindings();
+    const k = (id) => (keys[id] ? `<kbd>${escapeHtml(formatCombo(keys[id]))}</kbd>` : "");
+    const pair = (a, b) => [k(a), k(b)].filter(Boolean).join(" ");
+    const rows = [
+        [pair("prevBubble", "nextBubble"), _h("previous / next bubble")],
+        [pair("prevPage", "nextPage"), _h("previous / next page")],
+        [k("save"), _h("save the translation")],
+        [k("toggleMode"), _h("Translate / Lettering")],
+        [k("cleanArea"), _h("clean an area (draw it)")],
+        [k("toggleOriginal"), _h("the original page / back")],
+        [k("help"), _h("Help")],
+    ].filter(([key]) => key);
+    const tip = document.createElement("div");
+    tip.id = "keysTip";
+    tip.className = "editor-tip tip-right";
+    tip.setAttribute("role", "dialog");
+    tip.setAttribute("aria-label", _("Tip: keyboard shortcuts"));
+    tip.innerHTML = `
+        <button type="button" class="editor-tip-close" title="${_h("Close")}" aria-label="${_h("Close")}">&times;</button>
+        <b>${_h("The keyboard is quicker")}</b>
+        <dl class="keys-tip-list">${rows.map(([key, what]) => `<dt>${key}</dt><dd>${what}</dd>`).join("")}</dl>
+        <p class="text-muted">${_h("All of them, and your own keys: {where}. The arrows do not move bubbles while you type in a text field.", { where: `<a href="settings.html#shortcuts">${_h("Settings > Keyboard shortcuts")}</a>` })}</p>
+        <div class="editor-tip-actions"><span></span><span class="editor-tip-buttons"><button type="button" class="primary" data-act="ok">${_h("Got it")}</button></span></div>`;
+    const close = () => {
+        try { localStorage.setItem(KEYS_TIP_KEY, "off"); } catch { /* not critical */ }
+        tip.remove();
+    };
+    tip.querySelector(".editor-tip-close").addEventListener("click", close);
+    tip.querySelector('[data-act="ok"]').addEventListener("click", close);
+    document.querySelector(".image-pane")?.appendChild(tip);
 }
 
 /* ---- tall page tip: a webtoon strip fitted to the height is a narrow ribbon; Fit width is hidden in More ---- */
@@ -1485,8 +1587,26 @@ function renderBubbleList() {
 }
  
  
+/**
+ * The selected row stays visible in the list, with its neighbour on the side it moves to: going down with the arrow
+ * keys the selected bubble is the second-to-last row in view, going up the second one. With many bubbles the selection
+ * used to walk out of the list and it had to be scrolled by hand (user 04.12.2026).
+ */
+function keepRowInView(index) {
+    const list = el.bubbleList;
+    const row = list?.children[index];
+    if (!row || list.scrollHeight <= list.clientHeight) return;
+    const next = list.children[index + 1] || row;
+    const prev = list.children[index - 1] || row;
+    const box = list.getBoundingClientRect();
+    const below = next.getBoundingClientRect().bottom - box.bottom;     // > 0: the next row is hidden below
+    const above = box.top - prev.getBoundingClientRect().top;           // > 0: the previous row is hidden above
+    if (below > 0) list.scrollTop += below + 4;
+    else if (above > 0) list.scrollTop -= above + 4;
+}
+
 /* ------------------------------ bubble detail ---------------------------- */
- 
+
 async function selectBubble(index, { scroll = true, save = true } = {}) {
     if (save && state.selectedIndex !== null && state.selectedIndex !== index) {
         const ok = await saveCurrentBubble();
@@ -1498,6 +1618,7 @@ async function selectBubble(index, { scroll = true, save = true } = {}) {
     }
     state.selectedIndex = index;
     renderBubbleList();
+    keepRowInView(index);
     applyZoom();
     renderBubbleDetail();
     renderMergeBar();
@@ -2107,7 +2228,8 @@ function setDrawMode(mode, targetId = null) {
             : currentCleanTool().hint,
         add: _("Drag a rectangle over the text - or over an empty spot for your own text (Esc cancels)"),
     };
-    if (mode) showToast(hints[mode] || _("Drag a rectangle over the text (Esc cancels)"), 3500);
+    renderPolygonHint();                // the polygon's keys stay on the page while it is drawn (the message goes)
+    if (mode && !(mode === "clean" && cleanShape() === "polygon")) showToast(hints[mode] || _("Drag a rectangle over the text (Esc cancels)"), 3500);
 }
 
 /* ------------------------------ clean tools (one button + a list, like a GIMP tool group) ------------------------------ */
@@ -2266,12 +2388,22 @@ async function cleanArea(box, points = null) {
         const result = await api.pages.addCleanup(pageId, box, tool.id, points ? "polygon" : cleanShape() === "ellipse" ? "ellipse" : "rect", points);
         state.cleanups = result.cleanups;
         renderCleanupButton();
+        if (result.unchanged) {                 // nothing in the area changed: not added to Undo clean
+            showToast(tool.id === "text" || tool.id === "text_ai"
+                ? _("{tool}: nothing changed - the letters in this area are erased already. Nothing was added to Undo clean.", { tool: tool.label })
+                : _("{tool}: nothing changed in this area. Nothing was added to Undo clean.", { tool: tool.label }), 5000);
+            return;
+        }
         refreshPageImage();
         // Erase text says what filled the holes ("I don't know what it erased with")
         const used = (result.filled || []).map((m) => FILLED_WITH[m] || m);
         showToast(used.length ? _("{tool}: done ({how}) - Undo clean takes it back", { tool: tool.label, how: used.join(" + ") })
                               : _("{tool}: done - Undo clean takes it back", { tool: tool.label }), used.length ? 5000 : undefined);
     } catch (err) {
+        if (err.status === 422 && /No text was found/i.test(err.message || "")) {     // Erase text over no letters
+            showToast(_("{tool}: no text found in this area - nothing was changed or added to Undo clean. Draw it over the letters, or use Clean area / Redraw (AI) for marks the OCR cannot read.", { tool: tool.label }), 7000);
+            return;
+        }
         showToast(_("{tool} failed: {error}", { tool: tool.label, error: err.message }), 6000);
         if (tool.ai) loadLamaState();                   // the model may have been removed meanwhile
     }
@@ -2312,16 +2444,57 @@ function openCleanupMenu(anchor) {
     const r = anchor.getBoundingClientRect();
     Object.assign(menu.style, { left: `${r.left}px`, top: `${r.bottom + 4}px` });
     const mark = markCleanup;
-    const close = () => { menu.remove(); mark(null); document.removeEventListener("mousedown", outside, true); };
+    // an area outside the view: the view glides to it while it is pointed at, and back to where it was when the pointer
+    // leaves the list without a pick - the outline alone was drawn off screen (user 04.12.2026)
+    const vp = el.imageViewport;
+    const home = { left: vp.scrollLeft, top: vp.scrollTop };
+    let moved = false;
+    const goHome = () => { if (moved) { moved = false; glideTo(() => home); } };
+    const close = (picked = false) => {
+        menu.remove();
+        mark(null);
+        document.removeEventListener("mousedown", outside, true);
+        if (!picked) goHome();
+    };
     const outside = (e) => { if (!menu.contains(e.target)) close(); };
     menu.querySelectorAll("button[data-i]").forEach((b) => {
         const { box, shape, points } = state.cleanups[parseInt(b.dataset.i, 10)];
-        b.addEventListener("mouseenter", () => mark(box, shape, points));
+        b.addEventListener("mouseenter", () => {
+            mark(box, shape, points);
+            if (!areaInView(box)) { moved = true; glideTo(() => areaTarget(box)); }
+        });
         b.addEventListener("mouseleave", () => mark(null));
-        b.addEventListener("click", () => { close(); undoCleanup(false, parseInt(b.dataset.i, 10)); });
+        b.addEventListener("click", () => { close(true); undoCleanup(false, parseInt(b.dataset.i, 10)); });
     });
-    menu.querySelector("button[data-all]").addEventListener("click", () => { close(); undoCleanup(true); });
+    menu.addEventListener("mouseleave", goHome);
+    menu.querySelector("button[data-all]").addEventListener("click", () => { close(true); undoCleanup(true); });
     document.addEventListener("mousedown", outside, true);
+}
+
+/** An area of the image (image pixels [x1, y1, x2, y2]) in the view's scroll coordinates. */
+function areaRect(box) {
+    const s = state.baseScale * state.zoomFactor;
+    const off = canvasOffset();
+    const x1 = Math.min(box[0], box[2]) * s + off.x, x2 = Math.max(box[0], box[2]) * s + off.x;
+    const y1 = Math.min(box[1], box[3]) * s + off.y, y2 = Math.max(box[1], box[3]) * s + off.y;
+    return { x1, y1, x2, y2 };
+}
+
+/** The whole area is visible in the view (with a small margin). */
+function areaInView(box) {
+    const vp = el.imageViewport;
+    const a = areaRect(box);
+    return a.x1 >= vp.scrollLeft + 8 && a.x2 <= vp.scrollLeft + vp.clientWidth - 8
+        && a.y1 >= vp.scrollTop + 8 && a.y2 <= vp.scrollTop + vp.clientHeight - 8;
+}
+
+/** Scroll position that puts the area in the middle of the view. */
+function areaTarget(box) {
+    const vp = el.imageViewport;
+    const a = areaRect(box);
+    const clamp = (v, most) => Math.max(0, Math.min(v, most));
+    return { left: clamp((a.x1 + a.x2) / 2 - vp.clientWidth / 2, vp.scrollWidth - vp.clientWidth),
+             top: clamp((a.y1 + a.y2) / 2 - vp.clientHeight / 2, vp.scrollHeight - vp.clientHeight) };
 }
 
 function onDrawStart(event) {
@@ -2480,7 +2653,33 @@ function polygonKey(event) {
     showToast(_("Cancelled"), 1500);
 }
 
+/**
+ * The keys of the polygon, on the page while one is clicked (and while the polygon shape waits for its first corner):
+ * the message at the start went away after 3.5 s and nothing said that Enter closes the shape (user 04.12.2026).
+ */
+function renderPolygonHint() {
+    let hint = document.getElementById("polygonHint");
+    const on = state.drawMode === "clean" && cleanShape() === "polygon";
+    if (!on) { hint?.remove(); return; }
+    if (!hint) {
+        hint = document.createElement("div");
+        hint.id = "polygonHint";
+        hint.className = "draw-hint";
+        hint.setAttribute("role", "status");
+        document.querySelector(".image-pane")?.appendChild(hint);
+    }
+    const n = poly ? poly.points.length : 0;
+    const kbd = (k) => `<kbd>${escapeHtml(k)}</kbd>`;
+    hint.innerHTML = n === 0
+        ? `<b>${escapeHtml(currentCleanTool().label)} ${SHAPE_ICONS.polygon}</b> ${_h("Click the first corner of the area.")} ${_h("{esc} cancels", { esc: kbd("Esc") })}`
+        : `<b>${escapeHtml(_n(n, "{n} corner", "{n} corners"))}</b> `
+          + (n >= 3 ? _h("{enter}, a double-click or a click on the first corner closes the area", { enter: kbd("Enter") })
+                    : _h("click the next corner (at least 3)"))
+          + ` · ${_h("{bs} takes a corner back", { bs: kbd("Backspace") })} · ${_h("{esc} cancels", { esc: kbd("Esc") })}`;
+}
+
 function renderPolygon() {
+    renderPolygonHint();
     const s = state.baseScale * state.zoomFactor;
     const w = el.imageCanvas.clientWidth, h = el.imageCanvas.clientHeight;
     poly.svg.setAttribute("width", w);
@@ -2499,6 +2698,7 @@ function cancelPolygon() {
     window.removeEventListener("keydown", polygonKey, true);
     el.imageCanvas.removeEventListener("dblclick", polygonDoubleClick);
     poly = null;
+    renderPolygonHint();
 }
 
 function finishPolygon() {

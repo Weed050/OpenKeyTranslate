@@ -20,6 +20,14 @@ const STEP_LABELS = {
     clean: _("Erasing the original letters"),
     save: _("Saving the page"),
 };
+/** What each step does, one line under its name (tester 04.12.2026: "it does not say what each step does") */
+const STEP_WHAT = {
+    load: _("Loads the page image from the project folder."),
+    ocr: _("Finds the lines of text on the page, reads the English letters and groups the lines into bubbles - on this computer. Tall pages are read in parts."),
+    translate: _("Only the text of the bubbles goes to the AI service of your key, with your earlier corrections and glossary terms as hints. The image never leaves this computer."),
+    clean: _("Removes the original letters from the image, so the Polish text can be typeset in their place."),
+    save: _("Writes the result into the project folder - the page opens after that."),
+};
 /** Short form for a button label (Re-OCR) */
 const STEP_SHORT = { load: _("opening"), ocr: _("reading"), translate: _("translating"), clean: _("erasing"), save: _("saving") };
 /** Share of a typical run each step takes - only for the bar, the list says what really happens */
@@ -43,6 +51,8 @@ function detailText(p) {
         case "nothing_new": return _("nothing new to translate");
         case "ocr_wait": return _("waiting for the OCR to finish another page");
         case "ocr_loading": return _("waiting for the OCR model to load (the corner notice shows how long)") + waited(p);
+        case "refine": return _("checking the bubbles: pieces to join, lines to read again");
+        case "memory_lookup": return _("looking for similar lines in your corrections and glossary");
         default: return p.detail || "";
     }
 }
@@ -95,13 +105,17 @@ export function progressHtml(p) {
         const line = p.cancel && s === "translate" ? _("stopping - the page continues without the translation") : detailText(p);
         const detail = i === at && line ? `<div class="run-detail">${escapeHtml(line)}</div>` : "";
         const time = i === at && (p.step_elapsed || 0) >= 3 ? `<span class="run-time">${formatElapsed(p.step_elapsed)}</span>` : "";
-        return `<li class="${cls}"><span class="run-dot" aria-hidden="true"></span><span class="run-label">${escapeHtml(STEP_LABELS[s] || s)}${i === at ? counter : ""}${detail}</span>${time}</li>`;
+        const what = STEP_WHAT[s] ? `<div class="run-what">${escapeHtml(STEP_WHAT[s])}</div>` : "";
+        return `<li class="${cls}"><span class="run-dot" aria-hidden="true"></span><span class="run-label">${escapeHtml(STEP_LABELS[s] || s)}${i === at ? counter : ""}${what}${detail}</span>${time}</li>`;
     }).join("");
+    // the translation is no longer part of a page run (since 04.12.2026): say where it happens
+    const later = p.kind !== "reocr" && !steps.includes("translate")
+        ? `<p class="run-later text-muted">${_h("The translation starts when the page opens - you can clean and edit the page meanwhile (the bar above the page shows it, with Stop).")}</p>` : "";
     return `
         <div class="run-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${overallPercent(p)}">
             <span style="width:${overallPercent(p)}%"></span>
         </div>
-        <ol class="run-steps">${rows}</ol>
+        <ol class="run-steps">${rows}</ol>${later}
         <div class="run-foot text-muted">${p.kind === "reocr" ? _h("Re-OCR for {time}", { time: formatElapsed(p.elapsed) }) : _h("Running for {time}", { time: formatElapsed(p.elapsed) })}
             ${canStopTranslation(p) ? `<button type="button" class="run-skip" data-run-skip title="${_h("Stop waiting for the translation: the page opens with the text read by the OCR, Retranslate translates it later")}">${_h("Skip translation")}</button>` : ""}</div>`;
 }
