@@ -3196,6 +3196,16 @@
     "Start the uninstall?\n\nA new window opens and waits. Then close OpenKeyTranslate: the window lists everything the app keeps on this computer, and nothing is moved before you confirm there (to the Recycle Bin). Your projects and the database are not marked. Closing that window instead cancels the uninstall.": "Rozpocząć odinstalowanie?\n\nOtworzy się nowe okno, które poczeka. Potem zamknij OpenKeyTranslate: okno pokaże wszystko, co aplikacja trzyma na tym komputerze, i nic nie zostanie przeniesione (do Kosza), zanim tam nie potwierdzisz. Projekty i baza nie są oznaczone. Zamknięcie tamtego okna przerywa odinstalowanie.",
     "Open the uninstall window": "Otwórz okno odinstalowania",
     "The uninstall window is open (it may be behind this one). Now close OpenKeyTranslate - the list appears there.": "Okno odinstalowania jest otwarte (może być pod tym oknem). Teraz zamknij OpenKeyTranslate - lista pojawi się tam.",
-    "The uninstall window could not be opened: {error}": "Nie udało się otworzyć okna odinstalowania: {error}"
+    "The uninstall window could not be opened: {error}": "Nie udało się otworzyć okna odinstalowania: {error}",
+    "Projects in the sidebar<0>their order</0>": "Projekty w pasku bocznym<0>ich kolejność</0>",
+    "Order of the projects in the sidebar": "Kolejność projektów w pasku bocznym",
+    "Last worked on first": "Ostatnio edytowane na górze",
+    "By name": "Według nazwy",
+    "Newest first": "Najnowsze na górze",
+    "Oldest first": "Najstarsze na górze",
+    "Last worked on = the project whose pages were read or changed last (a new project counts from its creation). The Projects page has its own order: Sort above its list.": "Ostatnio edytowany = projekt, którego strony były ostatnio odczytane albo zmieniane (nowy projekt liczy się od utworzenia). Strona Projekty ma własną kolejność: Sortuj nad jej listą.",
+    "When a page opens, <0>prepare the next page in the background</0>: its OCR and cleaning run while you work on this one (no translation - it is translated when you open it). Off = the next page waits until you open it and press <1>Run OCR + translation</1>: lighter for a slow laptop, and Re-OCR on the open page never waits for the page in the background.": "Po otwarciu strony <0>przygotuj następną stronę w tle</0>: jej OCR i czyszczenie idą, gdy pracujesz nad tą (bez tłumaczenia - tłumaczy się po otwarciu). Wyłączone = następna strona czeka, aż ją otworzysz i naciśniesz <1>Uruchom OCR + tłumaczenie</1>: lżej dla słabego laptopa, a OCR ponownie na otwartej stronie nigdy nie czeka na stronę w tle.",
+    "Stored in this browser only. Pages already prepared in the background stay as they are.": "Zapisywane tylko w tej przeglądarce. Strony już przygotowane w tle zostają takie, jakie są.",
+    "A slow laptop: the OCR of the next page while you work on the open one can be switched off in <0>Editor</0> (applies at once, no restart).": "Słaby laptop: OCR następnej strony w czasie pracy nad otwartą można wyłączyć w karcie <0>Edytor</0> (działa od razu, bez ponownego uruchomienia)."
   }
 }

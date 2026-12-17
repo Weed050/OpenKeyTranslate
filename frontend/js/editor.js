@@ -569,7 +569,11 @@ function unlockTools() {
     renderCleanupButton();                           // Undo clean: disabled again when the page has no cleaned area
 }
 
+/** Settings > Editor: "prepare the next page in the background" - on unless switched off ("0"; js/settings.js). */
+const PREFETCH_KEY = "okt-prefetch-next";
+
 function prefetchNextPage() {
+    try { if (localStorage.getItem(PREFETCH_KEY) === "0") return; } catch { /* private mode: as by default */ }
     if (!state.flatPageList.length) return;
     const idx = state.flatPageList.findIndex((p) => String(p.page_id) === String(pageId));
     if (idx === -1) return;

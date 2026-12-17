@@ -90,6 +90,18 @@
                     </div>
                 </div>
                 <div class="appearance-row">
+                    <div class="appearance-row-label" data-i18n>Projects in the sidebar<small>their order</small></div>
+                    <div>
+                        <select id="sidebarOrderSelect" aria-label="Order of the projects in the sidebar" data-i18n-attr="aria-label">
+                            <option value="updated" data-i18n>Last worked on first</option>
+                            <option value="name" data-i18n>By name</option>
+                            <option value="newest" data-i18n>Newest first</option>
+                            <option value="oldest" data-i18n>Oldest first</option>
+                        </select>
+                        <p class="appearance-note" data-i18n>Last worked on = the project whose pages were read or changed last (a new project counts from its creation). The Projects page has its own order: Sort above its list.</p>
+                    </div>
+                </div>
+                <div class="appearance-row">
                     <div class="appearance-row-label" data-i18n>Language<small>of the app's texts</small></div>
                     <div>
                         <select id="langSelect" aria-label="Language of the app's texts" data-i18n-attr="aria-label"><option value="en">English</option></select>
@@ -148,6 +160,12 @@
                         <option value="ai" data-i18n>Bubbles with the AI text</option>
                         <option value="all" data-i18n>All bubbles (edits overwritten)</option>
                     </select>
+                </div>
+                <div class="row">
+                    <div class="text-muted" title="Stored in this browser only. Pages already prepared in the background stay as they are." data-i18n data-i18n-attr="title">When a page opens, <b>prepare the next page in the background</b>: its OCR and cleaning run while you work on this one (no translation - it is translated when you open it). Off = the next page waits until you open it and press <b>Run OCR + translation</b>: lighter for a slow laptop, and Re-OCR on the open page never waits for the page in the background.</div>
+                    <label style="display:flex; align-items:center; gap:6px;">
+                        <input type="checkbox" id="prefetchSettingCheckbox"> <span data-i18n>Enable</span>
+                    </label>
                 </div>
                 <p class="text-muted" style="margin:8px 0 0;" data-i18n><b>Redraw (AI)</b> (optional clean tool for text over drawings) is installed in <a href="#addons">Add-ons</a>.</p>
             </div>
@@ -344,6 +362,7 @@
                     <div class="text-muted" title="0 = the library decides. On a laptop 2-4 keeps the computer usable and cooler." data-i18n data-i18n-attr="title">CPU threads (0 = automatic)</div>
                     <input type="text" id="ocrThreadsInput" style="max-width:80px;" inputmode="numeric">
                 </div>
+                <p class="setting-note" data-i18n>A slow laptop: the OCR of the next page while you work on the open one can be switched off in <a href="#editor">Editor</a> (applies at once, no restart).</p>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Intel oneDNN acceleration on the CPU. Faster with Paddle 3.0; with Paddle 3.3 the OCR fails with 'ConvertPirAttribute2RuntimeAttribute not support' - leave it off there." data-i18n-attr="title">
                         <input type="checkbox" id="ocrMkldnnCheckbox"> <span data-i18n>oneDNN acceleration on the CPU (only with Paddle 3.0)</span>

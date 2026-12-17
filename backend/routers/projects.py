@@ -29,12 +29,16 @@ router = APIRouter(
     tags=["Projects"]
 )
 
+# plain def (threadpool): one stat per processed page for last_activity - not on the event loop
 @router.get("/", response_model=List[ProjectSchema])
-async def get_projects(db: Session = Depends(get_db)):
-    """Retrieve a list of all projects currently in the database."""
-
-    projects = db.query(Project).all()
-    return projects
+def get_projects(db: Session = Depends(get_db)):
+    """
+    Every project in the database, each with last_activity (its newest page change, None before the first page is
+    read) - the sidebar orders by it (Settings > Appearance; js/nav.js).
+    """
+    from services.page_progress import project_last_activity
+    return [ProjectSchema.model_validate(p).model_copy(update={"last_activity": project_last_activity(p)})
+            for p in db.query(Project).all()]
 
 @router.get("/{project_id}/progress")
 def project_progress(project_id: int, db: Session = Depends(get_db)):

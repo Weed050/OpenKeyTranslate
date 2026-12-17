@@ -20,6 +20,9 @@ class ProjectSchema(BaseModel):
     workspace_path: str
     created_at: datetime
     status: str = "active"
+    # GET /projects only: mtime of the newest page JSON (services/page_progress.project_last_activity), None before
+    # the first page is read - the "last worked on" order of the sidebar
+    last_activity: Optional[float] = None
 
     class Config:
         from_attributes = True

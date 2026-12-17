@@ -6,7 +6,7 @@
  */
  
 import { api, API_BASE, backendDownHint } from "./api.js";
-import { renderSidebar } from "./nav.js";
+import { renderSidebar, SIDEBAR_ORDER_KEY, sidebarOrder } from "./nav.js";
 import { askOk, notify, choose, askPassword } from "./dialogs.js";
 import { attachCombo } from "./combo.js";
 import { ready, _, _n, _h, _el, tr, locale } from "./lang.js";
@@ -869,6 +869,26 @@ if (retranslateScopeSelect) {
     if (!retranslateScopeSelect.value) retranslateScopeSelect.value = "ask";
     retranslateScopeSelect.addEventListener("change", () => {
         try { localStorage.setItem(RETRANSLATE_SCOPE_KEY, retranslateScopeSelect.value); } catch { /* private mode */ }
+    });
+}
+
+/* Editor: OCR + cleaning of the next page in the background (js/editor.js prefetchNextPage, same key; on unless "0") */
+const PREFETCH_KEY = "okt-prefetch-next";
+const prefetchCheckbox = document.getElementById("prefetchSettingCheckbox");
+if (prefetchCheckbox) {
+    try { prefetchCheckbox.checked = localStorage.getItem(PREFETCH_KEY) !== "0"; } catch { prefetchCheckbox.checked = true; }
+    prefetchCheckbox.addEventListener("change", () => {
+        try { localStorage.setItem(PREFETCH_KEY, prefetchCheckbox.checked ? "1" : "0"); } catch { /* private mode */ }
+    });
+}
+
+/* Appearance: order of the projects in the sidebar (js/nav.js, same key) - drawn again at once to show it */
+const sidebarOrderSelect = document.getElementById("sidebarOrderSelect");
+if (sidebarOrderSelect) {
+    sidebarOrderSelect.value = sidebarOrder();
+    sidebarOrderSelect.addEventListener("change", () => {
+        try { localStorage.setItem(SIDEBAR_ORDER_KEY, sidebarOrderSelect.value); } catch { /* private mode */ }
+        renderSidebar(null);
     });
 }
 

@@ -293,6 +293,51 @@ async function renderBackToSteps() {
 
 let sidebarProject = null;           // the project the page shows (drawn again after a rename / archive / delete)
 
+/**
+ * Settings > Appearance: the order of the projects in the sidebar, stored in this browser (an okt-* key, so the
+ * Backup takes it with the browser preferences). Before 0.8.0 the sidebar had the database order only - the oldest
+ * project on top, a new one at the bottom of a long list.
+ */
+export const SIDEBAR_ORDER_KEY = "okt-sidebar-order";
+
+/** Seconds since 1970 of a time from the API; created_at is UTC written without a zone ("2026-12-17T18:59:00"). */
+function utcSeconds(text) {
+    if (!text) return 0;
+    const s = String(text);
+    const ms = Date.parse(/(Z|[+-]\d\d:?\d\d)$/i.test(s) ? s : `${s}Z`);
+    return Number.isNaN(ms) ? 0 : ms / 1000;
+}
+
+/**
+ * When a project was last worked on: its newest page change (GET /projects last_activity, or the progress the project
+ * list loads), else its creation - a new project with no page read yet is not put below every older one.
+ */
+export function lastWorkedOn(project) {
+    return project.progress?.last_activity || project.last_activity || utcSeconds(project.created_at);
+}
+
+const byProjectName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+const SIDEBAR_ORDERS = {
+    updated: (a, b) => lastWorkedOn(b) - lastWorkedOn(a),
+    name: () => 0,                                   // the name tie-break below does it
+    newest: (a, b) => b.id - a.id,                   // ids grow with every new project
+    oldest: (a, b) => a.id - b.id,                   // the order before 0.8.0
+};
+
+export function sidebarOrder() {
+    try {
+        const value = localStorage.getItem(SIDEBAR_ORDER_KEY);
+        return SIDEBAR_ORDERS[value] ? value : "updated";
+    } catch {
+        return "updated";                            // private mode
+    }
+}
+
+function sortForSidebar(projects) {
+    const cmp = SIDEBAR_ORDERS[sidebarOrder()];
+    return [...projects].sort((a, b) => cmp(a, b) || byProjectName(a, b));
+}
+
 window.addEventListener(PROJECTS_CHANGED, (e) => {
     const d = e.detail || {};
     if (d.deleted && String(d.id) === String(sidebarProject)) {      // the open project is gone
@@ -337,9 +382,10 @@ export async function renderSidebar(currentProjectId) {
         return;
     }
  
-    const active = projects.filter((p) => p.status !== "archived");
-    const archived = projects.filter((p) => p.status === "archived");
- 
+    const sorted = sortForSidebar(projects);
+    const active = sorted.filter((p) => p.status !== "archived");
+    const archived = sorted.filter((p) => p.status === "archived");
+
     activeEl.innerHTML = "";
     if (!active.length) {
         activeEl.innerHTML = `<p class="sidebar-error">${_h("No projects yet.")}</p>`;

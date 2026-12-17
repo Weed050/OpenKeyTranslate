@@ -36,6 +36,12 @@ has automatic tests.
 - **An emptied original becomes a translator's note or Polish text.** Saving an empty original asks which. The
   bubble is then drawn as typed, never translated or put into the correction memory, and Re-OCR keeps it. *Use raw
   OCR* makes it a bubble with an original again.
+- **Order of the projects in the sidebar** (Settings > Appearance): last worked on first (the default), by name,
+  newest or oldest first. The sidebar used to list the projects in the order they were added, so the project you
+  work on could be the last of a long list.
+- **The next page in the background can be switched off** (Settings > Editor). When a page opens, the next page is
+  read and cleaned in the background (not translated - that waits until you open it); off = nothing runs until you
+  open it. Lighter for a slow laptop, and Re-OCR on the open page no longer waits for the page in the background.
 - **Delete file** for an interface language file (Settings > Appearance; to the Recycle Bin).
 - **Start the uninstall** in Settings > Storage & uninstall: the uninstall window opens, waits until the app is
   closed and then shows its usual list. Nothing moves before that list is confirmed.
@@ -61,6 +67,8 @@ has automatic tests.
   name no longer matched the folder.
 - **Two imports in the same second** each keep the previous data in their own folder. The second used to overwrite
   the first's copy of the database.
+- **A new project on the Projects page** (Sort: Last worked on) no longer sinks below every older one before its
+  first page is read: it counts from its creation.
 - **The exe's `--smoke-test`** no longer crashes after all its checks passed.
 - Code that nothing used is removed (three OCR settings with no effect among it).
 

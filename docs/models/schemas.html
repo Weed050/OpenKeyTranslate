@@ -49,6 +49,9 @@
                                 <a class="variable" href="#ProjectSchema.status">status</a>
                         </li>
                         <li>
+                                <a class="variable" href="#ProjectSchema.last_activity">last_activity</a>
+                        </li>
+                        <li>
                                 <a class="class" href="#ProjectSchema.Config">ProjectSchema.Config</a>
                                         <ul class="memberlist">
                                     <li>
@@ -173,53 +176,56 @@ rules for the API endpoints.</p>
 </span><span id="L-19"><a href="#L-19"><span class="linenos">19</span></a>    <span class="n">workspace_path</span><span class="p">:</span> <span class="nb">str</span>
 </span><span id="L-20"><a href="#L-20"><span class="linenos">20</span></a>    <span class="n">created_at</span><span class="p">:</span> <span class="n">datetime</span>
 </span><span id="L-21"><a href="#L-21"><span class="linenos">21</span></a>    <span class="n">status</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;active&quot;</span>
-</span><span id="L-22"><a href="#L-22"><span class="linenos">22</span></a>
-</span><span id="L-23"><a href="#L-23"><span class="linenos">23</span></a>    <span class="k">class</span><span class="w"> </span><span class="nc">Config</span><span class="p">:</span>
-</span><span id="L-24"><a href="#L-24"><span class="linenos">24</span></a>        <span class="n">from_attributes</span> <span class="o">=</span> <span class="kc">True</span>
+</span><span id="L-22"><a href="#L-22"><span class="linenos">22</span></a>    <span class="c1"># GET /projects only: mtime of the newest page JSON (services/page_progress.project_last_activity), None before</span>
+</span><span id="L-23"><a href="#L-23"><span class="linenos">23</span></a>    <span class="c1"># the first page is read - the &quot;last worked on&quot; order of the sidebar</span>
+</span><span id="L-24"><a href="#L-24"><span class="linenos">24</span></a>    <span class="n">last_activity</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
 </span><span id="L-25"><a href="#L-25"><span class="linenos">25</span></a>
-</span><span id="L-26"><a href="#L-26"><span class="linenos">26</span></a><span class="k">class</span><span class="w"> </span><span class="nc">SettingsSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="L-27"><a href="#L-27"><span class="linenos">27</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Schema for validating configuration payloads and migration flags.&quot;&quot;&quot;</span>
+</span><span id="L-26"><a href="#L-26"><span class="linenos">26</span></a>    <span class="k">class</span><span class="w"> </span><span class="nc">Config</span><span class="p">:</span>
+</span><span id="L-27"><a href="#L-27"><span class="linenos">27</span></a>        <span class="n">from_attributes</span> <span class="o">=</span> <span class="kc">True</span>
 </span><span id="L-28"><a href="#L-28"><span class="linenos">28</span></a>
-</span><span id="L-29"><a href="#L-29"><span class="linenos">29</span></a>    <span class="n">app_root_dir</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-30"><a href="#L-30"><span class="linenos">30</span></a>    <span class="n">source_lang</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-31"><a href="#L-31"><span class="linenos">31</span></a>    <span class="n">target_lang</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-32"><a href="#L-32"><span class="linenos">32</span></a>    <span class="n">migrate_data</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="c1"># Flag indicating whether to move files to the new root directory</span>
-</span><span id="L-33"><a href="#L-33"><span class="linenos">33</span></a>
-</span><span id="L-34"><a href="#L-34"><span class="linenos">34</span></a>
-</span><span id="L-35"><a href="#L-35"><span class="linenos">35</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="L-36"><a href="#L-36"><span class="linenos">36</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="L-37"><a href="#L-37"><span class="linenos">37</span></a><span class="sd">    Payload for confirming a user-approved translation for a single bubble.</span>
-</span><span id="L-38"><a href="#L-38"><span class="linenos">38</span></a>
-</span><span id="L-39"><a href="#L-39"><span class="linenos">39</span></a><span class="sd">    Sent by the frontend editor when the user saves an edit, when they move on from an unchanged bubble (a plain</span>
-</span><span id="L-40"><a href="#L-40"><span class="linenos">40</span></a><span class="sd">    &quot;reviewed&quot; confirmation, approve=False) and when they explicitly approve an unchanged translation into memory</span>
-</span><span id="L-41"><a href="#L-41"><span class="linenos">41</span></a><span class="sd">    (approve=True). An edit always becomes a &quot;corrected&quot; memory entry; an unchanged translation becomes an &quot;approved&quot;</span>
-</span><span id="L-42"><a href="#L-42"><span class="linenos">42</span></a><span class="sd">    entry ONLY with approve=True AND memory_store_approved on - moving on used to store AI text in memory silently.</span>
-</span><span id="L-43"><a href="#L-43"><span class="linenos">43</span></a><span class="sd">    &quot;&quot;&quot;</span>
-</span><span id="L-44"><a href="#L-44"><span class="linenos">44</span></a>
-</span><span id="L-45"><a href="#L-45"><span class="linenos">45</span></a>    <span class="n">source_text</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-46"><a href="#L-46"><span class="linenos">46</span></a>    <span class="n">ai_translation</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
-</span><span id="L-47"><a href="#L-47"><span class="linenos">47</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-48"><a href="#L-48"><span class="linenos">48</span></a>    <span class="n">approve</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
-</span><span id="L-49"><a href="#L-49"><span class="linenos">49</span></a>
-</span><span id="L-50"><a href="#L-50"><span class="linenos">50</span></a>
-</span><span id="L-51"><a href="#L-51"><span class="linenos">51</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionEditSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="L-52"><a href="#L-52"><span class="linenos">52</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Inline edit of a stored memory entry&#39;s final translation (Memory page).&quot;&quot;&quot;</span>
+</span><span id="L-29"><a href="#L-29"><span class="linenos">29</span></a><span class="k">class</span><span class="w"> </span><span class="nc">SettingsSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="L-30"><a href="#L-30"><span class="linenos">30</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Schema for validating configuration payloads and migration flags.&quot;&quot;&quot;</span>
+</span><span id="L-31"><a href="#L-31"><span class="linenos">31</span></a>
+</span><span id="L-32"><a href="#L-32"><span class="linenos">32</span></a>    <span class="n">app_root_dir</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-33"><a href="#L-33"><span class="linenos">33</span></a>    <span class="n">source_lang</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-34"><a href="#L-34"><span class="linenos">34</span></a>    <span class="n">target_lang</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-35"><a href="#L-35"><span class="linenos">35</span></a>    <span class="n">migrate_data</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="c1"># Flag indicating whether to move files to the new root directory</span>
+</span><span id="L-36"><a href="#L-36"><span class="linenos">36</span></a>
+</span><span id="L-37"><a href="#L-37"><span class="linenos">37</span></a>
+</span><span id="L-38"><a href="#L-38"><span class="linenos">38</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="L-39"><a href="#L-39"><span class="linenos">39</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="L-40"><a href="#L-40"><span class="linenos">40</span></a><span class="sd">    Payload for confirming a user-approved translation for a single bubble.</span>
+</span><span id="L-41"><a href="#L-41"><span class="linenos">41</span></a>
+</span><span id="L-42"><a href="#L-42"><span class="linenos">42</span></a><span class="sd">    Sent by the frontend editor when the user saves an edit, when they move on from an unchanged bubble (a plain</span>
+</span><span id="L-43"><a href="#L-43"><span class="linenos">43</span></a><span class="sd">    &quot;reviewed&quot; confirmation, approve=False) and when they explicitly approve an unchanged translation into memory</span>
+</span><span id="L-44"><a href="#L-44"><span class="linenos">44</span></a><span class="sd">    (approve=True). An edit always becomes a &quot;corrected&quot; memory entry; an unchanged translation becomes an &quot;approved&quot;</span>
+</span><span id="L-45"><a href="#L-45"><span class="linenos">45</span></a><span class="sd">    entry ONLY with approve=True AND memory_store_approved on - moving on used to store AI text in memory silently.</span>
+</span><span id="L-46"><a href="#L-46"><span class="linenos">46</span></a><span class="sd">    &quot;&quot;&quot;</span>
+</span><span id="L-47"><a href="#L-47"><span class="linenos">47</span></a>
+</span><span id="L-48"><a href="#L-48"><span class="linenos">48</span></a>    <span class="n">source_text</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-49"><a href="#L-49"><span class="linenos">49</span></a>    <span class="n">ai_translation</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="L-50"><a href="#L-50"><span class="linenos">50</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-51"><a href="#L-51"><span class="linenos">51</span></a>    <span class="n">approve</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span id="L-52"><a href="#L-52"><span class="linenos">52</span></a>
 </span><span id="L-53"><a href="#L-53"><span class="linenos">53</span></a>
-</span><span id="L-54"><a href="#L-54"><span class="linenos">54</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-55"><a href="#L-55"><span class="linenos">55</span></a>
+</span><span id="L-54"><a href="#L-54"><span class="linenos">54</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionEditSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="L-55"><a href="#L-55"><span class="linenos">55</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Inline edit of a stored memory entry&#39;s final translation (Memory page).&quot;&quot;&quot;</span>
 </span><span id="L-56"><a href="#L-56"><span class="linenos">56</span></a>
-</span><span id="L-57"><a href="#L-57"><span class="linenos">57</span></a><span class="k">class</span><span class="w"> </span><span class="nc">MemoryReplaceSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="L-58"><a href="#L-58"><span class="linenos">58</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="L-59"><a href="#L-59"><span class="linenos">59</span></a><span class="sd">    Find &amp; replace over a project&#39;s stored final translations (services/memory_service.replace_in_memory).</span>
-</span><span id="L-60"><a href="#L-60"><span class="linenos">60</span></a><span class="sd">    mode &quot;word&quot; = whole words; &quot;prefix&quot; = words starting with `find` (the term + its inflected forms).</span>
-</span><span id="L-61"><a href="#L-61"><span class="linenos">61</span></a><span class="sd">    apply=False returns a preview; ids limits the change to the entries left ticked in that preview.</span>
-</span><span id="L-62"><a href="#L-62"><span class="linenos">62</span></a><span class="sd">    &quot;&quot;&quot;</span>
-</span><span id="L-63"><a href="#L-63"><span class="linenos">63</span></a>
-</span><span id="L-64"><a href="#L-64"><span class="linenos">64</span></a>    <span class="n">find</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-65"><a href="#L-65"><span class="linenos">65</span></a>    <span class="n">replace</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="L-66"><a href="#L-66"><span class="linenos">66</span></a>    <span class="n">mode</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;word&quot;</span>
-</span><span id="L-67"><a href="#L-67"><span class="linenos">67</span></a>    <span class="n">ids</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span>
-</span><span id="L-68"><a href="#L-68"><span class="linenos">68</span></a>    <span class="n">apply</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span id="L-57"><a href="#L-57"><span class="linenos">57</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-58"><a href="#L-58"><span class="linenos">58</span></a>
+</span><span id="L-59"><a href="#L-59"><span class="linenos">59</span></a>
+</span><span id="L-60"><a href="#L-60"><span class="linenos">60</span></a><span class="k">class</span><span class="w"> </span><span class="nc">MemoryReplaceSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="L-61"><a href="#L-61"><span class="linenos">61</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="L-62"><a href="#L-62"><span class="linenos">62</span></a><span class="sd">    Find &amp; replace over a project&#39;s stored final translations (services/memory_service.replace_in_memory).</span>
+</span><span id="L-63"><a href="#L-63"><span class="linenos">63</span></a><span class="sd">    mode &quot;word&quot; = whole words; &quot;prefix&quot; = words starting with `find` (the term + its inflected forms).</span>
+</span><span id="L-64"><a href="#L-64"><span class="linenos">64</span></a><span class="sd">    apply=False returns a preview; ids limits the change to the entries left ticked in that preview.</span>
+</span><span id="L-65"><a href="#L-65"><span class="linenos">65</span></a><span class="sd">    &quot;&quot;&quot;</span>
+</span><span id="L-66"><a href="#L-66"><span class="linenos">66</span></a>
+</span><span id="L-67"><a href="#L-67"><span class="linenos">67</span></a>    <span class="n">find</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-68"><a href="#L-68"><span class="linenos">68</span></a>    <span class="n">replace</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="L-69"><a href="#L-69"><span class="linenos">69</span></a>    <span class="n">mode</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;word&quot;</span>
+</span><span id="L-70"><a href="#L-70"><span class="linenos">70</span></a>    <span class="n">ids</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="L-71"><a href="#L-71"><span class="linenos">71</span></a>    <span class="n">apply</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
 </span></pre></div>
 
 
@@ -243,9 +249,12 @@ rules for the API endpoints.</p>
 </span><span id="ProjectSchema-21"><a href="#ProjectSchema-21"><span class="linenos">21</span></a>    <span class="n">workspace_path</span><span class="p">:</span> <span class="nb">str</span>
 </span><span id="ProjectSchema-22"><a href="#ProjectSchema-22"><span class="linenos">22</span></a>    <span class="n">created_at</span><span class="p">:</span> <span class="n">datetime</span>
 </span><span id="ProjectSchema-23"><a href="#ProjectSchema-23"><span class="linenos">23</span></a>    <span class="n">status</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;active&quot;</span>
-</span><span id="ProjectSchema-24"><a href="#ProjectSchema-24"><span class="linenos">24</span></a>
-</span><span id="ProjectSchema-25"><a href="#ProjectSchema-25"><span class="linenos">25</span></a>    <span class="k">class</span><span class="w"> </span><span class="nc">Config</span><span class="p">:</span>
-</span><span id="ProjectSchema-26"><a href="#ProjectSchema-26"><span class="linenos">26</span></a>        <span class="n">from_attributes</span> <span class="o">=</span> <span class="kc">True</span>
+</span><span id="ProjectSchema-24"><a href="#ProjectSchema-24"><span class="linenos">24</span></a>    <span class="c1"># GET /projects only: mtime of the newest page JSON (services/page_progress.project_last_activity), None before</span>
+</span><span id="ProjectSchema-25"><a href="#ProjectSchema-25"><span class="linenos">25</span></a>    <span class="c1"># the first page is read - the &quot;last worked on&quot; order of the sidebar</span>
+</span><span id="ProjectSchema-26"><a href="#ProjectSchema-26"><span class="linenos">26</span></a>    <span class="n">last_activity</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="ProjectSchema-27"><a href="#ProjectSchema-27"><span class="linenos">27</span></a>
+</span><span id="ProjectSchema-28"><a href="#ProjectSchema-28"><span class="linenos">28</span></a>    <span class="k">class</span><span class="w"> </span><span class="nc">Config</span><span class="p">:</span>
+</span><span id="ProjectSchema-29"><a href="#ProjectSchema-29"><span class="linenos">29</span></a>        <span class="n">from_attributes</span> <span class="o">=</span> <span class="kc">True</span>
 </span></pre></div>
 
 
@@ -313,6 +322,18 @@ rules for the API endpoints.</p>
     
 
                             </div>
+                            <div id="ProjectSchema.last_activity" class="classattr">
+                                <div class="attr variable">
+            <span class="name">last_activity</span><span class="annotation">: Optional[float]</span>        =
+<span class="default_value">None</span>
+
+        
+    </div>
+    <a class="headerlink" href="#ProjectSchema.last_activity"></a>
+    
+    
+
+                            </div>
                 </section>
                 <section id="ProjectSchema.Config">
                             <input id="ProjectSchema.Config-view-source" class="view-source-toggle-state" type="checkbox" aria-hidden="true" tabindex="-1">
@@ -325,8 +346,8 @@ rules for the API endpoints.</p>
 
     </div>
     <a class="headerlink" href="#ProjectSchema.Config"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="ProjectSchema.Config-25"><a href="#ProjectSchema.Config-25"><span class="linenos">25</span></a>    <span class="k">class</span><span class="w"> </span><span class="nc">Config</span><span class="p">:</span>
-</span><span id="ProjectSchema.Config-26"><a href="#ProjectSchema.Config-26"><span class="linenos">26</span></a>        <span class="n">from_attributes</span> <span class="o">=</span> <span class="kc">True</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="ProjectSchema.Config-28"><a href="#ProjectSchema.Config-28"><span class="linenos">28</span></a>    <span class="k">class</span><span class="w"> </span><span class="nc">Config</span><span class="p">:</span>
+</span><span id="ProjectSchema.Config-29"><a href="#ProjectSchema.Config-29"><span class="linenos">29</span></a>        <span class="n">from_attributes</span> <span class="o">=</span> <span class="kc">True</span>
 </span></pre></div>
 
 
@@ -356,13 +377,13 @@ rules for the API endpoints.</p>
 
     </div>
     <a class="headerlink" href="#SettingsSchema"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="SettingsSchema-28"><a href="#SettingsSchema-28"><span class="linenos">28</span></a><span class="k">class</span><span class="w"> </span><span class="nc">SettingsSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="SettingsSchema-29"><a href="#SettingsSchema-29"><span class="linenos">29</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Schema for validating configuration payloads and migration flags.&quot;&quot;&quot;</span>
-</span><span id="SettingsSchema-30"><a href="#SettingsSchema-30"><span class="linenos">30</span></a>
-</span><span id="SettingsSchema-31"><a href="#SettingsSchema-31"><span class="linenos">31</span></a>    <span class="n">app_root_dir</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="SettingsSchema-32"><a href="#SettingsSchema-32"><span class="linenos">32</span></a>    <span class="n">source_lang</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="SettingsSchema-33"><a href="#SettingsSchema-33"><span class="linenos">33</span></a>    <span class="n">target_lang</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="SettingsSchema-34"><a href="#SettingsSchema-34"><span class="linenos">34</span></a>    <span class="n">migrate_data</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="c1"># Flag indicating whether to move files to the new root directory</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="SettingsSchema-31"><a href="#SettingsSchema-31"><span class="linenos">31</span></a><span class="k">class</span><span class="w"> </span><span class="nc">SettingsSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="SettingsSchema-32"><a href="#SettingsSchema-32"><span class="linenos">32</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Schema for validating configuration payloads and migration flags.&quot;&quot;&quot;</span>
+</span><span id="SettingsSchema-33"><a href="#SettingsSchema-33"><span class="linenos">33</span></a>
+</span><span id="SettingsSchema-34"><a href="#SettingsSchema-34"><span class="linenos">34</span></a>    <span class="n">app_root_dir</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="SettingsSchema-35"><a href="#SettingsSchema-35"><span class="linenos">35</span></a>    <span class="n">source_lang</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="SettingsSchema-36"><a href="#SettingsSchema-36"><span class="linenos">36</span></a>    <span class="n">target_lang</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="SettingsSchema-37"><a href="#SettingsSchema-37"><span class="linenos">37</span></a>    <span class="n">migrate_data</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="c1"># Flag indicating whether to move files to the new root directory</span>
 </span></pre></div>
 
 
@@ -430,20 +451,20 @@ rules for the API endpoints.</p>
 
     </div>
     <a class="headerlink" href="#CorrectionSchema"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="CorrectionSchema-37"><a href="#CorrectionSchema-37"><span class="linenos">37</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="CorrectionSchema-38"><a href="#CorrectionSchema-38"><span class="linenos">38</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="CorrectionSchema-39"><a href="#CorrectionSchema-39"><span class="linenos">39</span></a><span class="sd">    Payload for confirming a user-approved translation for a single bubble.</span>
-</span><span id="CorrectionSchema-40"><a href="#CorrectionSchema-40"><span class="linenos">40</span></a>
-</span><span id="CorrectionSchema-41"><a href="#CorrectionSchema-41"><span class="linenos">41</span></a><span class="sd">    Sent by the frontend editor when the user saves an edit, when they move on from an unchanged bubble (a plain</span>
-</span><span id="CorrectionSchema-42"><a href="#CorrectionSchema-42"><span class="linenos">42</span></a><span class="sd">    &quot;reviewed&quot; confirmation, approve=False) and when they explicitly approve an unchanged translation into memory</span>
-</span><span id="CorrectionSchema-43"><a href="#CorrectionSchema-43"><span class="linenos">43</span></a><span class="sd">    (approve=True). An edit always becomes a &quot;corrected&quot; memory entry; an unchanged translation becomes an &quot;approved&quot;</span>
-</span><span id="CorrectionSchema-44"><a href="#CorrectionSchema-44"><span class="linenos">44</span></a><span class="sd">    entry ONLY with approve=True AND memory_store_approved on - moving on used to store AI text in memory silently.</span>
-</span><span id="CorrectionSchema-45"><a href="#CorrectionSchema-45"><span class="linenos">45</span></a><span class="sd">    &quot;&quot;&quot;</span>
-</span><span id="CorrectionSchema-46"><a href="#CorrectionSchema-46"><span class="linenos">46</span></a>
-</span><span id="CorrectionSchema-47"><a href="#CorrectionSchema-47"><span class="linenos">47</span></a>    <span class="n">source_text</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="CorrectionSchema-48"><a href="#CorrectionSchema-48"><span class="linenos">48</span></a>    <span class="n">ai_translation</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
-</span><span id="CorrectionSchema-49"><a href="#CorrectionSchema-49"><span class="linenos">49</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="CorrectionSchema-50"><a href="#CorrectionSchema-50"><span class="linenos">50</span></a>    <span class="n">approve</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="CorrectionSchema-40"><a href="#CorrectionSchema-40"><span class="linenos">40</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="CorrectionSchema-41"><a href="#CorrectionSchema-41"><span class="linenos">41</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="CorrectionSchema-42"><a href="#CorrectionSchema-42"><span class="linenos">42</span></a><span class="sd">    Payload for confirming a user-approved translation for a single bubble.</span>
+</span><span id="CorrectionSchema-43"><a href="#CorrectionSchema-43"><span class="linenos">43</span></a>
+</span><span id="CorrectionSchema-44"><a href="#CorrectionSchema-44"><span class="linenos">44</span></a><span class="sd">    Sent by the frontend editor when the user saves an edit, when they move on from an unchanged bubble (a plain</span>
+</span><span id="CorrectionSchema-45"><a href="#CorrectionSchema-45"><span class="linenos">45</span></a><span class="sd">    &quot;reviewed&quot; confirmation, approve=False) and when they explicitly approve an unchanged translation into memory</span>
+</span><span id="CorrectionSchema-46"><a href="#CorrectionSchema-46"><span class="linenos">46</span></a><span class="sd">    (approve=True). An edit always becomes a &quot;corrected&quot; memory entry; an unchanged translation becomes an &quot;approved&quot;</span>
+</span><span id="CorrectionSchema-47"><a href="#CorrectionSchema-47"><span class="linenos">47</span></a><span class="sd">    entry ONLY with approve=True AND memory_store_approved on - moving on used to store AI text in memory silently.</span>
+</span><span id="CorrectionSchema-48"><a href="#CorrectionSchema-48"><span class="linenos">48</span></a><span class="sd">    &quot;&quot;&quot;</span>
+</span><span id="CorrectionSchema-49"><a href="#CorrectionSchema-49"><span class="linenos">49</span></a>
+</span><span id="CorrectionSchema-50"><a href="#CorrectionSchema-50"><span class="linenos">50</span></a>    <span class="n">source_text</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="CorrectionSchema-51"><a href="#CorrectionSchema-51"><span class="linenos">51</span></a>    <span class="n">ai_translation</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="CorrectionSchema-52"><a href="#CorrectionSchema-52"><span class="linenos">52</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="CorrectionSchema-53"><a href="#CorrectionSchema-53"><span class="linenos">53</span></a>    <span class="n">approve</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
 </span></pre></div>
 
 
@@ -516,10 +537,10 @@ entry ONLY with approve=True AND memory_store_approved on - moving on used to st
 
     </div>
     <a class="headerlink" href="#CorrectionEditSchema"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="CorrectionEditSchema-53"><a href="#CorrectionEditSchema-53"><span class="linenos">53</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionEditSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="CorrectionEditSchema-54"><a href="#CorrectionEditSchema-54"><span class="linenos">54</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Inline edit of a stored memory entry&#39;s final translation (Memory page).&quot;&quot;&quot;</span>
-</span><span id="CorrectionEditSchema-55"><a href="#CorrectionEditSchema-55"><span class="linenos">55</span></a>
-</span><span id="CorrectionEditSchema-56"><a href="#CorrectionEditSchema-56"><span class="linenos">56</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="CorrectionEditSchema-56"><a href="#CorrectionEditSchema-56"><span class="linenos">56</span></a><span class="k">class</span><span class="w"> </span><span class="nc">CorrectionEditSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="CorrectionEditSchema-57"><a href="#CorrectionEditSchema-57"><span class="linenos">57</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;Inline edit of a stored memory entry&#39;s final translation (Memory page).&quot;&quot;&quot;</span>
+</span><span id="CorrectionEditSchema-58"><a href="#CorrectionEditSchema-58"><span class="linenos">58</span></a>
+</span><span id="CorrectionEditSchema-59"><a href="#CorrectionEditSchema-59"><span class="linenos">59</span></a>    <span class="n">final_translation</span><span class="p">:</span> <span class="nb">str</span>
 </span></pre></div>
 
 
@@ -551,18 +572,18 @@ entry ONLY with approve=True AND memory_store_approved on - moving on used to st
 
     </div>
     <a class="headerlink" href="#MemoryReplaceSchema"></a>
-            <div class="pdoc-code codehilite"><pre><span></span><span id="MemoryReplaceSchema-59"><a href="#MemoryReplaceSchema-59"><span class="linenos">59</span></a><span class="k">class</span><span class="w"> </span><span class="nc">MemoryReplaceSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
-</span><span id="MemoryReplaceSchema-60"><a href="#MemoryReplaceSchema-60"><span class="linenos">60</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
-</span><span id="MemoryReplaceSchema-61"><a href="#MemoryReplaceSchema-61"><span class="linenos">61</span></a><span class="sd">    Find &amp; replace over a project&#39;s stored final translations (services/memory_service.replace_in_memory).</span>
-</span><span id="MemoryReplaceSchema-62"><a href="#MemoryReplaceSchema-62"><span class="linenos">62</span></a><span class="sd">    mode &quot;word&quot; = whole words; &quot;prefix&quot; = words starting with `find` (the term + its inflected forms).</span>
-</span><span id="MemoryReplaceSchema-63"><a href="#MemoryReplaceSchema-63"><span class="linenos">63</span></a><span class="sd">    apply=False returns a preview; ids limits the change to the entries left ticked in that preview.</span>
-</span><span id="MemoryReplaceSchema-64"><a href="#MemoryReplaceSchema-64"><span class="linenos">64</span></a><span class="sd">    &quot;&quot;&quot;</span>
-</span><span id="MemoryReplaceSchema-65"><a href="#MemoryReplaceSchema-65"><span class="linenos">65</span></a>
-</span><span id="MemoryReplaceSchema-66"><a href="#MemoryReplaceSchema-66"><span class="linenos">66</span></a>    <span class="n">find</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="MemoryReplaceSchema-67"><a href="#MemoryReplaceSchema-67"><span class="linenos">67</span></a>    <span class="n">replace</span><span class="p">:</span> <span class="nb">str</span>
-</span><span id="MemoryReplaceSchema-68"><a href="#MemoryReplaceSchema-68"><span class="linenos">68</span></a>    <span class="n">mode</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;word&quot;</span>
-</span><span id="MemoryReplaceSchema-69"><a href="#MemoryReplaceSchema-69"><span class="linenos">69</span></a>    <span class="n">ids</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span>
-</span><span id="MemoryReplaceSchema-70"><a href="#MemoryReplaceSchema-70"><span class="linenos">70</span></a>    <span class="n">apply</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+            <div class="pdoc-code codehilite"><pre><span></span><span id="MemoryReplaceSchema-62"><a href="#MemoryReplaceSchema-62"><span class="linenos">62</span></a><span class="k">class</span><span class="w"> </span><span class="nc">MemoryReplaceSchema</span><span class="p">(</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="MemoryReplaceSchema-63"><a href="#MemoryReplaceSchema-63"><span class="linenos">63</span></a><span class="w">    </span><span class="sd">&quot;&quot;&quot;</span>
+</span><span id="MemoryReplaceSchema-64"><a href="#MemoryReplaceSchema-64"><span class="linenos">64</span></a><span class="sd">    Find &amp; replace over a project&#39;s stored final translations (services/memory_service.replace_in_memory).</span>
+</span><span id="MemoryReplaceSchema-65"><a href="#MemoryReplaceSchema-65"><span class="linenos">65</span></a><span class="sd">    mode &quot;word&quot; = whole words; &quot;prefix&quot; = words starting with `find` (the term + its inflected forms).</span>
+</span><span id="MemoryReplaceSchema-66"><a href="#MemoryReplaceSchema-66"><span class="linenos">66</span></a><span class="sd">    apply=False returns a preview; ids limits the change to the entries left ticked in that preview.</span>
+</span><span id="MemoryReplaceSchema-67"><a href="#MemoryReplaceSchema-67"><span class="linenos">67</span></a><span class="sd">    &quot;&quot;&quot;</span>
+</span><span id="MemoryReplaceSchema-68"><a href="#MemoryReplaceSchema-68"><span class="linenos">68</span></a>
+</span><span id="MemoryReplaceSchema-69"><a href="#MemoryReplaceSchema-69"><span class="linenos">69</span></a>    <span class="n">find</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="MemoryReplaceSchema-70"><a href="#MemoryReplaceSchema-70"><span class="linenos">70</span></a>    <span class="n">replace</span><span class="p">:</span> <span class="nb">str</span>
+</span><span id="MemoryReplaceSchema-71"><a href="#MemoryReplaceSchema-71"><span class="linenos">71</span></a>    <span class="n">mode</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;word&quot;</span>
+</span><span id="MemoryReplaceSchema-72"><a href="#MemoryReplaceSchema-72"><span class="linenos">72</span></a>    <span class="n">ids</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="MemoryReplaceSchema-73"><a href="#MemoryReplaceSchema-73"><span class="linenos">73</span></a>    <span class="n">apply</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
 </span></pre></div>
 
 

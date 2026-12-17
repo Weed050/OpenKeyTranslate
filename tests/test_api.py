@@ -530,6 +530,27 @@ class ProjectLifecycle(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertLess(client.get(url, headers=PAGE).status_code, 500)
 
+        # the sidebar order (js/nav.js): last_activity = None before a page is read, then its newest page change
+        listed = {p["id"]: p for p in client.get("/projects/", headers=PAGE).json()}
+        self.assertIsNone(listed[project_id]["last_activity"])
+        from core.database import SessionLocal
+        from models.models import Page
+        from services.page_export import page_paths
+        db = SessionLocal()
+        try:
+            row = db.query(Page).filter(Page.id == page["page_id"]).one()
+            row.status = "processed"
+            db.commit()
+            json_path = page_paths(row)["json"]
+        finally:
+            db.close()
+        os.makedirs(os.path.dirname(json_path), exist_ok=True)
+        with open(json_path, "w", encoding="utf-8") as f:
+            f.write('{"bubbles": []}')
+        os.utime(json_path, (1_700_000_000, 1_700_000_000))
+        listed = {p["id"]: p for p in client.get("/projects/", headers=PAGE).json()}
+        self.assertEqual(listed[project_id]["last_activity"], 1_700_000_000)
+
         r = client.delete(f"/projects/{project_id}", headers=PAGE)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertFalse(os.path.exists(folder))

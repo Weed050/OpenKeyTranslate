@@ -10,7 +10,7 @@
  */
 
 import { api, backendDownHint } from "./api.js";
-import { renderSidebar } from "./nav.js";
+import { renderSidebar, lastWorkedOn } from "./nav.js";
 import { countGroups, doneScore, exportedDraftNote, stageBarHtml, stageLegendHtml } from "./stages.js";
 import { notify } from "./dialogs.js";
 import { renameProject, setArchived, deleteProject, PROJECTS_CHANGED } from "./project-menu.js";
@@ -22,7 +22,8 @@ const SORT_KEY = "okt-project-sort";          // {"field", "dir"} (older version
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
 /** Sort fields: ascending comparator + the natural direction picked when the field changes. */
 const SORT_FIELDS = {
-    updated: { dir: "desc", cmp: (a, b) => (a.progress?.last_activity || 0) - (b.progress?.last_activity || 0) },
+    // a project with no page read yet counts from its creation (it used to sink below every older project)
+    updated: { dir: "desc", cmp: (a, b) => lastWorkedOn(a) - lastWorkedOn(b) },
     name: { dir: "asc", cmp: byName },
     progress: { dir: "desc", cmp: (a, b) => a.score - b.score },
     created: { dir: "desc", cmp: (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0) },
