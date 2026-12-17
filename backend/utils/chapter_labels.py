@@ -38,9 +38,14 @@ def natural_sort_key(s: str):
 
 
 def sanitize_label(name: str, default: str = 'Chapter') -> str:
-    """Make a string safe as a Windows/Linux folder name (also the DB label / project name)."""
-    cleaned = _BAD_CHARS.sub('_', name or '').strip().rstrip('. ')
-    return cleaned[:80] or default
+    """
+    Make a string safe as a Windows/Linux folder name (also the DB label / project name).
+    Cut to 80 characters BEFORE the trailing dots / spaces go (15.12.2026, found by tests/test_text_and_layout.py):
+    cut after, a long name could end in "." or " " - Windows drops those when it makes the folder, so the name in the
+    database no longer matched the folder on disk.
+    """
+    cleaned = _BAD_CHARS.sub('_', name or '').strip()[:80].rstrip('. ')
+    return cleaned or default
 
 
 def _number_label(raw: str) -> str:
@@ -164,21 +169,6 @@ def sha1_of_file(path: str, chunk: int = 1 << 20) -> str:
         while block := f.read(chunk):
             h.update(block)
     return h.hexdigest()
-
-
-def page_order_key(folder: str):
-    """
-    Reading order of SOURCE pages: file modification time first, natural file name second.
-    This is the order the old "add chapters" import used, and the one the already-imported raw/ folders
-    follow (many chapters were NOT in plain filename order - e.g. scraped files whose names don't sort).
-    """
-    def key(name: str):
-        try:
-            mtime = os.path.getmtime(os.path.join(folder, name))
-        except OSError:
-            mtime = 0.0
-        return (mtime, natural_sort_key(name))
-    return key
 
 
 def _is_clean_sequence(names: list[str]) -> bool:

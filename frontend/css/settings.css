@@ -20,7 +20,7 @@
 .fonts-box { margin: var(--space-sm) 0 0; padding: var(--space-md); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .fonts-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--space-sm); }
 .fonts-more { margin-top: 6px; font-size: 12px; }
-/* Backup: what to check when moving between a PC and a laptop (folded - read when needed) */
+/* Backup: what to check when moving to another computer (folded - read when needed) */
 .move-notes { margin: 8px 0 10px; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 12.5px; }
 .move-notes > summary { cursor: pointer; font-weight: 600; }
 .move-notes ul { margin: 8px 0 4px; padding-left: 18px; color: var(--text-secondary); line-height: 1.5; }

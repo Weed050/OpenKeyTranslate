@@ -78,7 +78,7 @@
         const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
         try {
             const resp = await fetch(url, { signal: ctl.signal, cache: "no-store" });
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            if (!resp.ok) throw Object.assign(new Error(`HTTP ${resp.status}`), { status: resp.status });
             return await resp.json();
         } finally {
             clearTimeout(timer);
@@ -95,6 +95,9 @@
         try {
             data = await fetchJson(`${apiBase}/system/lang/${encodeURIComponent(code)}`);
         } catch (e) {
+            // the backend says there is no such file (deleted by hand): forget the choice - English, and no dead entry
+            // in Settings > Language
+            if (e.status === 404) { try { localStorage.removeItem(KEY); } catch { /* storage blocked */ } }
             // backend not answering: the built-in file next to the page (without the user's own fixes)
             try { data = await fetchJson(`lang/${code}.json`); }
             catch (e2) { console.warn(`[i18n] language "${code}" could not be loaded (${e.message}); English stays`); }

@@ -7,7 +7,7 @@
  
 import { api, API_BASE, backendDownHint } from "./api.js";
 import { renderSidebar } from "./nav.js";
-import { askOk, notify, choose } from "./dialogs.js";
+import { askOk, notify, choose, askPassword } from "./dialogs.js";
 import { attachCombo } from "./combo.js";
 import { ready, _, _n, _h, _el, tr, locale } from "./lang.js";
 import { ACTIONS, SCOPES, currentBindings, loadOverrides, saveOverrides, validateBinding, comboFromEvent,
@@ -417,12 +417,27 @@ function initLanguage() {
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     let data = null;
 
+    function setPref(code) {
+        try {
+            if (code === "en") localStorage.removeItem(LANG_PREF_KEY);
+            else localStorage.setItem(LANG_PREF_KEY, code);
+            localStorage.setItem("okt-lang-asked", "1");        // js/i18n.js: the first-start question is answered
+        } catch { /* storage blocked: nothing to keep */ }
+    }
+
     function fillSelect() {
-        const current = langPref();
+        let current = langPref();
         const langs = (data && data.languages) || [];
         const options = [{ code: "en", label: "English" }]
             .concat(langs.filter((l) => !l.error || l.translated).map((l) => ({ code: l.code, label: `${l.language} (${l.code})` })));
-        if (!options.some((o) => o.code === current)) options.push({ code: current, label: _("{code} - no such file any more", { code: current }) });
+        if (data && !options.some((o) => o.code === current)) {
+            // the chosen file is gone (deleted by hand): back to English instead of a dead entry in the list
+            setPref("en");
+            status.textContent = _("{file} is not there any more - the app is in English again.", { file: `${current}.json` });
+            current = "en";
+        } else if (!options.some((o) => o.code === current)) {
+            options.push({ code: current, label: current });     // the list could not be read: keep the choice as it is
+        }
         select.innerHTML = options.map((o) =>
             `<option value="${esc(o.code)}"${o.code === current ? " selected" : ""}>${esc(o.label)}</option>`).join("");
     }
@@ -440,11 +455,13 @@ function initLanguage() {
                     parts.push(l.builtin ? _h("your file {file} on top ({n} of its texts)", { file, n: own })
                         : _h("your file {file}, {n} of {total} texts", { file, n: own, total }));
                 }
-                const missing = l.user_file && !l.error ? total - (l.user_translated ?? 0) : 0;
+                // lines the file does not have at all (a newer app has more texts) - not the empty values to translate
+                const missing = l.user_file && !l.error ? (l.user_missing ?? 0) : 0;
                 return `<li><span class="lang-name">${esc(l.language)} (${esc(l.code)})</span>
                     <span class="lang-meta">${parts.join(" · ")}</span>
                     ${l.user_file ? `<button type="button" data-lang-show="${esc(l.user_file)}" title="${esc(l.user_file)}">${_h("Show file")}</button>` : ""}
-                    ${missing > 0 ? `<button type="button" data-lang-fill="${esc(l.code)}" title="${_h("Adds the texts of the app that your file does not have yet, with empty values to translate (the file is kept as .bak first). Texts already in the file stay as they are.")}">${_h("Add missing texts")}</button>` : ""}
+                    ${missing > 0 ? `<button type="button" data-lang-fill="${esc(l.code)}" title="${_h("This version of the app has texts your file has no line for yet (an update added them). Adds them to the file with empty values to translate; the file is kept as .bak first and nothing already in it changes.")}">${_n(missing, "Add {n} new text to the file", "Add {n} new texts to the file")}</button>` : ""}
+                    ${l.user_file ? `<button type="button" class="danger" data-lang-delete="${esc(l.code)}" data-lang-name="${esc(l.language)}" title="${_h("Move your file {file} to the Recycle Bin (Restore there puts it back).", { file: `${esc(l.code)}.json` })}">${_h("Delete file")}</button>` : ""}
                     ${l.error ? `<span class="lang-error">${esc(l.error)}</span>` : ""}</li>`;
             })).join("");
     }
@@ -461,20 +478,24 @@ function initLanguage() {
     }
 
     select.addEventListener("change", () => {
-        const code = select.value;
-        try {
-            if (code === "en") localStorage.removeItem(LANG_PREF_KEY);
-            else localStorage.setItem(LANG_PREF_KEY, code);
-            localStorage.setItem("okt-lang-asked", "1");        // js/i18n.js: the first-start question is answered
-        } catch { /* storage blocked: nothing to keep */ }
+        setPref(select.value);
         status.textContent = _("Saved - pages opened from now on use it (this one after a reload, F5).");
     });
 
     list.addEventListener("click", async (e) => {
         const show = e.target.closest("[data-lang-show]");
         const fill = e.target.closest("[data-lang-fill]");
+        const del = e.target.closest("[data-lang-delete]");
         try {
             if (show) await api.system.openPath(show.dataset.langShow);
+            if (del) {
+                const code = del.dataset.langDelete;
+                if (!(await askOk(_("Delete your language file {file} ({name})? It goes to the Recycle Bin - Restore there puts it back.",
+                                    { file: `${code}.json`, name: del.dataset.langName }), { ok: _("Delete file"), danger: true }))) return;
+                await api.system.languageDelete(code);
+                status.textContent = _("{file} moved to the Recycle Bin.", { file: `${code}.json` });
+                await load();                                   // a language in use without a file: back to English
+            }
             if (fill) {
                 const res = await api.system.languageFill(fill.dataset.langFill);
                 const file = `${fill.dataset.langFill}.json`;
@@ -1204,6 +1225,8 @@ function keyId(row) {
 
 /** Why a row cannot be used ("" = fine) - the same rules as services/providers.unusable_reason. */
 function rowProblem(row) {
+    // saved, but encrypted for another Windows account / computer (backend: core/secret_store.py) - until replaced
+    if (row.unreadable && isMasked(row.api_key)) return _("the saved key cannot be read on this Windows account (settings from another computer or user, or Windows reinstalled) - paste it again");
     if (!(row.model.trim() || defaultModel(row.provider))) return _("no model");
     if (row.provider === "openai_compat") return row.base_url.trim() ? "" : _("no server address");
     // "no API key", not "no key": the shortcut list says "no key" too, and one English text = one translation
@@ -1242,8 +1265,10 @@ function fillTranslationForm() {
         .filter((k) => !(k.label === "default" && !k.api_key && !k.enabled && k.provider !== "openai_compat"))
         .map((k) => ({
             provider: k.provider, label: k.label, api_key: k.api_key || "", model: k.model || "", base_url: k.base_url || "",
-            enabled: k.enabled !== false, from_provider: k.provider, from_label: k.label,
+            enabled: k.enabled !== false, from_provider: k.provider, from_label: k.label, unreadable: k.unreadable === true,
         }));
+    // the keys are encrypted for this Windows account (backend: core/secret_store.py) - say so under the list
+    document.getElementById("keyStorageNote")?.classList.toggle("hidden", appSettings.key_storage !== "dpapi");
     document.getElementById("translationOnCheckbox").checked = appSettings.translation_on !== false;
     document.getElementById("temperatureInput").value = appSettings.translation_temperature ?? 0.4;
     document.getElementById("translationMaxTokensInput").value = appSettings.translation_max_tokens ?? 4096;
@@ -1495,6 +1520,7 @@ async function saveTranslation() {
             row.label = stored.label;
             row.from_provider = stored.provider;
             row.from_label = stored.label;
+            row.unreadable = stored.unreadable === true;
             if (!isMasked(row.api_key) || !row.api_key.trim()) {
                 row.api_key = stored.api_key;
                 if (row._keyInput && document.activeElement !== row._keyInput) row._keyInput.value = stored.api_key;
@@ -1789,16 +1815,32 @@ function setBackupButtons(disabled) {
     document.getElementById("importAllBtn").disabled = disabled;
 }
 
+/** Shortest password for the API keys of a backup - the same as core/secret_store.MIN_PASSWORD. */
+const BACKUP_PASSWORD_MIN = 8;
+
 document.getElementById("exportAllBtn")?.addEventListener("click", async () => {
     const stamp = new Date().toISOString().slice(0, 10);
+    const withKeys = document.getElementById("backupSecretsCheckbox").checked;
     try {
         const { path } = await api.system.pickSaveFile(`OpenKeyTranslate-backup-${stamp}.zip`);
         if (!path) return;
+        // the keys go into the zip only encrypted with a password of the user's (backend: core/secret_store.seal)
+        let password = null;
+        if (withKeys) {
+            password = await askPassword({
+                title: _("Password for the API keys in the backup"),
+                html: `<p>${_h("The API keys (and the .env file) are put into the zip encrypted with this password. Importing the zip on the other computer asks for it.")}</p>
+                    <p class="text-muted">${_h("Without the password the keys cannot be taken out of the backup - the rest of the backup imports without it. Keep the password somewhere else than the zip.")}</p>`,
+                ok: _("Encrypt the keys and export"), repeat: true, min: BACKUP_PASSWORD_MIN,
+            });
+            if (password === null) return;
+        }
         setBackupButtons(true);
         backupStatus().textContent = _("Starting...");
         const { job_id } = await api.system.exportAll({
             path,
-            include_secrets: document.getElementById("backupSecretsCheckbox").checked,
+            include_secrets: withKeys,
+            secrets_password: password,
             include_models: document.getElementById("backupModelsCheckbox").checked,
             include_logs: document.getElementById("backupLogsCheckbox").checked,
             include_research: document.getElementById("backupResearchCheckbox")?.checked ?? false,
@@ -1823,12 +1865,13 @@ document.getElementById("importAllBtn")?.addEventListener("click", async () => {
             { name: p.name, chapters: p.chapters, pages: p.pages, corrections: p.corrections, terms: p.glossary_terms })}`).join("\n");
         const yes = _("included");
         const no = _("no");
+        const sealed = m.sealed_secrets;          // API keys encrypted with a password (since 15.12.2026)
         const summary = _("Backup from {time} (app {version}, {platform}).", {
                 time: new Date(m.created_at).toLocaleString(locale()), version: m.app_version, platform: m.source_platform }) + "\n"
             + _n(m.file_count, "{size} MB, {n} file.", "{size} MB, {n} files.", { size: (m.total_bytes / 1048576).toFixed(0) }) + " "
             + _("API keys: {keys}; models: {models}; study results: {research}; shortcuts + browser preferences: {prefs}.", {
-                keys: m.has_secrets ? yes : _("not included"), models: m.has_models ? yes : no,
-                research: m.has_research ? yes : no, prefs: m.has_browser_prefs ? yes : no })
+                keys: m.has_secrets ? yes : sealed ? _("included, protected with a password") : _("not included"),
+                models: m.has_models ? yes : no, research: m.has_research ? yes : no, prefs: m.has_browser_prefs ? yes : no })
             + `\n\n${_("Projects:")}\n${projects || `  ${_("(none)")}`}`;
         if (info.busy_pages) {
             backupStatus().textContent = `\u2717 ${_n(info.busy_pages, "{n} page is being processed - wait, then import.", "{n} pages are being processed - wait, then import.")}`;
@@ -1842,8 +1885,24 @@ document.getElementById("importAllBtn")?.addEventListener("click", async () => {
             mode = "replace";
         } else if (!(await askOk(`${summary}\n\n${_("Import into this (empty) installation?")}`, { ok: _("Import") }))) return;
 
+        // sealed keys: the password is checked here (the dialog stays open on a wrong one); skipping keeps the keys
+        // of this computer. Closing the dialog cancels the import - nothing has been changed yet.
+        let secretsPassword = "";
+        if (sealed) {
+            const answer = await askPassword({
+                title: _("Password for the API keys in this backup"),
+                html: `<p>${escapeHtml(_n(sealed.keys || 0, "The backup has {n} API key, encrypted with the password chosen when it was exported.",
+                    "The backup has {n} API keys, encrypted with the password chosen when it was exported."))}</p>
+                    <p class="text-muted">${_h("Import without the keys: the keys saved on this computer stay as they are.")}</p>`,
+                ok: _("Unlock the keys and import"), skip: _("Import without the keys"),
+                check: async (password) => ((await api.system.unlockBackup(path, password)).ok ? "" : _("Wrong password - try again.")),
+            });
+            if (answer === null) return;
+            secretsPassword = answer;
+        }
+
         setBackupButtons(true);
-        const { job_id } = await api.system.importBackup({ path, mode });
+        const { job_id } = await api.system.importBackup({ path, mode, secrets_password: secretsPassword || null });
         const job = await followJob(job_id);
         if (job.state === "done") {
             const restored = restoreBrowserPrefs(job.result.browser_prefs);
@@ -2403,6 +2462,23 @@ window.addEventListener("hashchange", () => {
 });
 document.getElementById("uninstallBox")?.addEventListener("toggle", (e) => {
     if (e.target.open && !document.getElementById("storageList").children.length) loadStorage();
+});
+// "Start the uninstall": the backend opens backend/uninstall.py in its own console, waiting for this app to close
+// (POST /system/uninstall/start, --wait-pid). The list and the confirmation are there - nothing moves from here.
+document.getElementById("uninstallStartBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;                 // null after the first await
+    const ok = await askOk(_("Start the uninstall?\n\nA new window opens and waits. Then close OpenKeyTranslate: the window lists everything the app keeps on this computer, and nothing is moved before you confirm there (to the Recycle Bin). Your projects and the database are not marked. Closing that window instead cancels the uninstall."),
+        { ok: _("Open the uninstall window"), danger: true });
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+        await api.system.uninstallStart((locale() || "en").slice(0, 2));
+        notify(_("The uninstall window is open (it may be behind this one). Now close OpenKeyTranslate - the list appears there."));
+    } catch (err) {
+        notify(_("The uninstall window could not be opened: {error}", { error: err.message }));
+    } finally {
+        btn.disabled = false;
+    }
 });
 
 /* OCR debug view in the editor (js/editor-ocrdebug.js) - a browser-local preference like the spellcheck switch */

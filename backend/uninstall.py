@@ -25,12 +25,16 @@ Why a console script with a list, and careful about it:
     itself): a hidden PowerShell waits for it, then asks Windows to move the folder (Windows' own confirmation). It
     is offered only when no data that stays is inside it. From the source the code folder is never touched.
 --dry-run = only the list. --lang pl|en = the language of the texts (default: Polish on a Polish Windows).
+--wait-pid N = Settings > Storage & uninstall > "Start the uninstall": the app starts this script in a new console
+and passes its own process id; the script waits until that process has ended (the user closes the app), then goes on
+as usual - including the "still running" check, in case another copy of the app is open.
 """
 
 import ctypes
 import os
 import subprocess
 import sys
+import time
 from ctypes import wintypes
 
 APP = "OpenKeyTranslate"
@@ -65,6 +69,8 @@ TEXTS = {
         "left": "Left as it was:",
         "dry": "--dry-run: only the list, nothing was moved.",
         "enter": "Press Enter to close this window.",
+        "waiting": "Close OpenKeyTranslate now (its window). The list appears here as soon as the app is closed. "
+                   "Closing this window instead cancels the uninstall - nothing is moved.",
         "not_windows": "The uninstall script is made for Windows.",
         "size_unknown": "?",
         "approx": "at least ",
@@ -98,6 +104,8 @@ TEXTS = {
         "left": "Zostaje bez zmian:",
         "dry": "--dry-run: tylko lista, nic nie przeniesiono.",
         "enter": "Naciśnij Enter, żeby zamknąć to okno.",
+        "waiting": "Teraz zamknij OpenKeyTranslate (jego okno). Lista pojawi się tutaj, gdy tylko aplikacja się "
+                   "zamknie. Zamknięcie tego okna przerywa odinstalowanie - nic nie zostanie przeniesione.",
         "not_windows": "Skrypt odinstalowania jest dla Windows.",
         "size_unknown": "?",
         "approx": "co najmniej ",
@@ -173,6 +181,24 @@ def _desktop() -> str:
     if ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf) == 0:     # CSIDL_DESKTOPDIRECTORY
         return buf.value
     return os.path.join(os.path.expanduser("~"), "Desktop")
+
+
+def _wait_for_exit(pid: int) -> None:
+    """Block until process `pid` has ended (or does not exist). Waits in 1 s steps, so Ctrl+C still works."""
+    SYNCHRONIZE, WAIT_TIMEOUT = 0x00100000, 0x102
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+    if not handle:                           # already gone (or never there): nothing to wait for
+        return
+    try:
+        while kernel32.WaitForSingleObject(handle, 1000) == WAIT_TIMEOUT:
+            pass
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def _running() -> str | None:
@@ -326,6 +352,19 @@ def main(argv: list[str] | None = None) -> int:
         pass
     print(f"\n {t['title']}\n {'=' * len(t['title'])}\n")
     print(" " + t["intro"])
+
+    if "--wait-pid" in argv and not dry:
+        try:
+            pid = int(argv[argv.index("--wait-pid") + 1])
+        except (IndexError, ValueError):
+            pid = 0
+        if pid > 0:
+            print("\n " + t["waiting"])
+            try:
+                _wait_for_exit(pid)
+            except KeyboardInterrupt:
+                return 1
+            time.sleep(1.5)                  # the window and the server port are let go a moment after the exit
 
     where = None if dry else _running()
     if where:

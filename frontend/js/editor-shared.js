@@ -6,7 +6,7 @@
 
 import { api } from "./api.js";
 import { notify } from "./dialogs.js";
-import { _ } from "./lang.js";
+import { _, escHtml } from "./lang.js";
 
 export const params = new URLSearchParams(window.location.search);
 export const pageId = params.get("page");
@@ -35,10 +35,13 @@ export const state = {
 /** DOM references of the editor page; filled once by editor.js init() when the DOM exists. */
 export const el = {};
 
+/**
+ * Text for innerHTML AND for attribute values. Until 15.12.2026 this was the textContent -> innerHTML trick, which
+ * leaves quotes as they are: value="${escapeHtml(text)}" cut a text at its first " (the glossary suggestion
+ * „TAJNY" PLAN showed - and was saved - as „TAJNY) and let such a text add attributes of its own.
+ */
 export function escapeHtml(text) {
-    const div = document.createElement("div");
-    div.textContent = text;
-    return div.innerHTML;
+    return escHtml(text);
 }
 
 /**
@@ -88,12 +91,6 @@ export function showToast(message, ms = 1800, action = null) {
     schedule(duration);
 }
 
-/** Takes the message away at once (a "Stop" offer once the work it was about has ended). */
-export function hideToast() {
-    clearTimeout(showToast._t);
-    el.saveToast?.classList.remove("show");
-}
-
 /**
  * What went wrong with a translation, in the user's language. `info` = the backend's {kind, keys, models, retry_in}
  * (a failed retranslation: error.info from api.js; a page run: result.translation_error_info); without one, or for an
@@ -132,7 +129,7 @@ export function translationErrorText(info, fallback = "") {
 }
 
 /** Copy a text: navigator.clipboard, or the old hidden-textarea way when the browser / app window refuses it. -> copied? */
-export async function copyText(text) {
+async function copyText(text) {
     try {
         await navigator.clipboard.writeText(text);
         return true;
@@ -190,7 +187,7 @@ export function groupByChapter(pages) {
 }
 
 // Mirrors utils/chapter_labels.py chapter_sort_key: Chapter_13 < Chapter_13.5 < Chapter_14 < "Epilog".
-export function chapterSortKey(name) {
+function chapterSortKey(name) {
     const m = /^Chapter_(\d+)(?:\.(\d+))?$/.exec(name);
     if (m) return [0, parseInt(m[1], 10), m[2] ? parseFloat(`0.${m[2]}`) : 0];
     return [1, 0, 0];

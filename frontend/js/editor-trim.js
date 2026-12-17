@@ -39,10 +39,6 @@ export function initTrim(h) {
     hooks = h || {};
 }
 
-export function isTrimming() {
-    return active;
-}
-
 function scale() {
     return state.baseScale * state.zoomFactor;
 }

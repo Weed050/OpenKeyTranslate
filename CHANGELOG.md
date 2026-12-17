@@ -2,6 +2,68 @@
 
 All notable changes to OpenKeyTranslate. Versions follow `APP_VERSION` in `backend/core/config.py`.
 
+## [0.8.0] - 2026-12-17
+
+A security review (API keys, the app's local server) and a round of editor and Settings fixes. The source code now
+has automatic tests.
+
+### Changed
+- **API keys are saved encrypted for your Windows account** (Windows DPAPI). A copy of settings.json (a .bak, a
+  synced folder, a file sent along with a question) no longer holds a usable key. A key saved on another computer or
+  Windows account is never sent: its row says *cannot be read on this Windows account - paste it again*. Keys of an
+  older version are encrypted at the first start, the copies next to settings.json too.
+- **A backup holds the API keys and .env only sealed with a password** you choose. It is typed twice at export and
+  asked at import, and a wrong password changes nothing. Without *Include API keys and .env* the zip has no keys and
+  the import keeps this computer's own. Older backups with plain keys still import.
+- **The app's server answers only the app's own pages.** Before, any website open in a browser could send it requests
+  (reset the settings, start a retranslation, open a folder dialog on the screen), and a DNS rebinding trick could
+  even read its answers. The user-font address serves font files only.
+- **Translate bubble on several bubbles in a row**: each waits for its turn instead of the second being refused (the
+  server translates one request of a page at a time).
+- **Language files (Settings > Appearance)**: *Add N new texts to the file* shows only when the file has no line for
+  some texts. It used to show for texts not translated yet and then found nothing missing. A chosen language whose
+  file was deleted falls back to English instead of *no such file any more*. Edits of a file show after F5.
+- **Moving to another computer - what to check** in Settings > Backup (it was about a PC and a laptop only).
+- **backend/.env is no longer needed**: the OCR's settings are defaults in the code, and the file only overrides
+  them. The exe also no longer checks the model servers every time the OCR loads. The source version skipped that
+  check only by accident: PaddleX read the "False" in .env as a yes.
+- **The app stays responsive** while a project is imported or a project / chapter deleted, and while the health check
+  waits for a slow DNS. They used to stop every other request until they finished.
+
+### Added
+- **Back** - the first button of the editor's page toolbar. It saves the open bubble and opens the page list with
+  this page's chapter unfolded.
+- **An emptied original becomes a translator's note or Polish text.** Saving an empty original asks which. The
+  bubble is then drawn as typed, never translated or put into the correction memory, and Re-OCR keeps it. *Use raw
+  OCR* makes it a bubble with an original again.
+- **Delete file** for an interface language file (Settings > Appearance; to the Recycle Bin).
+- **Start the uninstall** in Settings > Storage & uninstall: the uninstall window opens, waits until the app is
+  closed and then shows its usual list. Nothing moves before that list is confirmed.
+- **OCR from the terminal**: `backend/scripts/ocr_cli.py` reads an image, a page or a chapter (`--page`,
+  `--chapter`). It only reads the database and writes into its own folder. The old `test_main.py` wrote into the
+  project's folder (a page's corrections lost) and logged translations into the study tables.
+- **Automatic tests** of the source code (`tests/`, ~30 s): rules of the code, security, the API, backups and
+  properties of the text and layout functions. They run on temporary data and never touch the user's files.
+
+### Fixed
+- **A backup that was unpacked, changed and zipped again imports**:
+  - Polish letters in folder names are read right after Windows *Send to > Compressed folder* or 7-Zip
+    ("Rozdział" became "Rozdzia│" and the folders no longer matched the database);
+  - a zipped folder instead of its files gets a message saying how to zip it;
+  - files saved by Notepad (with a BOM) are read;
+  - a broken settings.json or a file that is not a database is refused BEFORE the current data is moved aside.
+- **The Study results page** no longer stretches the window: hidden screen-reader texts caused a second scrollbar,
+  an empty area and a sidebar that moved up.
+- **The backup password fields**: a browser no longer offers to generate and remember a password, which is needed
+  on the other computer.
+- **Quotes in texts** (a glossary suggestion, a memory entry) no longer cut the text in an edit field.
+- **Long project / chapter names** no longer end in a dot or a space. Windows drops it from the folder name, so the
+  name no longer matched the folder.
+- **Two imports in the same second** each keep the previous data in their own folder. The second used to overwrite
+  the first's copy of the database.
+- **The exe's `--smoke-test`** no longer crashes after all its checks passed.
+- Code that nothing used is removed (three OCR settings with no effect among it).
+
 ## [0.7.3] - 2026-12-04
 
 Polish after a tester's first run.

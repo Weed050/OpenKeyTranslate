@@ -203,11 +203,6 @@ def warm_up_embedder_async() -> threading.Thread:
     return t
 
 
-def warm_up_embedder():
-    """Force-load the embedding model now (see _get_embedder) instead of lazily on the first correction save - called once at app startup so the ~5s first-load cost (model cache validation against huggingface.co) happens in the background before the user ever clicks Save."""
-    _get_embedder()
-
-
 @lru_cache(maxsize=8192)
 def memory_text(text: str) -> str:
     """
@@ -410,17 +405,6 @@ def find_top_matches(
         seen_finals.add(final_key)
         results.append((correction, sim))
     return results
-
-
-def find_best_match(
-        source_text: str,
-        project_id: int,
-        db: Session,
-        threshold: float | None = None,
-) -> tuple[Correction, float] | None:
-    """Single-match convenience wrapper around find_top_matches() (top_k=1)."""
-    matches = find_top_matches(source_text, project_id, db, threshold=threshold, top_k=1)
-    return matches[0] if matches else None
 
 
 def save_correction(

@@ -47,7 +47,7 @@ export function isLettering() {
  * load: the page must be processed and every bubble that is not skipped must be reviewed (accepted or edited) -
  * Lettering places the final text, so an unreviewed bubble would be typeset with a draft (or with nothing).
  */
-export function letteringBlocker() {
+function letteringBlocker() {
     if (document.getElementById("editorLayout")?.classList.contains("hidden")) return { message: _("This page is not processed yet.") };
     const open = state.bubbles.filter((b) => !b.skip && !hooks.status(b));
     if (!open.length) return null;
@@ -149,7 +149,7 @@ async function loadLayout() {
 
 /* ------------------------------------------------------------------ mode bar under the image */
 
-export function exportOptions() {
+function exportOptions() {
     try {
         return { content: "translated", format: "png", quality: 92, ...JSON.parse(localStorage.getItem(EXPORT_KEY) || "{}") };
     } catch {
@@ -157,7 +157,7 @@ export function exportOptions() {
     }
 }
 
-export function renderModeBar() {
+function renderModeBar() {
     const bar = document.getElementById("modeBar");
     if (!bar) return;
     const opts = exportOptions();
@@ -451,7 +451,7 @@ async function styleToPage(b) {
     hooks.rerender();
 }
 
-export async function patchLayout(bubbleId, changes) {
+async function patchLayout(bubbleId, changes) {
     try {
         const r = await api.pages.setLayout(pageId, bubbleId, changes);
         const bubble = state.bubbles.find((b) => b.bubble_id === bubbleId);

@@ -11,7 +11,8 @@ GitHub Pages). This script:
      settings.json;
   2. builds into a temporary folder;
   3. scans every generated file for API-key patterns AND for the real key values from settings.json / .env (so a
-     key of an unknown format is caught too) and STOPS without touching docs/ if anything is found;
+     key of an unknown format is caught too; encrypted keys are decrypted for the search) and STOPS without touching
+     docs/ if anything is found;
   4. only then copies the result into docs/ (hand-written files such as docs/ARCHITECTURE_API.md are kept).
 
 Usage (from backend/):
@@ -31,7 +32,7 @@ import tempfile
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_DIR = os.path.dirname(BACKEND_DIR)
 DOCS_DIR = os.path.join(PROJECT_DIR, "docs")
-DEFAULT_MODULES = ["main", "launcher", "app_window", "uninstall", "test_main", "core", "models", "routers", "services",
+DEFAULT_MODULES = ["main", "launcher", "app_window", "uninstall", "core", "models", "routers", "services",
                    "utils"]
 
 # Same patterns as .githooks/pre-commit
@@ -59,16 +60,25 @@ def _settings_candidates() -> list[str]:
 
 
 def _real_secret_values() -> list[str]:
-    """API keys from settings.json and secret-looking entries of backend/.env - only to search for them, never printed."""
+    """
+    API keys from settings.json and secret-looking entries of backend/.env - only to search for them, never printed.
+    A key stored encrypted (core/secret_store.py, since 15.12.2026) is searched for both as stored and decrypted.
+    """
+    if BACKEND_DIR not in sys.path:
+        sys.path.insert(0, BACKEND_DIR)
+    from core.secret_store import reveal          # stdlib + ctypes only: does not load the app's settings
     values = []
     for settings_path in _settings_candidates():
         try:
             with open(settings_path, encoding="utf-8") as f:
                 data = json.load(f)
             for provider in (data.get("providers") or {}).values():
-                values += [k.get("api_key", "") for k in provider.get("keys", [])]
-                values.append(provider.get("api_key", ""))
-        except (OSError, json.JSONDecodeError):
+                for stored in [k.get("api_key", "") for k in provider.get("keys", [])] + [provider.get("api_key", "")]:
+                    values.append(stored)
+                    plain = reveal(stored) if isinstance(stored, str) else None
+                    if plain and plain != stored:
+                        values.append(plain)
+        except (OSError, json.JSONDecodeError, AttributeError):
             pass
     env_path = os.path.join(BACKEND_DIR, ".env")
     if os.path.exists(env_path):
@@ -108,6 +118,15 @@ def main() -> int:
                 print("   ", h)
             return 1
         shutil.copytree(out, DOCS_DIR, dirs_exist_ok=True)
+        if not sys.argv[1:]:
+            # a full build: pages of modules that no longer exist (test_main.html after the move to scripts/) would
+            # stay public and linked from nowhere - only .html, so ARCHITECTURE_API.md and other own files stay
+            for root, _dirs, files in os.walk(DOCS_DIR):
+                for name in files:
+                    path = os.path.join(root, name)
+                    if name.endswith(".html") and not os.path.exists(os.path.join(out, os.path.relpath(path, DOCS_DIR))):
+                        os.remove(path)
+                        print(f"[DOCS] removed stale page {os.path.relpath(path, DOCS_DIR)}")
     print(f"[DOCS] OK - no secrets found, written to {DOCS_DIR}")
     return 0
 

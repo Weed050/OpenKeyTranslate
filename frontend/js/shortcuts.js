@@ -34,7 +34,7 @@ export const SCOPES = {
 };
 
 /** Can actions of scope a and scope b fire on the same key press? */
-export function scopeOverlap(a, b) {
+function scopeOverlap(a, b) {
     if (a === b || a === "global" || b === "global") return true;
     if (a === "editor" || b === "editor") return true;      // editor = translate + lettering
     return false;                                            // translate vs lettering: never at the same time
@@ -62,7 +62,7 @@ export const ACTIONS = [
 ];
 
 /** Keys that are never bindable: the browser / OS keeps them, or the app uses them fixed (Escape = cancel). */
-export const RESERVED = [
+const RESERVED = [
     "Ctrl+W", "Ctrl+T", "Ctrl+N", "Ctrl+Shift+N", "Ctrl+Shift+T", "Ctrl+Shift+W", "Ctrl+Tab", "Ctrl+Shift+Tab",
     "Ctrl+R", "Ctrl+Shift+R", "F5", "F11", "F12", "Ctrl+Shift+I", "Ctrl+Shift+J", "Ctrl+F", "Ctrl+P", "Ctrl+L",
     "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Y", "Ctrl+A", "Ctrl+Shift+Z", "Alt+ArrowLeft", "Alt+ArrowRight",
@@ -104,12 +104,12 @@ export function normalizeCombo(combo) {
     return out.join("+");
 }
 
-export function hasCommandModifier(combo) {
+function hasCommandModifier(combo) {
     const parts = normalizeCombo(combo).split("+");
     return parts.length > 1 && (parts.includes("Ctrl") || parts.includes("Alt"));
 }
 
-export function isReserved(combo) {
+function isReserved(combo) {
     const c = normalizeCombo(combo);
     return RESERVED.some((r) => normalizeCombo(r) === c);
 }
@@ -120,7 +120,7 @@ export function formatCombo(combo) {
     return normalizeCombo(combo).split("+").map((p) => names[p] || p).join(" + ");
 }
 
-export function actionById(id) {
+function actionById(id) {
     return ACTIONS.find((a) => a.id === id) || null;
 }
 
@@ -152,19 +152,6 @@ export function saveOverrides(overrides, store = storage()) {
 export function currentBindings(overrides = loadOverrides()) {
     const out = {};
     for (const a of ACTIONS) out[a.id] = normalizeCombo(Object.prototype.hasOwnProperty.call(overrides, a.id) ? overrides[a.id] : a.keys);
-    return out;
-}
-
-/** Every pair of actions that would fire on the same key press: [{a, b, combo}]. */
-export function findConflicts(bindings = currentBindings()) {
-    const out = [];
-    for (let i = 0; i < ACTIONS.length; i++) {
-        for (let j = i + 1; j < ACTIONS.length; j++) {
-            const a = ACTIONS[i], b = ACTIONS[j];
-            const ca = bindings[a.id], cb = bindings[b.id];
-            if (ca && ca === cb && scopeOverlap(a.scope, b.scope)) out.push({ a: a.id, b: b.id, combo: ca });
-        }
-    }
     return out;
 }
 

@@ -129,6 +129,18 @@ export async function showPagePicker() {
         history.replaceState(null, "", url);
         exportTranslatedPages();
     }
+    // "Back" in the editor (editor.js goToPageList): the chapter of the page the user came from, open and in view
+    if (url.searchParams.has("chapter")) {
+        const want = url.searchParams.get("chapter");
+        url.searchParams.delete("chapter");
+        history.replaceState(null, "", url);
+        const card = [...el.pagePickerBody.querySelectorAll("details.page-picker-chapter")]
+            .find((d) => String(d.pages?.[0]?.chapter_id) === want);
+        if (card) {
+            card.open = true;                       // the toggle event builds its page tiles
+            setTimeout(() => card.scrollIntoView({ block: "start" }), 50);
+        }
+    }
 }
 
 /* ------------------------------ one chapter card ------------------------------ */

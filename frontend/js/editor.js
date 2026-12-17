@@ -214,6 +214,7 @@ async function init() {
     undoCleanBtn.addEventListener("mouseleave", () => { if (!document.getElementById("cleanupMenu")) markCleanup(null); });
     document.getElementById("orderSelect").addEventListener("change", applyAutoOrder);
     el.imageCanvas.addEventListener("mousedown", onDrawStart);
+    document.getElementById("backToListBtn").addEventListener("click", goToPageList);
     document.getElementById("prevPageBtn").addEventListener("click", () => goToAdjacentPage(-1));
     document.getElementById("nextPageBtn").addEventListener("click", () => goToAdjacentPage(1));
     document.getElementById("nextToReviewBtn").addEventListener("click", goToNextToReview);
@@ -1140,6 +1141,14 @@ async function loadChapterNav() {
  
     const current = pages.find((p) => String(p.page_id) === String(pageId));
     if (current) el.pageLabel.textContent = `${current.chapter} / ${current.file_name}`;
+    state.chapterId = current?.chapter_id ?? null;    // "Back" opens this chapter (goToPageList)
+}
+
+/** "Back" in the toolbar: the chapters + pages of the project with this page's chapter open (pagepicker.js). */
+async function goToPageList() {
+    if (state.selectedIndex !== null && !(await saveCurrentBubble())) return;
+    const chapter = state.chapterId != null ? `&chapter=${encodeURIComponent(state.chapterId)}` : "";
+    window.location.href = `editor.html?project=${state.projectId}${chapter}`;
 }
  
 /* -------------------------------- image -------------------------------- */
@@ -1969,10 +1978,46 @@ async function afterSourceChange(id, choice) {
     }
 }
 
+/**
+ * The original text was emptied: the bubble can become the user's own text - a translator's note or the Polish text
+ * of that lettering (asked 15.12.2026: a note over an OCR bubble meant Delete + Add bubble + paste). -> "note" /
+ * "target", or null. Same names as Add bubble's typed choice (askTypedBubble).
+ */
+async function askOwnTextKind() {
+    const { choice } = await choose({
+        title: _("No original text"),
+        html: `<p>${_h("Without the original text there is nothing to translate. The bubble can stay as your own text instead: drawn as you type it in Translated text, not translated and not stored in the memory. Its original letters are still erased.")}</p>
+               <dl class="typed-kinds">
+                   <dt>${_h("Translator's note")}</dt><dd>${_h("your own addition that the original does not have.")}</dd>
+                   <dt>${_h("Polish text")}</dt><dd>${_h("you write the Polish text of this lettering yourself.")}</dd>
+               </dl>
+               <p class="text-muted" style="font-size:12px;">${_h("To remove the bubble use Delete; to leave the original on the page, Skip.")}</p>`,
+        buttons: [
+            { id: "cancel", label: _("Cancel"), left: true },
+            { id: "target", label: _("Polish text") },
+            { id: "note", label: _("Translator's note"), primary: true },
+        ],
+    });
+    return choice === "note" || choice === "target" ? choice : null;
+}
+
 async function saveSourceText(newText) {
     const bubble = state.bubbles[state.selectedIndex];
     const text = (newText || "").trim();
-    if (!text) { notify(_("Source text can't be empty (use Skip or Delete instead).")); return; }
+    if (!text) {
+        const kind = await askOwnTextKind();
+        if (!kind) return;
+        try {
+            const result = await api.pages.patchBubble(pageId, bubble.bubble_id, { own_text: true, own_kind: kind });
+            replaceCurrentBubble(result.bubble);
+            if (result.reinpainted) refreshPageImage();
+            showToast(_("Now your own text - type it in Translated text and press Save"), 5000);
+            document.getElementById("translationInput")?.focus();
+        } catch (e) {
+            notify(_("Couldn't save source text: {error}", { error: e.message }));
+        }
+        return;
+    }
     if (text === bubble.text) { renderBubbleDetail(); return; }
     const before = bubble.text;
     try {
@@ -2787,35 +2832,54 @@ async function retranslateBubbleIds(ids) {
                      : _("Parts translated"), failed ? 5000 : 1800);
 }
 
+// The backend translates one thing per page at a time (a second request got 409 "a translation of this page is
+// running"): Retranslate bubble pressed on another bubble meanwhile waits here for its turn instead of failing.
+let bubbleQueue = Promise.resolve();
+
 async function retranslateCurrentBubble(silent = false) {
     const bubble = state.bubbles[state.selectedIndex];
+    if (!bubble || state.translating.has(bubble.bubble_id)) return;
     const edited = (bubble.translation || "") !== (bubble.ai_translation || "");
     if (!silent && edited && !(await askOk(_("This translation was edited. Retranslate and overwrite it?"), { ok: _("Retranslate bubble") }))) return;
-    ownRuns += 1;
-    state.translating.add(bubble.bubble_id);
+    const id = bubble.bubble_id;
+    state.translating.add(id);                       // shown as "Translating..." while it waits for its turn too
     renderBubbleList();
     renderBubbleDetail();
+    const turn = bubbleQueue.then(() => retranslateBubbleNow(id));
+    bubbleQueue = turn.catch(() => {});
+    return turn;
+}
+
+async function retranslateBubbleNow(id) {
+    const live = () => state.bubbles.find((b) => b.bubble_id === id);
+    const redraw = () => {
+        renderBubbleList();
+        if (state.bubbles[state.selectedIndex]?.bubble_id === id) renderBubbleDetail();
+    };
+    if (!live()) { state.translating.delete(id); redraw(); return; }   // deleted / merged while it waited
+    ownRuns += 1;
     lockTools("bubble");
     // a slow server: the bar above the page with the wait and Stop (the backend tracks it like a page translation)
     const stop = watchRun(pageId, (p) => { if (p && (p.elapsed >= 3 || p.cancel)) showRunBar(p, "bubble"); });
     try {
-        const result = await api.pages.retranslateBubble(pageId, bubble.bubble_id);
+        const result = await api.pages.retranslateBubble(pageId, id);
         stop();
         if (runBarState() === "run") hideRunBar();
-        bubble.translation = result.translation;
-        bubble.ai_translation = result.ai_translation;
-        state.translating.delete(bubble.bubble_id);
-        sourceChanged.delete(bubble.bubble_id);
-        renderBubbleList();
-        renderBubbleDetail();
+        const bubble = live();                       // the list may have been reloaded meanwhile: the current object
+        if (bubble) {
+            bubble.translation = result.translation;
+            bubble.ai_translation = result.ai_translation;
+        }
+        state.translating.delete(id);
+        sourceChanged.delete(id);
+        redraw();
         showToast(_("Bubble retranslated"));
     } catch (e) {
         stop();
         if (runBarState() === "run") hideRunBar();
-        state.translating.delete(bubble.bubble_id);   // the old text comes back
-        renderBubbleList();
-        renderBubbleDetail();
-        reportTranslationError(e, { bubbleId: bubble.bubble_id });
+        state.translating.delete(id);                // the old text comes back
+        redraw();
+        reportTranslationError(e, { bubbleId: id });
     } finally {
         stop();
         unlockTools();

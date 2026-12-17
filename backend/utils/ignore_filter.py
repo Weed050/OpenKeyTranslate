@@ -85,11 +85,6 @@ def split_ignored_bubbles(bubbles: list[dict], compiled: list[re.Pattern] | None
     return kept, ignored
 
 
-def filter_ignored_bubbles(bubbles: list[dict], compiled: list[re.Pattern] | None = None) -> list[dict]:
-    """The bubbles that do NOT match an ignore pattern (the old behaviour: the others are dropped)."""
-    return split_ignored_bubbles(bubbles, compiled)[0]
-
-
 def put_back_ignored(bubbles: list[dict], ignored: list[dict], box_key: str = "box_coords") -> list[dict]:
     """
     The bubbles set aside by split_ignored_bubbles back in the list, at their height on the page (top to bottom). An id

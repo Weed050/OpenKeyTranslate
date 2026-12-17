@@ -15,7 +15,8 @@ import { renderSidebar } from "./nav.js";
 import { diffHtml } from "./diff.js";
  
 import { askOk, notify } from "./dialogs.js";
-import { ready, _, _n, _h, locale } from "./lang.js";
+// escHtml escapes quotes too: escapeHtml(...) also goes into value="..." / title="..." (js/editor-shared.js)
+import { ready, _, _n, _h, locale, escHtml as escapeHtml } from "./lang.js";
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
  
@@ -412,13 +413,7 @@ function formatDate(iso) {
     if (!iso) return _("unknown date");
     return new Date(iso).toLocaleString(locale());
 }
- 
-function escapeHtml(text) {
-    const div = document.createElement("div");
-    div.textContent = text;
-    return div.innerHTML;
-}
- 
+
 document.getElementById("memorySearchInput")?.addEventListener("input", () => { shownCount = CHUNK; renderList(); });
 
 /* column headers: first click = the natural direction, second click = reversed (the old sort dropdown is gone -

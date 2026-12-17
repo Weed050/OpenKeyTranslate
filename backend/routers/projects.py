@@ -252,8 +252,9 @@ async def select_folder(db: Session = Depends(get_db)):
                    for s in suggest_project_names(folder_path, is_chapter)]
     return {"path": folder_path, "chapters": len(chapters), "is_chapter": is_chapter, "suggestions": suggestions}
 
+# plain def (not async): copying a whole series takes seconds to minutes - in a worker thread the other requests go on
 @router.post("/import")
-async def import_folder(data: dict, db: Session = Depends(get_db)):
+def import_folder(data: dict, db: Session = Depends(get_db)):
     """
     Import a folder from the local filesystem to create a new project.
 
@@ -305,8 +306,9 @@ async def import_folder(data: dict, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# plain def (not async): deleting the folder of a big project takes seconds - in a worker thread, not on the server loop
 @router.delete("/{project_id}")
-async def delete_project(project_id: int, db: Session = Depends(get_db)):
+def delete_project(project_id: int, db: Session = Depends(get_db)):
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -378,8 +380,9 @@ def rescan_project(project_id: int, db: Session = Depends(get_db)):
     return {"message": f"Rescan done: {changed} change(s), {len(report['warnings'])} warning(s).", **report}
 
 
+# plain def (not async): the same as delete_project
 @router.delete("/chapters/{chapter_id}")
-async def delete_chapter(chapter_id: int, db: Session = Depends(get_db)):
+def delete_chapter(chapter_id: int, db: Session = Depends(get_db)):
     """Delete one chapter: DB rows + its raw/ and processed/ folders. (Bulk variant: routers/chapters.py.)"""
     chapter = db.query(Chapter).filter(Chapter.id == chapter_id).first()
     if not chapter:

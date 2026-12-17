@@ -25,7 +25,6 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from utils.log_once import print_once
 
 
 @dataclass
@@ -239,15 +238,3 @@ def neck_ratio(it: Interior, box_a, box_b, text_boxes=()) -> float | None:
             hi = mid
     return lo / min(ra, rb)
 
-
-def detect_bubble_interior(image_bgr, seed_point, ocr_bbox, dark_thresh=180, border_dilate=2, max_growth=None):
-    """
-    Backward-compatible entry point used by typesetting: returns (hull mask, bbox) or (None, None).
-    The rejection reason is printed, as the old per-module copy did.
-    """
-    why: list = []
-    it = find_interior(image_bgr, seed_point, ocr_bbox, dark_thresh, border_dilate, max_growth, why=why)
-    if it is None:
-        print_once(f"[BUBBLE GUARD] {why[0] if why else 'rejected'} - falling back to the OCR bounding box.")
-        return None, None
-    return it.hull, it.bbox

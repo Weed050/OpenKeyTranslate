@@ -84,7 +84,7 @@ function stepFraction(p) {
 }
 
 /** 0..100 for the whole run. */
-export function overallPercent(p) {
+function overallPercent(p) {
     const steps = p.steps || Object.keys(WEIGHT);
     const total = steps.reduce((sum, s) => sum + (WEIGHT[s] || 5), 0);
     let before = 0;

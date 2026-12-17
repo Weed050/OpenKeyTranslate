@@ -1373,7 +1373,7 @@ def inpaint(image: np.ndarray, mask: np.ndarray, flats: list | None = None) -> n
 
 
 def erase_text_from_image(image_original, grouped_lines, to_original_coords, bubbles=None, use_interior=False):
-    """Signature-compatible with the old helper (test_main.py): erase the given text lines."""
+    """Signature-compatible with the old helper (scripts/ocr_cli.py uses it): erase the given text lines."""
     boxes = [to_original_coords(line["box"]) for line in grouped_lines]
     mask, _, flats = build_erase_mask(image_original, boxes, bubbles, use_interior)
     return inpaint(image_original, mask, flats)

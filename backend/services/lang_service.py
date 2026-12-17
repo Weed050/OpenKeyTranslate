@@ -138,6 +138,9 @@ def list_languages() -> dict:
                 entry["locale"] = str(data["locale"])
             own = _clean(data["strings"])
             entry["user_translated"] = len(keys & set(own))
+            # texts of the app the file has no line for at all (fill_missing adds them) - NOT the empty values the
+            # user has yet to translate: "Add missing texts" offered for those only answered "Nothing was missing"
+            entry["user_missing"] = len(keys - set(data["strings"]))
             entry["_strings"].update(own)
         except LangError as e:
             entry["error"] = str(e)
@@ -239,6 +242,30 @@ def fill_missing(code: str) -> dict:
         bak.write(src.read())
     _write(path, data)
     return {"path": path, "added": len(missing)}
+
+
+def delete(code: str) -> dict:
+    """
+    Settings > Language > Delete file: the user's <code>.json (and the <code>.json.bak of Add missing texts) go to the
+    Windows Recycle Bin - a translation is hours of work, so never deleted for good. A built-in language stays (only
+    the user's fixes on top of it go). Elsewhere than Windows the file is renamed to <code>.json.deleted.
+    """
+    _check_code(code)
+    path = _files(user_dir()).get(code)
+    if not path:
+        raise LangError(f"There is no file {code}.json of yours in {user_dir()}.")
+    paths = [p for p in (path, path + ".bak") if os.path.isfile(p)]
+    if os.name == "nt":
+        import ctypes
+        from uninstall import recycle            # the uninstaller's Recycle Bin move (SHFileOperation, undo-able)
+        ctypes.windll.ole32.CoInitialize(None)
+        code_, aborted = recycle(paths)
+        if code_ != 0 or aborted or os.path.exists(path):
+            raise LangError(f"{code}.json could not be moved to the Recycle Bin (Windows code {code_:#x}) - "
+                            f"close it in other programs and try again.")
+    else:
+        os.replace(path, path + ".deleted")
+    return {"deleted": os.path.basename(path), "recycled": os.name == "nt"}
 
 
 def open_folder_path() -> str:

@@ -379,6 +379,10 @@ def collect() -> tuple[dict, list[str]]:
 
 
 def main() -> int:
+    # A Polish Windows console is cp1250: printing a text with "→" crashed the report half-way (UnicodeEncodeError).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="change nothing; exit 1 when something is out of date")
     ap.add_argument("--file", action="append", default=[], help="also check this language file")

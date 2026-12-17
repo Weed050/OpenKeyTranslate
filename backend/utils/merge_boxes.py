@@ -1,5 +1,5 @@
 
-# merge_boxes.py
+# backend/utils/merge_boxes.py
 
 """
 Provides space aware grouping and clustering utilities for OCR text items.
@@ -79,10 +79,6 @@ def same_line(a, b, y_tol=None):
     if y_tol is None:
         y_tol = max(5.0, 0.3 * min(a["h"], b["h"]))
     return abs(a["cy"] - b["cy"]) <= y_tol
-
-
-def join_gap(a, b):
-    return max(0.0, b["x1"] - a["x2"])
 
 
 # --- VERTICAL STREAMS DETECTION ---

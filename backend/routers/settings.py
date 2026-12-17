@@ -1,36 +1,24 @@
 
 # backend/routers/settings.py
 
+"""
+API Router - right now used for managing application settings and data migration.
+
+Provides endpoints to fetch, update, and handle the logic for moving
+the application root directory and its associated files.
+"""
+
 from fastapi import APIRouter, HTTPException
 import os
 import re
 import shutil
 from models.schemas import SettingsSchema
+from core import secret_store
+from utils.paths import is_inside, same_path      # 'C:/x/y' (Tk dialog) = 'C:\\x\\y' (APPDATA)
 from core.config import (APP_ROOT_DIR, load_settings, save_settings, get_default_app_root, APP_VERSION, DATABASE_PATH,
                          SETTINGS_FILE)
 
-"""
-API Router - right now used for managing application settings and data migration.
-
-Provides endpoints to fetch, update, and handle the logic for moving 
-the application root directory and its associated files.
-"""
-
 router = APIRouter(prefix="/settings", tags=["Settings"])
-
-def _norm(path: str) -> str:
-    return os.path.normcase(os.path.abspath(path))
-
-
-def _same_path(a: str, b: str) -> bool:
-    """'C:/x/y' (Tk dialog) and 'C:\\x\\y' (APPDATA) are the same folder - plain string compare said 'different'."""
-    return _norm(a) == _norm(b)
-
-
-def _is_inside(child: str, parent: str) -> bool:
-    c, p = _norm(child), _norm(parent)
-    return c == p or c.startswith(p.rstrip(os.sep) + os.sep)
-
 
 def get_dir_size_mb(path):
     """Calculate the total size of a directory in Megabytes (MB)."""
@@ -45,12 +33,18 @@ async def get_settings():
     """Retrieve the current application settings."""
     data = load_settings()
 
-    # API keys never leave the backend: with CORS open to any origin (see main.py) this endpoint would
-    # otherwise hand them to any web page the browser opens. Only the last 4 chars are shown.
+    # API keys never leave the backend - not even to the app's own pages: a page that got around CORS and
+    # core/local_guard.py (or a bug of ours) must not find them here. Only the last 4 chars of the decrypted key are
+    # shown (the stored value is encrypted - core/secret_store.py); a key encrypted for another Windows account is
+    # bullets only + "unreadable".
     for provider_cfg in data.get("providers", {}).values():
         for key_entry in provider_cfg.get("keys", []):
             if key_entry.get("api_key"):
-                key_entry["api_key"] = "\u2022\u2022\u2022\u2022" + key_entry["api_key"][-4:]
+                plain = secret_store.reveal(key_entry["api_key"])
+                key_entry["api_key"] = _mask(plain) if plain else MASK_ONLY
+                if plain is None:
+                    key_entry["unreadable"] = True
+    data["key_storage"] = "dpapi" if secret_store.available() else "plain"
 
     # Explicitly default the migration flag to False for the UI
     data["migrate_data"] = False
@@ -84,10 +78,10 @@ async def update_settings(new_settings: SettingsSchema):
     migration_msg = "Settings saved successfully."
 
     # Handle data migration if requested and path has changed
-    if new_settings.migrate_data and not _same_path(old_path, new_path):
+    if new_settings.migrate_data and not same_path(old_path, new_path):
         if not os.path.exists(old_path):
             raise HTTPException(status_code=404, detail="Source directory doesn't exist.")
-        if _is_inside(new_path, old_path) or _is_inside(old_path, new_path):
+        if is_inside(new_path, old_path) or is_inside(old_path, new_path):
             raise HTTPException(status_code=400, detail="New folder can't be inside the current workspace (or contain it).")
         target_existed = os.path.exists(new_path)
 
@@ -207,16 +201,22 @@ async def update_ignore_patterns(payload: dict):
 
     return {"message": f"Saved {len(patterns)} pattern(s). Applies to pages processed from now on (Re-OCR for existing pages).", "count": len(patterns)}
 
+MASK_ONLY = "\u2022" * 4
+"""What a saved key that cannot be decrypted here looks like: bullets only. Sent back untouched it keeps the stored
+value (maybe readable again under the right Windows account); a pasted key replaces it."""
+
+
 def _mask(key: str) -> str:
-    return "\u2022\u2022\u2022\u2022" + key[-4:] if key else ""
+    return MASK_ONLY + key[-4:] if key else ""
 
 
 def _masked_pool() -> list[dict]:
     """The key pool in order of use for the Settings page - keys masked, plus why a key cannot be used."""
     from services.providers import pool_entries, unusable_reason
-    return [{"provider": e["provider"], "label": e["label"], "api_key": _mask(e["api_key"]), "model": e["own_model"],
-             "base_url": e["base_url"] if e["provider"] == "openai_compat" else "", "enabled": e["enabled"],
-             "problem": unusable_reason(e)}
+    return [{"provider": e["provider"], "label": e["label"],
+             "api_key": MASK_ONLY if e["unreadable"] else _mask(e["api_key"]), "unreadable": e["unreadable"],
+             "model": e["own_model"], "base_url": e["base_url"] if e["provider"] == "openai_compat" else "",
+             "enabled": e["enabled"], "problem": unusable_reason(e)}
             for e in pool_entries(include_disabled=True)]
 
 
@@ -229,13 +229,15 @@ async def update_translation_settings(payload: dict):
     pool is rebuilt on the next translation.
 
     payload["pool"] = the keys IN ORDER OF USE: {provider, label, api_key, model, base_url, enabled, from_provider,
-    from_label}. Stored back under providers.<name>.keys (where the secrets always lived) + key_order, and
-    active_provider becomes "pool".
+    from_label}. Stored back under providers.<name>.keys (where the secrets always lived; a pasted key is encrypted
+    by save_settings - core/secret_store.py) + key_order, and active_provider becomes "pool".
 
     A key sent back masked ("\u2022\u2022\u2022\u20221234", exactly what GET /settings/ returned) keeps the stored secret of
     from_provider / from_label - but ONLY while the key stays with the same provider and (OpenAI-compatible) the same
-    server address. With CORS open to any origin (main.py), a web page could otherwise post a new base URL for a stored
-    key and receive that key with the next translation; a moved key has to be pasted again. Response never has keys.
+    server address. Otherwise whoever can post here (a page that got around CORS / core/local_guard.py) could set a new
+    base URL for a stored key and receive that key with the next translation; a moved key has to be pasted again.
+    For the same reason an encrypted value ("dpapi1:...", as in settings.json) is refused (400): the backend would
+    decrypt it for the sender. Response never has keys.
     """
     from services.providers import reset_provider, PROVIDER_NAMES
 
@@ -290,6 +292,11 @@ async def update_translation_settings(payload: dict):
             if base:
                 entry["base_url"] = base
             value = str(k.get("api_key") or "").strip()
+            if secret_store.is_protected(value):
+                # only save_settings writes encrypted values: one sent in would be decrypted here and sent to whatever
+                # provider / server address came with it - a copy of settings.json + one request = the key in plain text
+                raise HTTPException(status_code=400, detail=f"Key '{label}': paste the API key itself, not an encrypted "
+                                                            f"value from a settings file.")
             if value.startswith("\u2022"):                     # untouched masked value -> keep the stored secret ...
                 origin = (str(k.get("from_provider") or name), str(k.get("from_label") or label))
                 secret, sent_to = stored_all.get(origin, ("", ""))

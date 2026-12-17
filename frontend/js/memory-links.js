@@ -15,7 +15,7 @@ export function memoryEntryUrl(projectId, correctionId) {
     return `memory.html?project=${encodeURIComponent(projectId)}&correction=${encodeURIComponent(correctionId)}`;
 }
 
-export function memoryReplaceUrl(projectId, find, replace, mode = "prefix") {
+function memoryReplaceUrl(projectId, find, replace, mode = "prefix") {
     return `memory.html?project=${encodeURIComponent(projectId)}&find=${encodeURIComponent(find)}`
         + `&replace=${encodeURIComponent(replace)}&mode=${mode}`;
 }

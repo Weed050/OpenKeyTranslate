@@ -139,7 +139,7 @@ class Backend:
 
 def _smoke(backend: Backend) -> list[str]:
     """Every check the build needs to trust the package: the API, the database, the pages, the bundled changelog,
-    the memory model. -> names of the failed checks."""
+    the memory model, the API key storage, the OCR model. -> names of the failed checks."""
     if not backend.wait_ready():
         return [f"the API did not start ({backend.why_not_ready()})"]
     base = f"http://{HOST}:{backend.port}"
@@ -171,6 +171,21 @@ def _smoke(backend: Backend) -> list[str]:
           flush=True)
     if not emb.get("ok"):
         failed.append("memory model")
+    # the API keys (core/secret_store.py): Windows DPAPI through ctypes and the password sealing of a backup
+    # (`cryptography`) - a package without either would show only when a key is saved or a backup with keys is made
+    try:
+        from core import secret_store
+        probe = {"smoke": "zażółć"}
+        ok = secret_store.unseal(secret_store.seal(probe, "smoke-test-password", n=2 ** 10), "smoke-test-password") == probe
+        stored = secret_store.protect("smoke-test-key")
+        ok = ok and secret_store.reveal(stored) == "smoke-test-key"
+        why = ("DPAPI" if secret_store.is_protected(stored) else
+               "DPAPI refused here - keys stay plain text" if secret_store.available() else "no DPAPI - keys stay plain text")
+    except Exception as e:  # noqa: BLE001 - any failure here is the package's
+        ok, why = False, f"{type(e).__name__}: {e}"
+    print(f"[SMOKE] {'ok  ' if ok else 'FAIL'} API key storage ({why})", flush=True)
+    if not ok:
+        failed.append("API key storage")
     # the OCR model loads in the background since 2026-11-22 (before, the API started only after it had loaded, so
     # "the API started" proved it): wait for its load to end (downloads it on a fresh machine)
     ocr_state, end = {}, time.monotonic() + 900

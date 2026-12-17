@@ -12,13 +12,6 @@ from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 
-class OcrText(BaseModel):
-    """Schema representing a single block of text extracted via OCR."""
-
-    text:str
-    confidence: float
-    box: List[List[float]] # Coordinates representing the bounding box polygon
-
 class ProjectSchema(BaseModel):
     """Schema for serialization and representation of Project entity data."""
 
@@ -30,14 +23,6 @@ class ProjectSchema(BaseModel):
 
     class Config:
         from_attributes = True
-
-class UploadResponse(BaseModel):
-    """Standardized API response structure for file upload and processing endpoints."""
-
-    message: str
-    id: Optional[int] = None
-    filename: Optional[str] = ""
-    extracted_texts: List[OcrText] = []
 
 class SettingsSchema(BaseModel):
     """Schema for validating configuration payloads and migration flags."""

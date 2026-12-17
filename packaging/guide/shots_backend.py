@@ -12,7 +12,8 @@ internet:
     (--lama, read only) into the throw-away data folder - nothing is downloaded.
 make_screens.py sets APPDATA / LOCALAPPDATA to a temporary folder BEFORE this starts, so settings.json, the database,
 the projects, the logs and the model copy land there (core/config.py: the settings file and the app data folder
-default to %APPDATA%\\OpenKeyTranslate). The OCR and memory models are read from the usual caches.
+default to %APPDATA%\\OpenKeyTranslate); the .env a backup with the API keys reads and an import writes back is put
+there too (OKT_ENV_FILE). The OCR and memory models are read from the usual caches.
 
 Usage: python shots_backend.py --port 8790 --comic <series folder> [--lama <big-lama.pt>]
 """
@@ -133,6 +134,9 @@ def main() -> None:
     for var in ("APPDATA", "LOCALAPPDATA"):         # never the user's settings / data / window profile
         if not os.path.normcase(os.path.abspath(os.environ.get(var) or "")).startswith(temp + os.sep):
             sys.exit(f"shots_backend.py runs only from make_screens.py ({var} must be a temporary folder)")
+    # Settings > Backup with the API keys ticked reads .env into the zip and an import writes it back: the throw-away
+    # folder's, never backend/.env (services/backup_service.py looks there unless OKT_ENV_FILE says otherwise)
+    os.environ["OKT_ENV_FILE"] = os.path.join(os.environ["APPDATA"], "OpenKeyTranslate", ".env")
     install(args)
     import uvicorn
     from main import app

@@ -23,6 +23,10 @@ device='gpu' in the source (and a machine without a GPU crashed on import). Now:
                    (portable, included by "Export all data").
 
 apply_env() MUST run before `import paddle` / `import paddleocr`; services/ocr_pipeline.py calls it first.
+
+backend/.env (python-dotenv, main.py) is no longer needed for the OCR: what it held (FLAGS_use_mkldnn / _onednn = 0,
+PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK) is set here as a default. A variable that is already set - from .env or the
+shell - still wins (setdefault); FLAGS_enable_pir_api stays a per-machine choice (ocr_env_flags or .env).
 """
 
 import os
@@ -85,6 +89,14 @@ def apply_env() -> None:
 
     mkldnn = bool(get_setting("ocr_mkldnn", False))
     os.environ.setdefault("FLAGS_use_mkldnn", "1" if mkldnn else "0")
+    os.environ.setdefault("FLAGS_use_onednn", "1" if mkldnn else "0")    # the same switch under its newer Paddle name
+
+    # PaddleX pings every model hoster (Hugging Face, BOS, ...) when the OCR loads: seconds of waiting, longer offline.
+    # The models are downloaded beforehand (services/model_setup.py) and read from the local cache, so the check only
+    # costs time. These defaults used to live in the developer's backend/.env only (the exe never had them). The value
+    # is "True" on purpose: PaddleX 3.0 reads this variable as a plain string, so even the .env's "False" switched the
+    # check OFF (any non-empty text counts) - "True" means off both there and in versions that parse it properly.
+    os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
     threads = int(get_setting("ocr_cpu_threads", 0) or 0)
     if threads > 0:

@@ -22,7 +22,8 @@
 import { api } from "./api.js";
 import { renderSidebar } from "./nav.js";
 import { diffHtml as sharedDiffHtml } from "./diff.js";
-import { ready, _, _n, _h, locale } from "./lang.js";
+// escHtml escapes quotes too: escapeHtml(...) also goes into value="..." / title="..." (js/editor-shared.js)
+import { ready, _, _n, _h, locale, escHtml as escapeHtml } from "./lang.js";
 
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
@@ -697,12 +698,6 @@ function similarityBadge(score) {
 function keyBadge(label) {
     if (!label) return "";
     return ` <span class="badge" title="${_h("API key used")}">${escapeHtml(label)}</span>`;
-}
-
-function escapeHtml(text) {
-    const div = document.createElement("div");
-    div.textContent = text ?? "";
-    return div.innerHTML;
 }
 
 document.getElementById("exportLogsBtn")?.addEventListener("click", async () => {

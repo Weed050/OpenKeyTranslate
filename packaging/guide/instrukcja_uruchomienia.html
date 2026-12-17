@@ -550,12 +550,17 @@
   <div>
     <div class="keep"><h2><span class="num">i</span>Dane, kopia, odinstalowanie</h2>
     <ul>
-      <li>Projekty, baza, ustawienia (z kluczami) i logi: <code>%APPDATA%\OpenKeyTranslate</code>.</li>
-      <li>Przeniesienie na inny komputer: Ustawienia › <b>Kopia zapasowa</b> – jeden plik ZIP.</li>
+      <li>Projekty, baza, ustawienia i logi: <code>%APPDATA%\OpenKeyTranslate</code>. Klucze API są tam zaszyfrowane
+        dla twojego konta Windows – skopiowany plik ustawień nie zadziała na innym komputerze.</li>
+      <li>Przeniesienie na inny komputer: Ustawienia › <b>Kopia zapasowa</b> – jeden plik ZIP. Klucze API są w nim tylko
+        po zaznaczeniu <b class="ui">Dołącz klucze API i .env</b>, zaszyfrowane hasłem, które wybierzesz (import pyta
+        o to samo hasło); bez tego wklejasz klucze na nowym komputerze jeszcze raz.</li>
       <li>Nowa wersja: rozpakuj nowy zip w miejsce starego folderu – dane zostają.</li>
     </ul>
-    <p><b>Odinstalowanie:</b> zamknij program i kliknij dwukrotnie <code>Uninstall OpenKeyTranslate.bat</code> w folderze
-    programu. Otworzy się okno z listą wszystkiego, co program trzyma na komputerze, z rozmiarami:</p>
+    <p><b>Odinstalowanie:</b> <b class="ui">Ustawienia › Miejsce na dysku i odinstalowanie › Rozpocznij
+    odinstalowanie</b>, potem zamknij program – albo zamknij program i kliknij dwukrotnie
+    <code>Uninstall OpenKeyTranslate.bat</code> w folderze programu. Otworzy się okno z listą wszystkiego, co program
+    trzyma na komputerze, z rozmiarami:</p>
     <div class="console"> OpenKeyTranslate - odinstalowanie
  =================================
 

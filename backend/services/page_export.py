@@ -4,8 +4,8 @@
 """
 Shared page-export helper.
 
-Extracted out of test_main.py so both the manual CLI entrypoint
-(test_main.py) and the "process this page" API endpoint
+Extracted out of the old test_main.py so both the terminal OCR tool
+(scripts/ocr_cli.py) and the "process this page" API endpoint
 (routers/pages.py) write the exact same JSON shape - the frontend editor
 and the correction-memory system both depend on this format, so there must
 be exactly one place that defines it.
@@ -164,31 +164,6 @@ def bubble_reviewed(b: dict) -> bool:
     if not text:
         return False
     return text != (b.get("ai_translation") or "").strip() or b.get("confirmed_translation") == b.get("translation")
-
-
-_REVIEW_CACHE: dict[str, tuple[float, bool]] = {}
-
-
-def page_reviewed(json_path: str) -> bool:
-    """
-    Every bubble to translate on the page has been reviewed by the user (same rule as the editor's list markers and the
-    Lettering switch). A page without such bubbles (no text, only skipped numbers) counts as reviewed - nothing to check.
-    Cached by file mtime: the project list asks for hundreds of pages.
-    """
-    try:
-        mtime = os.path.getmtime(json_path)
-    except OSError:
-        return False
-    hit = _REVIEW_CACHE.get(json_path)
-    if hit and hit[0] == mtime:
-        return hit[1]
-    try:
-        data = load_page_json(json_path)
-        done = all(bubble_reviewed(b) for b in data.get("bubbles", []) if not b.get("skip"))
-    except Exception:
-        done = False
-    _REVIEW_CACHE[json_path] = (mtime, done)
-    return done
 
 
 _STAGE_CACHE: dict[str, tuple[float, dict]] = {}

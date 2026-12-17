@@ -7,7 +7,9 @@ Translation backend factory: the key pool built from settings (LIVE - see core.c
 Settings shape (secrets stay where they always were, so masking, backups and the docs secret scan need no change):
     providers.<name>.model           default model of that provider
     providers.<name>.keys[]          {"label", "api_key", optional "model", "base_url" (openai_compat: per key only),
-                                     "enabled"}
+                                     "enabled"} - api_key is stored ENCRYPTED for the Windows account
+                                     (core/secret_store.py, since 15.12.2026); pool_entries() is the one place that
+                                     decrypts it, everything after it gets the plain key
     key_order                        ["provider/label", ...] - order of use across providers
     active_provider                  "pool" once the Settings page saved the pool; an older value (groq / gemini)
                                      still means "only that provider's keys", so an old settings.json behaves exactly
@@ -21,6 +23,7 @@ page (one key, clear result). Adding a provider = one client module (call + list
 import json
 import time
 
+from core import secret_store
 from core.config import get_setting
 from .base import TranslationProvider, TranslationBatch, KeyCallError, RateLimited
 from .pool import KeyPool, scrub
@@ -81,8 +84,10 @@ def key_id(provider: str, label: str) -> str:
 
 def pool_entries(include_disabled: bool = False) -> list[dict]:
     """
-    Every key in order of use: {"id", "provider", "label", "api_key", "model" (own or the provider default),
-    "base_url", "enabled"}. Disabled keys only with include_disabled (Settings, health check).
+    Every key in order of use: {"id", "provider", "label", "api_key" (decrypted - see core/secret_store.py), "model"
+    (own or the provider default), "base_url", "enabled", "unreadable"}. Disabled keys only with include_disabled
+    (Settings, health check). unreadable = a key is saved, but encrypted for another Windows account / computer:
+    api_key is then "" and unusable_reason says to paste it again.
     """
     providers = get_setting("providers", {}) or {}
     active = get_setting("active_provider", "groq")
@@ -95,9 +100,11 @@ def pool_entries(include_disabled: bool = False) -> list[dict]:
             enabled = k.get("enabled")
             if enabled is None:                    # settings from before the pool: only the active provider's keys
                 enabled = active == "pool" or name == active
+            plain = secret_store.reveal((k.get("api_key") or "").strip())
             rows.append({
                 "id": key_id(name, label), "provider": name, "label": label,
-                "api_key": (k.get("api_key") or "").strip(),
+                "api_key": (plain or "").strip(),
+                "unreadable": plain is None,
                 "model": (k.get("model") or cfg.get("model") or "").strip(),
                 "own_model": (k.get("model") or "").strip(),
                 # per key only (never a provider-wide default): the Settings router keeps a stored secret only while
@@ -117,6 +124,8 @@ def unusable_reason(entry: dict) -> str:
     """'' when the key can be used, else why not (shown in Settings and the health check)."""
     if entry["provider"] not in PROVIDER_NAMES:
         return f"unknown provider '{entry['provider']}'"
+    if entry.get("unreadable"):
+        return "the saved key cannot be read on this Windows account - paste it again"
     if not entry["model"]:
         return "no model"
     if entry["provider"] == "openai_compat":
@@ -203,6 +212,8 @@ def list_models(kid: str) -> dict:
     entry = find_entry(kid)
     if entry is None:
         return {"error": "Key not found - save the settings first."}
+    if entry.get("unreadable"):
+        return {"error": "The saved key cannot be read on this Windows account - paste it again."}
     if entry["provider"] != "openai_compat" and not entry["api_key"]:
         return {"error": "Paste the key first."}
     try:

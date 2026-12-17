@@ -10,7 +10,7 @@ import { _, _h } from "./lang.js";
 // Pages served by the backend itself (/app/... - the packaged app, or http://127.0.0.1:8000/app/ from the source) call
 // the API on their own origin, whatever port the launcher picked. Opened from another local server (VS Code Live
 // Server :5500): the backend's usual address.
-export const SERVED_BY_APP = location.protocol.startsWith("http") && location.pathname.startsWith("/app/");
+const SERVED_BY_APP = location.protocol.startsWith("http") && location.pathname.startsWith("/app/");
 export const API_BASE = SERVED_BY_APP ? location.origin : "http://127.0.0.1:8000";
 
 /**
@@ -277,6 +277,7 @@ export const api = {
         // Settings > Storage & uninstall: places + sizes; delete only caches / logs / spare copies (by item id)
         storage: () => request("/system/storage"),
         storageDelete: (id) => request("/system/storage/delete", { method: "POST", body: JSON.stringify({ id }) }),
+        uninstallStart: (lang) => request("/system/uninstall/start", { method: "POST", body: JSON.stringify({ lang }) }),
         // Study results page (research.html): run folders of <app root>/research; files at /system/research/{run}/{file}
         researchRuns: () => request("/system/research"),
         // interface languages (Settings > Appearance > Language; the pages load one through js/i18n.js)
@@ -284,6 +285,7 @@ export const api = {
         languageCreate: (code, language, locale) =>
             request("/system/lang", { method: "POST", body: JSON.stringify({ code, language, locale }) }),
         languageFill: (code) => request(`/system/lang/${encodeURIComponent(code)}/fill`, { method: "POST" }),
+        languageDelete: (code) => request(`/system/lang/${encodeURIComponent(code)}/delete`, { method: "POST" }),
         languageFolder: () => request("/system/lang/open-folder", { method: "POST" }),
         // optional AI redraw model (Settings > Add-ons): state / start the one-time download / stop it
         lama: () => request("/system/lama"),
@@ -298,6 +300,7 @@ export const api = {
         pickOpenFile: () => request("/system/pick-open-file"),
         exportAll: (payload) => request("/system/export", { method: "POST", body: JSON.stringify(payload) }),
         inspectBackup: (path) => request("/system/import/inspect", { method: "POST", body: JSON.stringify({ path }) }),
+        unlockBackup: (path, password) => request("/system/import/unlock", { method: "POST", body: JSON.stringify({ path, password }) }),
         importBackup: (payload) => request("/system/import", { method: "POST", body: JSON.stringify(payload) }),
         job: (jobId) => request(`/system/jobs/${jobId}`),
     },

@@ -109,6 +109,7 @@ const TO_KEYS = { href: "settings.html#translation", label: _("Open Settings > T
 const FIX_LINKS = {
     no_api_key: TO_KEYS,
     empty_key_slot: TO_KEYS,
+    keys_unreadable: TO_KEYS,
     no_model: TO_KEYS,
     unknown_provider: TO_KEYS,
     // opening Settings at #memory runs the test right away (js/settings.js)
@@ -128,6 +129,8 @@ function healthText(i) {
             return _("No usable translation key - translation will fail. Paste a key (or switch one on) in Settings > Translation & API keys (saved at once, no restart).");
         case "empty_key_slot":
             return i.keys ? _("Switched on but not usable (no key, model or server address): {keys} - fix, switch off or remove them in Settings > Translation & API keys.", { keys: i.keys.join(", ") }) : i.message;
+        case "keys_unreadable":
+            return i.keys ? _("Saved keys cannot be read on this Windows account (settings from another computer or user, or Windows reinstalled): {keys} - paste them again in Settings > Translation & API keys.", { keys: i.keys.join(", ") }) : i.message;
         case "api_unreachable":
             if (!i.hosts) return i.message;
             return i.all

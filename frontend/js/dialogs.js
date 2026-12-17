@@ -14,7 +14,7 @@
  * the same text, but in the app's own window - themed, with words on the buttons, Esc / click outside = Cancel.
  */
 
-import { _ } from "./lang.js";
+import { _, _n } from "./lang.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -106,6 +106,105 @@ export function choose({ title, html = "", buttons, remember = "", width = "min(
         document.body.appendChild(dlg);
         dlg.showModal();
         (dlg.querySelector(".choice-footer .primary") || dlg.querySelector("[data-choice]"))?.focus();
+    });
+}
+
+/**
+ * Ask for a password in the app's own window (the API keys of a backup - Settings > Backup). Resolves to the
+ * password, "" for the `skip` button (go on without one), or null when the dialog was closed (Esc, x, click outside,
+ * Cancel). Enter = the OK button. The dialog stays open while `check` answers with a message (shown under the
+ * field), so a wrong password can be typed again at once.
+ * @param {object} o
+ * @param {string} o.title
+ * @param {string} [o.html]       text above the field, already escaped HTML
+ * @param {string} o.ok           label of the OK button
+ * @param {boolean} [o.repeat]    a second field that must match (a NEW password)
+ * @param {number} [o.min]        shortest password accepted
+ * @param {string} [o.skip]       label of a button that goes on without a password ("" is resolved)
+ * @param {(password: string) => Promise<string>} [o.check]   "" = accepted, else the message to show
+ */
+export function askPassword({ title, html = "", ok, repeat = false, min = 0, skip = "", check = null, width = "min(520px, 94vw)" }) {
+    ensureStyles();
+    return new Promise((resolve) => {
+        const dlg = document.createElement("dialog");
+        dlg.className = "import-dialog choice-dialog password-dialog";
+        dlg.style.width = width;
+        // autocomplete="off", not "new-password" / "current-password": those two invite a browser (OKT opened in Edge
+        // or Chrome instead of its own window) to offer a generated "strong password" and to save it in that
+        // browser's profile. A backup password has to be known on the OTHER computer, where the profile is not - a
+        // password the person never saw locks the keys out of the backup. In the app window (WebView2) saving
+        // passwords is off by default anyway (IsPasswordAutosaveEnabled = false).
+        const field = (attr, label) => `<label class="password-field"><span>${esc(label)}</span>
+            <input type="password" ${attr} autocomplete="off" spellcheck="false"></label>`;
+        dlg.innerHTML = `
+            <form class="password-form" novalidate>
+                <div class="choice-head">
+                    <h2>${esc(title)}</h2>
+                    <button type="button" class="icon-btn choice-close" aria-label="${esc(_("Close"))}" title="${esc(_("Close without choosing (Esc)"))}">&times;</button>
+                </div>
+                <div class="choice-body">
+                    ${html}
+                    ${field("data-pw", _("Password"))}
+                    ${repeat ? field("data-pw2", _("Repeat the password")) : ""}
+                    <label class="checkbox-label"><input type="checkbox" data-show> ${esc(_("Show the password"))}</label>
+                    <p class="import-error password-error" role="alert"></p>
+                </div>
+                <div class="import-footer choice-footer">
+                    <span class="choice-left">${skip ? `<button type="button" data-skip>${esc(skip)}</button>` : ""}</span>
+                    <button type="button" data-cancel>${esc(_("Cancel"))}</button>
+                    <button type="submit" class="primary">${esc(ok)}</button>
+                </div>
+            </form>`;
+        const pw = dlg.querySelector("[data-pw]");
+        const pw2 = dlg.querySelector("[data-pw2]");
+        const error = dlg.querySelector(".password-error");
+        const buttons = [...dlg.querySelectorAll("button")];
+        let answer = null;
+        const finish = (value) => { answer = value; dlg.close(); };
+        dlg.querySelector("[data-show]").addEventListener("change", (e) => {
+            [pw, pw2].forEach((input) => { if (input) input.type = e.target.checked ? "text" : "password"; });
+        });
+        // typing clears the message; "Show the password" (a checkbox sends input too) leaves it
+        dlg.querySelector("form").addEventListener("input", (e) => { if (e.target.type !== "checkbox") error.textContent = ""; });
+        dlg.querySelector("form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const value = pw.value;
+            if (value.length < min) {
+                error.textContent = _n(min, "The password needs at least {n} character.", "The password needs at least {n} characters.");
+            } else if (pw2 && value !== pw2.value) {
+                error.textContent = _("The two passwords are not the same.");
+            } else if (check) {
+                buttons.forEach((b) => { b.disabled = true; });
+                error.classList.add("pending");
+                error.textContent = _("Checking...");
+                let problem;
+                try {
+                    problem = await check(value);
+                } catch (err) {
+                    problem = err?.message || String(err);
+                }
+                buttons.forEach((b) => { b.disabled = false; });
+                error.classList.remove("pending");
+                error.textContent = problem || "";
+                if (!problem) { finish(value); return; }
+            } else {
+                finish(value);
+                return;
+            }
+            pw.focus();
+            pw.select();
+        });
+        dlg.addEventListener("click", (e) => {
+            if (e.target.closest("[data-skip]")) finish("");
+            else if (e.target.closest("[data-cancel]") || e.target.closest(".choice-close") || e.target === dlg) dlg.close();
+        });
+        dlg.addEventListener("close", () => {
+            dlg.remove();
+            resolve(answer);
+        });
+        document.body.appendChild(dlg);
+        dlg.showModal();
+        pw.focus();
     });
 }
 

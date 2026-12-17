@@ -20,10 +20,10 @@ import { _, _h } from "./lang.js";
 
 const KEY = "okt-getting-started";          // "" = shown, "hidden" = skipped by the user, "done" = finished and closed
 // how far the guide is ("3/6") - js/nav.js shows it in the sidebar on every page while the guide is on
-export const COUNT_KEY = "okt-getting-started-count";
+const COUNT_KEY = "okt-getting-started-count";
 // a step's button was used (session): js/nav.js shows "Back to Getting started" on the page it led to - a user sent
 // to Settings for the key did not know how to get back to the steps (tester 04.12.2026)
-export const TRAIL_KEY = "okt-gs-trail";
+const TRAIL_KEY = "okt-gs-trail";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const stored = () => { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } };

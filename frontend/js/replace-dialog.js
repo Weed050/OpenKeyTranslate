@@ -9,13 +9,8 @@
 
 import { api } from "./api.js";
 import { diffHtml } from "./diff.js";
-import { _, _n, _h } from "./lang.js";
-
-function escapeHtml(text) {
-    const div = document.createElement("div");
-    div.textContent = text ?? "";
-    return div.innerHTML;
-}
+// escHtml escapes quotes too: escapeHtml(...) also goes into value="..." / data-key="..." (js/editor-shared.js)
+import { _, _n, _h, escHtml as escapeHtml } from "./lang.js";
 
 /**
  * onDone(changedKeys) runs after a replacement (the editor reloads its page). initialReplace / initialMode + a

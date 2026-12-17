@@ -26,11 +26,9 @@ let hidden = false;                // "Hide" on an error: not shown again on thi
 let shownBusy = false;             // the notice showed something not ready (so "ready" is worth a short "done")
 
 /** "ready" | "loading" | "paused" | "error" | "idle" | "unknown" (no answer yet). */
-export const ocrState = () => setup?.ocr?.state || "unknown";
+const ocrState = () => setup?.ocr?.state || "unknown";
 /** false = no usable translation key (translation switched on) - null while unknown. */
 export const keysReady = () => (setup ? !(setup.translation?.on && setup.translation.usable_keys === 0) : null);
-/** The last GET /system/setup (or null) - js/getting-started.js shows the same. */
-export const lastSetup = () => setup;
 
 const fmt = (s) => {
     const n = Math.max(0, Math.round(s));
@@ -306,7 +304,7 @@ document.addEventListener("click", (e) => {
 }, true);
 
 /** No usable translation key: say where to add one (a button marked data-needs-keys, or the editor itself). */
-export async function explainNoKeys() {
+async function explainNoKeys() {
     const { choice } = await choose({
         title: _("No translation key yet"),
         html: `<p>${_h("Translation needs a key of an AI service - free from Groq or Google AI Studio (about 2 minutes, no payment card) - or a model running on this computer (Ollama / LM Studio).")}</p>

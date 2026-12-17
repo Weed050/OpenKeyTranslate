@@ -7,9 +7,16 @@ Export / import of ALL user data, for moving to another computer (or a clean rei
 BUNDLE (one .zip):
   manifest.json                  format version, app version, what is inside, project summary
   database/openkey_translate.db  consistent snapshot taken with SQLite's online backup API (safe while the app runs)
-  settings/settings.json         every setting EXCEPT app_root_dir (a path of the old machine); API keys only if
-                                 include_secrets
-  env/.env                       the .env file, only if include_secrets
+  settings/settings.json         every setting EXCEPT app_root_dir (a path of the old machine); API keys blank
+  secrets/keys.sealed.json       only if include_secrets (since 15.12.2026): the API keys and the .env file, sealed
+                                 with a password the user types at the export and again at the import
+                                 (core/secret_store.seal: scrypt -> AES-256-GCM). In settings.json the keys are
+                                 encrypted for the Windows account (DPAPI) - the other computer could not read them,
+                                 and a zip gets copied around. manifest "sealed_secrets" = {"keys": n, "env": bool};
+                                 "has_secrets" stays false, so an older app version importing such a zip keeps its
+                                 own keys instead of taking the blank ones.
+  settings with plain keys, env/.env   older bundles (include_secrets before 15.12.2026, "has_secrets": true) - still
+                                 imported; the keys are encrypted on this computer when they are saved
   workspace/<project>/raw|processed/...   all page images, OCR json, cleaned images
   fonts/...                      the user's font files (<app root>/fonts) - Lettering styles name them (since 0.4.1;
                                  older bundles have none)
@@ -39,11 +46,13 @@ absolute paths), so nothing is hand-edited. Safety rules:
 Long operations run as background jobs; the UI polls get_job().
 """
 
+import base64
 import json
 import os
 import platform
 import shutil
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -51,6 +60,7 @@ import uuid
 import zipfile
 from datetime import datetime, timezone
 
+from core import secret_store
 from core.config import APP_ROOT_DIR, APP_VERSION, DATABASE_PATH, WORKSPACE_DIR, load_settings, save_settings
 from core.ocr_runtime import cache_dirs
 from utils.chapter_labels import IMG_EXTENSIONS
@@ -64,7 +74,9 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 M_MANIFEST = "manifest.json"
 M_DB = "database/openkey_translate.db"
 M_SETTINGS = "settings/settings.json"
-M_ENV = "env/.env"
+M_ENV = "env/.env"                     # older bundles only (plain); newer ones carry .env inside M_SEALED
+M_SEALED = "secrets/keys.sealed.json"
+SEALED_MAX_BYTES = 1024 * 1024         # a few keys + a .env - anything bigger is not ours
 P_WORKSPACE = "workspace/"
 P_MODELS = "models/"
 P_LOGS = "logs/"
@@ -98,6 +110,10 @@ _STORE_EXT = IMG_EXTENSIONS + (".zip", ".gz", ".pdf")      # already compressed 
 
 class BackupError(Exception):
     """User-facing problem (message is shown as is)."""
+
+
+class BackupPasswordError(BackupError):
+    """The password does not open the API keys sealed in the backup."""
 
 
 # ------------------------------------------------------------------ background jobs
@@ -142,11 +158,24 @@ def start_job(kind: str, fn, *args, **kwargs) -> str:
 # ------------------------------------------------------------------ helpers
 
 def _find_env_file() -> str | None:
+    """
+    The .env file that goes into a backup with the API keys: backend/.env (or the project folder's). OKT_ENV_FILE
+    names another one - the tests point it into their own folder: on 15.12.2026 a backup test read the developer's
+    real backend/.env into its zip and wrote it back (same bytes, but a .env.bak appeared and the date changed).
+    """
+    override = os.environ.get("OKT_ENV_FILE")
+    if override:
+        return override if os.path.isfile(override) else None
     for folder in (BACKEND_DIR, os.path.dirname(BACKEND_DIR)):
         candidate = os.path.join(folder, ".env")
         if os.path.isfile(candidate):
             return candidate
     return None
+
+
+def _env_target() -> str:
+    """Where an imported .env is written (the one already there gets a .env.bak first)."""
+    return os.environ.get("OKT_ENV_FILE") or _find_env_file() or os.path.join(BACKEND_DIR, ".env")
 
 
 def _walk_files(root: str):
@@ -173,17 +202,109 @@ def _db_summary(db_path: str) -> list[dict]:
         con.close()
 
 
-def _sanitized_settings(include_secrets: bool) -> dict:
+def _sanitized_settings() -> dict:
+    """settings.json for the bundle: no path of this machine, no API key (those go sealed - _sealed_payload)."""
     data = json.loads(json.dumps(load_settings()))             # deep copy
     data.pop("app_root_dir", None)                              # a path of THIS machine - never exported
     models_dir = data.get("models_dir", "")
     if models_dir and os.path.isabs(models_dir):
         data["models_dir"] = ""                                 # absolute path of this machine
-    if not include_secrets:
-        for provider in (data.get("providers") or {}).values():
-            for key in provider.get("keys", []):
-                key["api_key"] = ""
+    for provider in (data.get("providers") or {}).values():
+        for key in provider.get("keys", []):
+            key["api_key"] = ""
     return data
+
+
+def _sealed_payload() -> tuple[dict, list[str]]:
+    """
+    What goes sealed into the bundle: {"keys": [{"provider", "label", "api_key"}], "env_b64": the .env file} - the keys
+    decrypted (core/secret_store.reveal). A key that cannot be decrypted on this account is listed with
+    "unreadable": true and no secret, so the import can say which one to paste again. -> (payload, unreadable ids)
+    """
+    keys, unreadable = [], []
+    for name, provider in (load_settings().get("providers") or {}).items():
+        for k in (provider or {}).get("keys", []) or []:
+            label = k.get("label") or "default"
+            plain = secret_store.reveal(k.get("api_key") or "")
+            if plain is None:
+                keys.append({"provider": name, "label": label, "api_key": "", "unreadable": True})
+                unreadable.append(f"{name}/{label}")
+            elif plain:
+                keys.append({"provider": name, "label": label, "api_key": plain})
+    payload = {"keys": keys}
+    env_file = _find_env_file()
+    if env_file:
+        with open(env_file, "rb") as f:
+            payload["env_b64"] = base64.b64encode(f.read()).decode("ascii")
+    return payload, unreadable
+
+
+def open_sealed(path: str, password: str) -> dict:
+    """
+    The sealed API keys (+ .env) of a backup, opened with the password - nothing is changed. BackupPasswordError when
+    the password is wrong, BackupError when the backup has no sealed keys or they are damaged.
+    """
+    inspect_backup(path)                                        # a zip with our manifest - or a clear error
+    with _open_zip(path) as zf:
+        try:
+            info = zf.getinfo(M_SEALED)
+        except KeyError:
+            raise BackupError("This backup has no API keys protected with a password.") from None
+        if info.file_size > SEALED_MAX_BYTES:
+            raise BackupError("The file with the API keys in this backup is damaged (too large).")
+        try:
+            envelope = json.loads(zf.read(info))
+        except ValueError:
+            raise BackupError("The file with the API keys in this backup is damaged.") from None
+    try:
+        sealed = secret_store.unseal(envelope, password or "")
+    except secret_store.WrongPassword:
+        raise BackupPasswordError("Wrong password for the API keys in this backup.") from None
+    except ValueError as e:
+        raise BackupError(f"The API keys in this backup cannot be read ({e}).") from None
+    if not isinstance(sealed, dict) or not isinstance(sealed.get("keys", []), list):
+        raise BackupError("The API keys in this backup cannot be read (unexpected content).")
+    if sealed.get("env_b64") is not None:
+        try:
+            base64.b64decode(sealed["env_b64"], validate=True)
+        except (TypeError, ValueError):
+            raise BackupError("The API keys in this backup cannot be read (damaged .env).") from None
+    return sealed
+
+
+def _apply_sealed_keys(imported: dict, sealed: dict) -> list[str]:
+    """Put the sealed keys back into the bundle's settings (blank there) by provider + label. -> keys to paste again."""
+    secrets = {(k.get("provider"), k.get("label")): k for k in sealed.get("keys", []) if isinstance(k, dict)}
+    again = []
+    for name, provider in (imported.get("providers") or {}).items():
+        for k in (provider or {}).get("keys", []) or []:
+            label = k.get("label") or "default"
+            found = secrets.get((name, label)) or {}
+            k["api_key"] = str(found.get("api_key") or "")
+            if found.get("unreadable"):
+                again.append(f"{label} ({name})")
+    return again
+
+
+def _drop_encrypted_keys(imported: dict) -> list[str]:
+    """
+    Blank every already-encrypted key value ("dpapi1:...") of an imported settings.json -> the keys to paste again.
+    The app never puts one into a backup (older bundles: plain keys, newer: sealed), and the backend would decrypt it
+    for whoever made the bundle: a copy of the user's settings.json + a "backup" with a server address of their choice
+    (OpenAI-compatible) = the key sent there with the next translation. Only save_settings encrypts.
+    """
+    dropped = []
+    for name, provider in (imported.get("providers") or {}).items():
+        if not isinstance(provider, dict):
+            continue
+        for k in provider.get("keys", []) or []:
+            if isinstance(k, dict) and secret_store.is_protected(str(k.get("api_key") or "").strip()):
+                k["api_key"] = ""
+                dropped.append(f"{k.get('label') or 'default'} ({name})")
+        if secret_store.is_protected(str(provider.get("api_key") or "").strip()):     # the old one key per provider
+            provider["api_key"] = ""
+            dropped.append(name)
+    return dropped
 
 
 def _current_has_data() -> bool:
@@ -216,7 +337,11 @@ def _busy_pages() -> int:
 
 def create_backup(job: dict, dest_path: str, include_secrets: bool = False, include_models: bool = False,
                   include_logs: bool = False, browser_prefs: dict | None = None,
-                  include_research: bool = False) -> dict:
+                  include_research: bool = False, secrets_password: str | None = None) -> dict:
+    """
+    Write the bundle (module doc). include_secrets needs secrets_password: the API keys and .env are sealed with it
+    (M_SEALED) - never written to the zip as plain text.
+    """
     dest_path = os.path.abspath(dest_path)
     if not dest_path.lower().endswith(".zip"):
         dest_path += ".zip"
@@ -225,6 +350,9 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
         raise BackupError(f"Destination folder does not exist: {folder}")
     if is_inside(dest_path, WORKSPACE_DIR):                     # another drive = fine (commonpath used to raise)
         raise BackupError("Choose a destination OUTSIDE the workspace folder (the backup would contain itself).")
+    if include_secrets and len(secrets_password or "") < secret_store.MIN_PASSWORD:
+        raise BackupError(f"Type a password of at least {secret_store.MIN_PASSWORD} characters to put the API keys "
+                          f"into the backup.")
 
     tmpdir = tempfile.mkdtemp(prefix="okt_export_")
     part = dest_path + ".part"
@@ -246,11 +374,18 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
         plan: list[tuple[str, str]] = []                        # (source file, name inside zip)
         settings_path = os.path.join(tmpdir, "settings.json")
         with open(settings_path, "w", encoding="utf-8") as f:
-            json.dump(_sanitized_settings(include_secrets), f, indent=2, ensure_ascii=False)
+            json.dump(_sanitized_settings(), f, indent=2, ensure_ascii=False)
         plan += [(snap, M_DB), (settings_path, M_SETTINGS)]
-        env_file = _find_env_file() if include_secrets else None
-        if env_file:
-            plan.append((env_file, M_ENV))
+        sealed_info, unreadable = None, []
+        if include_secrets:
+            job["step"] = "encrypting the API keys"
+            payload, unreadable = _sealed_payload()
+            sealed_path = os.path.join(tmpdir, "keys.sealed.json")
+            with open(sealed_path, "w", encoding="utf-8") as f:
+                json.dump(secret_store.seal(payload, secrets_password), f, indent=2)
+            plan.append((sealed_path, M_SEALED))
+            sealed_info = {"keys": sum(1 for k in payload["keys"] if k.get("api_key")), "env": "env_b64" in payload}
+            job["step"] = "scanning files"
         if os.path.isdir(WORKSPACE_DIR):
             plan += [(p, P_WORKSPACE + os.path.relpath(p, WORKSPACE_DIR).replace(os.sep, "/")) for p in _walk_files(WORKSPACE_DIR)]
         if os.path.isdir(_fonts_dir()):
@@ -285,7 +420,9 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
         manifest = {
             "format_version": FORMAT_VERSION, "app_version": APP_VERSION,
             "created_at": datetime.now(timezone.utc).isoformat(), "source_platform": platform.system(),
-            "has_secrets": bool(include_secrets), "has_env": bool(env_file), "has_models": bool(include_models),
+            # has_secrets / has_env = PLAIN keys / env/.env (older bundles); now always false - see sealed_secrets
+            "has_secrets": False, "has_env": False, "sealed_secrets": sealed_info,
+            "has_models": bool(include_models),
             "has_logs": bool(include_logs), "has_browser_prefs": bool(prefs), "has_research": bool(has_research),
             "file_count": len(plan), "total_bytes": job["total_bytes"],
             "projects": projects,
@@ -311,17 +448,60 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     size_mb = os.path.getsize(dest_path) / (1024 * 1024)
-    return {"message": f"Exported {len(projects)} project(s), {manifest['file_count']} file(s), {size_mb:.1f} MB to {dest_path}",
-            "path": dest_path, "manifest": manifest}
+    message = f"Exported {len(projects)} project(s), {manifest['file_count']} file(s), {size_mb:.1f} MB to {dest_path}"
+    if sealed_info is not None:
+        message += f". API keys: {sealed_info['keys']}, protected with the password"
+    if unreadable:
+        message += (f". Not in the backup (they cannot be read on this Windows account - paste them again there): "
+                    f"{', '.join(unreadable)}")
+    return {"message": message, "path": dest_path, "manifest": manifest}
 
 
 # ------------------------------------------------------------------ import
 
+def _open_zip(path: str) -> zipfile.ZipFile:
+    """
+    The backup zip, with its file names read right. This app's export (Python's zipfile) marks non-ASCII names as
+    UTF-8. A zip made AGAIN after the user unpacked it and changed something - Windows "Send to > Compressed folder",
+    7-Zip - keeps Polish names in the console code page (cp852) without that mark, and zipfile reads unmarked names
+    as cp437: "Rozdział_1" came out as "Rozdzia│_1" and the project folders no longer matched the database. Unmarked
+    non-ASCII names are read with this computer's OEM code page instead (the one those tools wrote).
+    """
+    zf = zipfile.ZipFile(path)
+    if sys.platform == "win32" and any(not (i.flag_bits & 0x800) and not i.filename.isascii() for i in zf.infolist()):
+        import ctypes
+        zf.close()
+        zf = zipfile.ZipFile(path, metadata_encoding=f"cp{ctypes.windll.kernel32.GetOEMCP()}")
+    return zf
+
+
+def _read_json(path: str, what: str):
+    """A JSON file of the unpacked backup. "utf-8-sig": Notepad saves with a BOM, which plain utf-8 json refuses."""
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        raise BackupError(f"{what} in this backup cannot be read ({type(e).__name__}: {e}) - was it changed by hand? "
+                          f"Nothing was imported.") from None
+
+
 def _read_manifest(zf: zipfile.ZipFile) -> dict:
     try:
-        manifest = json.loads(zf.read(M_MANIFEST))
+        raw = zf.read(M_MANIFEST)
     except KeyError:
-        raise BackupError("This is not an OpenKeyTranslate backup (manifest.json is missing).")
+        # unpacked, changed, and the FOLDER zipped again: everything is one level down ("backup_x/manifest.json")
+        nested = [n for n in zf.namelist() if n.count("/") == 1 and n.endswith("/" + M_MANIFEST)]
+        if nested:
+            raise BackupError(f"The backup's files are inside the folder \"{nested[0].split('/')[0]}\" of this zip. "
+                              "Zip the files themselves: open that folder, select everything in it, then Send to > "
+                              "Compressed (zipped) folder.") from None
+        raise BackupError("This is not an OpenKeyTranslate backup (manifest.json is missing).") from None
+    try:
+        manifest = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError):
+        manifest = None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("format_version", 0), int):
+        raise BackupError("manifest.json in this backup is damaged (not the JSON the app wrote) - was it changed by hand?")
     if manifest.get("format_version", 0) > FORMAT_VERSION:
         raise BackupError(f"Backup format {manifest['format_version']} is newer than this app understands ({FORMAT_VERSION}). Update the app first.")
     return manifest
@@ -331,7 +511,7 @@ def inspect_backup(path: str) -> dict:
     """What is inside, and what importing it here would do. Reads only the manifest."""
     if not os.path.isfile(path) or not zipfile.is_zipfile(path):
         raise BackupError("That file is not a zip archive.")
-    with zipfile.ZipFile(path) as zf:
+    with _open_zip(path) as zf:
         manifest = _read_manifest(zf)
     existing = _current_has_data()
     return {"manifest": manifest, "target_has_data": existing, "busy_pages": _busy_pages(),
@@ -352,8 +532,27 @@ def _safe_extract(zf: zipfile.ZipFile, staging: str, job: dict) -> None:
         job["done_bytes"] += m.file_size
 
 
+def _free_stamp() -> str:
+    """
+    Time stamp of one import's folders (staging, pre_import_backup_<stamp>) that no earlier import used. With the
+    plain second, two imports in the same second shared pre_import_backup_...: the second one's database copy
+    replaced the first one's (shutil.move overwrites a file) - found 15.12.2026 by tests/test_api.py BackupKeys.
+    """
+    base = time.strftime("%Y%m%d-%H%M%S")
+    stamp, n = base, 1
+    while any(os.path.exists(os.path.join(APP_ROOT_DIR, f"{prefix}{stamp}"))
+              for prefix in ("pre_import_backup_", "_import_staging_")):
+        n += 1
+        stamp = f"{base}-{n}"
+    return stamp
+
+
 def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: bool = True,
-                   restore_env: bool = True) -> dict:
+                   restore_env: bool = True, secrets_password: str | None = None) -> dict:
+    """
+    Import the bundle (module doc). Sealed API keys are used only with secrets_password - checked before anything is
+    touched; without it the current keys stay.
+    """
     info = inspect_backup(path)
     manifest = info["manifest"]
     if info["busy_pages"]:
@@ -361,15 +560,16 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
     if info["target_has_data"] and mode != "replace":
         raise BackupError("This installation already contains projects. Choose 'replace' to import (the current data "
                           "is moved aside, not deleted).")
+    sealed = open_sealed(path, secrets_password) if manifest.get("sealed_secrets") and secrets_password else None
 
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stamp = _free_stamp()
     staging = os.path.join(APP_ROOT_DIR, f"_import_staging_{stamp}")
     aside = os.path.join(APP_ROOT_DIR, f"pre_import_backup_{stamp}")
     moved: list[tuple[str, str]] = []                            # (original, where it went) for rollback
     try:
         job["step"] = "unpacking"
         os.makedirs(staging)
-        with zipfile.ZipFile(path) as zf:
+        with _open_zip(path) as zf:
             _safe_extract(zf, staging, job)
 
         job["step"] = "checking the database"
@@ -382,8 +582,17 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
                 raise BackupError("The database inside the backup is damaged (integrity check failed).")
             if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'projects'").fetchone():
                 raise BackupError("The database inside the backup has no 'projects' table.")
+        except sqlite3.DatabaseError as e:                       # replaced by another file: "file is not a database"
+            raise BackupError(f"The database inside the backup cannot be opened ({e}) - nothing was imported.") from None
         finally:
             con.close()
+
+        staged_settings = os.path.join(staging, *M_SETTINGS.split("/"))
+        imported = None
+        if restore_settings and os.path.isfile(staged_settings):
+            imported = _read_json(staged_settings, "settings/settings.json")
+            if not isinstance(imported, dict):
+                raise BackupError("settings/settings.json in this backup is not a settings file - nothing was imported.")
 
         staged_ws = os.path.join(staging, "workspace")
         staged_names = os.listdir(staged_ws) if os.path.isdir(staged_ws) else []
@@ -444,26 +653,41 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
         notes += _restore_research(os.path.join(staging, "research"), stamp)
 
         # settings: imported values, but THIS machine's workspace root stays; keys only if the bundle carried them
-        staged_settings = os.path.join(staging, *M_SETTINGS.split("/"))
-        if restore_settings and os.path.isfile(staged_settings):
-            with open(staged_settings, "r", encoding="utf-8") as f:
-                imported = json.load(f)
+        # (older bundles: plain in its settings.json; newer: sealed, opened with the password above)
+        if imported is not None:                                 # read and checked above, before anything moved
             current = load_settings()
-            keep_keys = not manifest.get("has_secrets")
+            if sealed is not None:
+                again = _apply_sealed_keys(imported, sealed)
+                if again:
+                    notes.append("keys without their secret (the computer that made the backup could not read them) - "
+                                 "paste them again: " + ", ".join(again))
+            keep_keys = not manifest.get("has_secrets") and sealed is None
+            if not keep_keys:
+                dropped = _drop_encrypted_keys(imported)
+                if dropped:
+                    notes.append("keys saved encrypted inside the backup were left out (a backup carries keys as typed "
+                                 "or sealed with its password) - paste them again: " + ", ".join(dropped))
             for key, value in imported.items():
                 # without keys in the bundle the current key pool stays whole: its keys, order and pool switch
                 if key in ("app_root_dir",) or (key in ("providers", "key_order", "active_provider") and keep_keys):
                     continue
                 current[key] = value
             if keep_keys:
-                notes.append("API keys were not in the backup - your current keys were kept")
-            save_settings(current)
+                notes.append("API keys of the backup were not imported (no password given) - your current keys were kept"
+                             if manifest.get("sealed_secrets") else
+                             "API keys were not in the backup - your current keys were kept")
+            save_settings(current)                               # encrypts the imported keys for this Windows account
         staged_env = os.path.join(staging, *M_ENV.split("/"))
-        if restore_env and os.path.isfile(staged_env):
-            env_target = _find_env_file() or os.path.join(BACKEND_DIR, ".env")
+        sealed_env = (sealed or {}).get("env_b64")
+        if restore_env and (os.path.isfile(staged_env) or sealed_env):
+            env_target = _env_target()
             if os.path.exists(env_target):
                 shutil.copy2(env_target, env_target + ".bak")
-            shutil.copy2(staged_env, env_target)
+            if sealed_env:
+                with open(env_target, "wb") as f:
+                    f.write(base64.b64decode(sealed_env))
+            else:
+                shutil.copy2(staged_env, env_target)
             notes.append(".env restored (restart the backend for it to take effect)")
 
         # browser preferences: handed back to the page (it writes them into this browser's localStorage)
@@ -471,7 +695,7 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
         staged_prefs = os.path.join(staging, *M_BROWSER.split("/"))
         if os.path.isfile(staged_prefs):
             try:
-                with open(staged_prefs, "r", encoding="utf-8") as f:
+                with open(staged_prefs, "r", encoding="utf-8-sig") as f:
                     browser_prefs = _clean_browser_prefs(json.load(f))
             except (OSError, ValueError):
                 notes.append("the browser preferences in the backup could not be read - skipped")

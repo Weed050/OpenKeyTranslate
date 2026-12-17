@@ -6,8 +6,8 @@ API Router for running the OCR/translation pipeline on a page, reading its
 resulting bubble data, and serving the inpainted page image to the frontend
 editor.
 
-The /process endpoint is the one-click equivalent of test_main.py's
-test_ocr_from_db(): same pipeline (process_image -> translate_bubbles ->
+The /process endpoint is the one-click version of what the old test_main.py did
+from a terminal (now scripts/ocr_cli.py, which writes elsewhere): same pipeline (process_image -> translate_bubbles ->
 erase_text_from_image -> save_ocr_json), just triggered from the browser
 instead of a second terminal. It is synchronous - for a single manga page
 this typically finishes in seconds to a couple of minutes depending on page
@@ -800,6 +800,11 @@ def patch_bubble(page_id: int, bubble_id: str, payload: dict, db: Session = Depe
       {"auto_erase": false}  keep translating + lettering it, but put its ORIGINAL pixels back (bubble
                        "no_auto_erase": true; manual_ops "erase_off") - the automatic erase did a bad job and the user
                        cleans that spot with the clean tools; true = erased automatically again ("erase_on")
+      {"own_text": true, "own_kind": "note" | "target"}  the bubble has no original any more: it becomes the user's
+                       own text (a translator's note / the Polish text of that lettering), drawn as typed, never
+                       translated or stored in the memory (manual_ops "to_own_text"). Its English goes to text_raw and
+                       its letters are still erased (the OCR lines stay). Since 2026-12-15: emptying the source text
+                       used to be refused, and a note over an OCR bubble meant Delete + Add bubble + paste.
     A skip / auto_erase change rebuilds the clean image from the saved line data when the page has it.
     """
     page = db.query(Page).filter(Page.id == page_id).first()
@@ -817,13 +822,31 @@ def patch_bubble(page_id: int, bubble_id: str, payload: dict, db: Session = Depe
 
         skip_changed = False
         old_text = bubble["text"]
-        if "text" in payload:
+        if payload.get("own_text") is True and not bubble.get("own_text"):
+            kind = payload.get("own_kind", "note")
+            if kind not in ("note", "target"):
+                raise HTTPException(status_code=400, detail="own_kind must be 'note' or 'target'")
+            REOCR_UNDO.pop(page_id, None)
+            record_manual_op(ocr_data, "to_own_text", bubble_id)
+            if bubble["text"]:
+                bubble.setdefault("text_raw", bubble["text"])
+            bubble["text"] = ""
+            bubble["own_text"], bubble["own_kind"] = True, kind
+            if bubble.get("skip"):                    # a skipped bubble turned into a note: lettered and erased now
+                bubble.pop("skip", None)
+                bubble.pop("skip_reason", None)
+                skip_changed = True
+            bubble.pop("split_check", None)
+        elif "text" in payload:
             new_text = str(payload["text"]).strip()
             if not new_text:
                 raise HTTPException(status_code=400, detail="Source text cannot be empty (use Delete or Skip instead)")
             if new_text != bubble["text"]:
                 REOCR_UNDO.pop(page_id, None)
                 record_manual_op(ocr_data, "edit_source", bubble_id)
+                if bubble.pop("own_text", None):      # an own-text bubble made from an emptied original ("Use raw OCR"
+                    bubble.pop("own_kind", None)      # puts the reading back): a bubble with an original again
+                    record_manual_op(ocr_data, "from_own_text", bubble_id)
                 bubble.setdefault("text_raw", bubble["text"])
                 bubble["text"] = new_text
                 reason = bubble.get("skip_reason") if bubble.get("skip") else None

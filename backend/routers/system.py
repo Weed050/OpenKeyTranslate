@@ -4,10 +4,10 @@
 """
 Small utility endpoints for OS-level integration.
 
-Safe only because this server is bound to 127.0.0.1 and this is a
-single-user local tool (see main.py's CORS comment for the same
-reasoning) - there is no path allowlist here, any path on the machine can
-be opened. Do not expose this server beyond localhost.
+There is no path allowlist here - /open-path opens any folder of the machine, /export writes a zip wherever it is
+told. That is acceptable only because nothing but this computer's own pages and programs reach these endpoints: the
+server is bound to 127.0.0.1, CORS keeps other sites from reading answers and core/local_guard.py refuses requests
+sent by other sites or under another host name (DNS rebinding). Do not expose this server beyond localhost.
 """
 
 import os
@@ -25,7 +25,10 @@ class OpenPathRequest(BaseModel):
 
 class ExportRequest(BaseModel):
     path: str
-    include_secrets: bool = False     # API keys in settings.json + the .env file - opt-in: a zip gets copied around
+    include_secrets: bool = False     # API keys + the .env file - opt-in: a zip gets copied around
+    # ... and then sealed with this password (services/backup_service.py, core/secret_store.seal) - never in the job
+    # dict or the result, never logged
+    secrets_password: str | None = None
     include_models: bool = False      # HuggingFace / PaddleX caches (big, but the new PC then needs no download)
     include_logs: bool = False
     include_research: bool = False    # <app root>/research (thesis script outputs; the Settings checkbox is on by default)
@@ -39,6 +42,12 @@ class ImportRequest(BaseModel):
     mode: str = "fresh"               # "fresh" (target must be empty) | "replace" (old data is moved aside, not deleted)
     restore_settings: bool = True
     restore_env: bool = True
+    secrets_password: str | None = None   # opens the sealed API keys; empty = import without them (current keys stay)
+
+
+class UnlockRequest(BaseModel):
+    path: str
+    password: str = ""
 
 
 @router.post("/open-path")
@@ -175,8 +184,12 @@ def model_resume(key: str):
 
 
 @router.get("/health")
-async def health():
-    """Config/connectivity self-check (see core/startup_checks.py) - the frontend shows a banner for error/warn."""
+def health():
+    """
+    Config/connectivity self-check (see core/startup_checks.py) - the frontend shows a banner for error/warn.
+    Plain def (a worker thread): the DNS look-ups of the check take up to 3 s, and as an async route they used to
+    stop every other request meanwhile.
+    """
     from core.startup_checks import run_checks
     from services.reconcile import LAST_REPORT
     issues = run_checks(check_network=True)
@@ -233,6 +246,39 @@ def storage_delete(payload: StorageDeleteRequest):
         return delete_item(payload.id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+class UninstallStartRequest(BaseModel):
+    lang: str | None = None          # the interface language: the console texts follow it (pl / en)
+
+
+@router.post("/uninstall/start")
+def uninstall_start(payload: UninstallStartRequest):
+    """
+    Settings > Storage & uninstall > "Start the uninstall": opens backend/uninstall.py in its OWN console window (the
+    same as "Uninstall OpenKeyTranslate.bat"), told to wait until this process has ended (--wait-pid) - the app has to
+    be closed before files move, and the user does that next. Nothing is moved here: the script shows its list and
+    asks for a confirmation first, and closing its window cancels it.
+    """
+    import sys
+    from core.config import FROZEN, ROOT_DIR
+    if sys.platform != "win32":
+        raise HTTPException(status_code=400, detail="The uninstall is made for Windows.")
+    if FROZEN:                                    # OpenKeyTranslate.exe --uninstall
+        cmd = [sys.executable, "--uninstall"]
+    else:                                         # from the source: python launcher.py --uninstall
+        cmd = [sys.executable, os.path.join(ROOT_DIR, "launcher.py"), "--uninstall"]
+    cmd += ["--wait-pid", str(os.getpid())]
+    if payload.lang in ("pl", "en"):
+        cmd += ["--lang", payload.lang]
+    new_console, breakaway = subprocess.CREATE_NEW_CONSOLE, 0x01000000      # CREATE_BREAKAWAY_FROM_JOB
+    home = os.path.expanduser("~")               # not inside a folder the uninstall may move
+    try:
+        # out of the app's job (if it has one), so closing the app does not take the console with it
+        subprocess.Popen(cmd, cwd=home, creationflags=new_console | breakaway, close_fds=True)
+    except OSError:
+        subprocess.Popen(cmd, cwd=home, creationflags=new_console, close_fds=True)
+    return {"started": True, "pid": os.getpid()}
 
 
 @router.get("/lama")
@@ -328,12 +374,20 @@ async def pick_open_file():
 
 @router.post("/export")
 def export_all(payload: ExportRequest):
-    """Start exporting everything (DB, settings, .env, projects, optionally model caches) into one zip. Poll /system/jobs/{id}."""
+    """
+    Start exporting everything (DB, settings, projects, optionally the API keys + .env sealed with a password, model
+    caches) into one zip. Poll /system/jobs/{id}.
+    """
+    from core.secret_store import MIN_PASSWORD
     from services import backup_service as bs
+    if payload.include_secrets and len(payload.secrets_password or "") < MIN_PASSWORD:
+        raise HTTPException(status_code=400, detail=f"Type a password of at least {MIN_PASSWORD} characters to put "
+                                                    f"the API keys into the backup.")
     try:
         job_id = bs.start_job("export", bs.create_backup, payload.path, payload.include_secrets,
                               payload.include_models, payload.include_logs, payload.browser_prefs,
-                              include_research=payload.include_research)
+                              include_research=payload.include_research,
+                              secrets_password=payload.secrets_password if payload.include_secrets else None)
     except bs.BackupError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return {"job_id": job_id}
@@ -414,6 +468,16 @@ def language_fill(code: str):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/lang/{code}/delete")
+def language_delete(code: str):
+    """The user's own language file to the Recycle Bin (a built-in language stays, without the user's fixes)."""
+    from services.lang_service import LangError, delete
+    try:
+        return delete(code)
+    except LangError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/import/inspect")
 def import_inspect(payload: OpenPathRequest):
     """Read a backup's manifest and say what importing it here would do (nothing is changed)."""
@@ -424,16 +488,38 @@ def import_inspect(payload: OpenPathRequest):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/import/unlock")
+def import_unlock(payload: UnlockRequest):
+    """
+    Does this password open the API keys sealed in the backup? Asked by the import dialog before anything starts;
+    nothing is changed. -> {"ok": true, "keys": n, "env": bool} | {"ok": false} (wrong password).
+    """
+    from services import backup_service as bs
+    try:
+        sealed = bs.open_sealed(payload.path, payload.password)
+    except bs.BackupPasswordError:
+        return {"ok": False}
+    except bs.BackupError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "keys": sum(1 for k in sealed.get("keys", []) if isinstance(k, dict) and k.get("api_key")),
+            "env": bool(sealed.get("env_b64"))}
+
+
 @router.post("/import")
 def import_all(payload: ImportRequest):
-    """Start importing a backup. Poll /system/jobs/{id}."""
+    """Start importing a backup (secrets_password: opens its sealed API keys). Poll /system/jobs/{id}."""
     from services import backup_service as bs
     if payload.mode not in ("fresh", "replace"):
         raise HTTPException(status_code=400, detail="mode must be 'fresh' or 'replace'")
     try:
-        bs.inspect_backup(payload.path)          # fail fast with a clear message before a thread is started
+        info = bs.inspect_backup(payload.path)   # fail fast with a clear message before a thread is started
+        if payload.secrets_password and info["manifest"].get("sealed_secrets"):
+            bs.open_sealed(payload.path, payload.secrets_password)       # a wrong password stops here, not mid-import
         job_id = bs.start_job("import", bs.restore_backup, payload.path, payload.mode,
-                              payload.restore_settings, payload.restore_env)
+                              payload.restore_settings, payload.restore_env,
+                              secrets_password=payload.secrets_password or None)
+    except bs.BackupPasswordError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except bs.BackupError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return {"job_id": job_id}

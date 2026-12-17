@@ -96,6 +96,7 @@
                         <span class="text-muted lang-status" id="langStatus" role="status" aria-live="polite"></span>
                         <p class="appearance-note" data-i18n>Translated so far: the project list, the page list, the editor, Memory, Settings, the sidebar and dialogs, and the <a href="research.html">Study results</a> page. History and the texts of Help stay in English until their texts are added to the language files; messages that come from the backend (errors) stay English. Applies to pages opened after the change.</p>
                         <ul class="lang-list" id="langList"></ul>
+                        <p class="appearance-note" data-i18n>Texts you change in a language file show after a reload of the page (F5) - every page reads the file again, there is nothing to load by hand.</p>
                         <details class="lang-add" id="langAdd">
                             <summary data-i18n>Add a language…</summary>
                             <!-- the example request is an element of its own: it contains "<0>…</0>" as text, which inside the
@@ -194,6 +195,7 @@
                         <li data-i18n>No key, or working offline: a model on this computer (Ollama) - <a href="#" data-help="local-model">step by step, with what to expect</a>.</li>
                     </ol>
                     <span class="text-muted" data-i18n>Only the text of the bubbles is sent to the provider - the page images never leave this computer.</span>
+                    <span class="text-muted hidden" id="keyStorageNote" data-i18n>The keys are saved encrypted for your Windows account: a copy of the settings file cannot be read on another computer or by another user. To take them to another computer, tick the API keys in Backup - they are then protected with a password you choose.</span>
                 </div>
                 <div class="row">
                     <label style="display:flex; align-items:center; gap:6px; margin:0;">
@@ -480,21 +482,21 @@
                 <h2 data-toc="Backup &amp; moving" data-i18n data-i18n-attr="data-toc">Backup &amp; move to another computer</h2>
                 <p class="text-muted" data-i18n>One zip with everything: database (projects, corrections, glossary, logs), settings (without this PC's folder path), your fonts, all page images + OCR results (and, if ticked below, the API keys, the models, the study results and this browser's preferences). On the new computer install the app, open this page and import the zip - everything is put in the right place automatically.</p>
                 <details class="move-notes">
-                    <summary data-i18n>Moving between a PC and a laptop - what to check</summary>
+                    <summary data-i18n>Moving to another computer - what to check</summary>
                     <ul>
                         <li data-i18n><b>Work on one computer at a time.</b> Import <i>replaces</i> the projects on the other computer (the old ones are moved
                             aside into a <code>pre_import_backup_…</code> folder, not deleted) - nothing is merged. Export, import, go on there; to come back, export there and import here.</li>
                         <li data-i18n><b>Same app version</b> on both, or a newer one on the computer you import into. An older app cannot open a backup from a newer one.</li>
-                        <li data-i18n><b>GPU → laptop without an NVIDIA card:</b> if Settings &gt; OCR engine says <i>GPU</i>, set it to <i>Automatic</i> there (Automatic picks the CPU by itself).
-                            CPU threads set for a desktop can make a laptop hot - 2-4 is enough there.</li>
+                        <li data-i18n><b>Other hardware:</b> on a computer without an NVIDIA card, if Settings &gt; OCR engine says <i>GPU</i>, set it to <i>Automatic</i> there (Automatic picks the CPU by itself).
+                            CPU threads chosen for a strong desktop can make a laptop or an older computer hot - 2-4 is enough there.</li>
                         <li data-i18n><b>Fonts:</b> your fonts are in the zip; fonts installed in Windows are not. A bubble lettered with a Windows font the other computer lacks uses the default font there.</li>
-                        <li data-i18n><b>API keys</b> only if ticked - otherwise enter them again there. A zip with keys: keep it to yourself.</li>
+                        <li data-i18n><b>API keys</b> only if ticked - they are encrypted in the zip with a password you choose, and the import there asks for it. Without the box (or the password) enter them again there; a copy of the settings file is no help, the keys in it can only be read on this Windows account.</li>
                         <li data-i18n><b>Without the models</b> the other computer downloads the OCR and memory models on first use (internet needed, a few hundred MB).</li>
                     </ul>
                 </details>
                 <div class="row">
-                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Off by default: the zip then contains no API keys and no .env - safe to copy or share, you enter the keys again on the new computer. Tick it only for a zip that stays with you." data-i18n-attr="title">
-                        <input type="checkbox" id="backupSecretsCheckbox"> <span data-i18n>Include API keys and .env (keep such a zip private)</span>
+                    <label style="display:flex; align-items:center; gap:6px; margin:0;" title="Off by default: the zip then contains no API keys and no .env, you enter the keys again on the new computer. Ticked: Export asks for a password, the keys are encrypted with it inside the zip, and the import asks for the same password." data-i18n-attr="title">
+                        <input type="checkbox" id="backupSecretsCheckbox"> <span data-i18n>Include API keys and .env (encrypted with a password you choose)</span>
                     </label>
                 </div>
                 <div class="row">
@@ -542,7 +544,9 @@
                     <ol>
                         <li data-i18n>If you may come back: <a href="#backup">Export all data</a> - one zip with projects, memory, glossary and settings.</li>
                         <li data-i18n>Close OpenKeyTranslate (its window; started from the source code: its console too).</li>
-                        <li data-i18n>Double-click <b>Uninstall OpenKeyTranslate.bat</b> in the program folder (from the source code: <code>python launcher.py --uninstall</code>). It lists everything below with its size - your projects and the database are listed but not marked. What stays marked goes to the Recycle Bin after you confirm (Restore there brings it back); the program folder goes last.</li>
+                        <li><span data-i18n>Press <b>Start the uninstall</b> below and then close OpenKeyTranslate - or double-click <b>Uninstall OpenKeyTranslate.bat</b> in the program folder (from the source code: <code>python launcher.py --uninstall</code>). A window lists everything below with its size - your projects and the database are listed but not marked. What stays marked goes to the Recycle Bin after you confirm (Restore there brings it back); the program folder goes last.</span>
+                            <div class="row"><button type="button" class="danger" id="uninstallStartBtn" title="Opens the uninstall window, which waits until you close OpenKeyTranslate. Nothing is moved before you confirm the list there; closing that window cancels." data-i18n data-i18n-attr="title">Start the uninstall</button></div>
+                        </li>
                         <li><span data-i18n>Or by hand - these folders (the model caches only when no other program uses PaddleOCR):</span>
                             <div id="uninstallFolders" class="uninstall-folders"><span class="text-muted" data-i18n>Press Check sizes.</span></div>
                         </li>
