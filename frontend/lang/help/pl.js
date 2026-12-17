@@ -110,7 +110,7 @@ export function topics({ key, mark, tag, items, EX }) {
                         <span class="help-if"><b>8 GB lub więcej</b>: model 7-12B w Q4 (plik około 4,5-7 GB) - wyraźnie lepszy.</span>
                         <span class="help-if"><b>Bez karty NVIDIA / AMD</b>: działa na procesorze - minuty na stronę.</span></li>
                     <li><code>ollama list</code> pokazuje dokładną nazwę modelu.</li>
-                    <li>Ustawienia &rsaquo; Tłumaczenie i klucze API &rsaquo; <b>+ Dodaj klucz</b>: dostawca <b>Zgodne z OpenAI</b>,
+                    <li>Ustawienia &rsaquo; Tłumaczenie i klucze API &rsaquo; <b>+ Dodaj klucz</b>: dostawca <b>Zgodny z OpenAI</b>,
                         adres <i>Ollama (local)</i> z listy (<code>http://localhost:11434/v1</code>), klucz pusty, model = nazwa
                         z <code>ollama list</code> (<b>Modele</b> je wypisuje). Naciśnij <b>Test</b>.</li>
                     <li>Uruchamianie ze źródeł z wersją GPU OCR: Ustawienia &rsaquo; Silnik OCR &rsaquo; <b>CPU</b>, żeby OCR nie

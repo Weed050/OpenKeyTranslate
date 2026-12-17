@@ -262,7 +262,9 @@
     <ol>
       <li>Darmowy klucz: <a href="https://console.groq.com/keys">console.groq.com/keys</a> (Groq) albo dla Gemini
         wpisz w wyszukiwarkę <b>Google AI Studio API key</b>. Zaloguj się, <b>Get API key</b> / <b>Create API key</b>, skopiuj.
-        AI Studio działa tylko z kontem Google osoby dorosłej – zamiast niego pokazuje stronę o wymaganym wieku.</li>
+        <br><i>Google pokazał stronę o wymaganiach wiekowych zamiast AI Studio?</i> AI Studio działa tylko na koncie
+        Google osoby dorosłej (z potwierdzonym wiekiem, nie szkolnym ani służbowym) – zaloguj się innym kontem albo
+        weź klucz Groq.</li>
       <li><b class="ui">Ustawienia › Tłumaczenie i klucze API</b> (albo link z czerwonego powiadomienia). Jest tam już pusty
         wiersz klucza; kolejne: <b class="ui">+ Dodaj klucz</b>.</li>
       <li><span class="num-mark">1</span> wybierz dostawcę (Groq / Gemini), <span class="num-mark">2</span> wklej klucz –
@@ -273,11 +275,18 @@
     <figure class="shot full"><img src="img/03_klucz.png" alt=""><figcaption>Klucz Gemini dodany i sprawdzony (na obrazku klucz przykładowy).</figcaption></figure></div>
     <div class="note ok">Kilka kluczy (Groq + Gemini) można mieszać: gdy jeden wyczerpie dzienny limit, tłumaczy następny.
       Nazwa klucza (pierwsze pole) jest widoczna w historii tłumaczeń.</div>
-    <div class="note">Bez klucza albo bez internetu: model na tym komputerze. Zainstaluj Ollamę (ollama.com), w terminalu
-      <code>ollama pull &lt;model&gt;</code>, potem <b class="ui">+ Dodaj klucz</b> → dostawca <b>OpenAI-compatible</b>, adres
-      <i>Ollama (local)</i>, klucz pusty, model z <code>ollama list</code> → <b class="ui">Test</b>. Karta z 4 GB uciągnie
-      tylko mały model (np. Bielik 4.5B Q4 – krótkie strony, częste błędy); z ≥ 8 GB jest wyraźnie lepiej. Zwykle wolniej
-      i słabiej niż w chmurze. Krok po kroku i zmierzone ograniczenia: <b class="ui">Pomoc › Model lokalny (Ollama)</b>.</div>
+    <div class="note"><b>Bez klucza albo bez internetu: model na tym komputerze (Ollama).</b> Zwykle wolniej i słabiej
+      niż w chmurze; karta z 4 GB uciągnie tylko mały model (np. Bielik 4.5B Q4 – krótkie strony, częste błędy), z ≥ 8 GB
+      jest wyraźnie lepiej.
+      <ol style="margin:3px 0 0;">
+        <li>Zainstaluj program Ollama ze strony ollama.com.</li>
+        <li><b>W wierszu polecenia</b> (Start → wpisz <i>cmd</i> → Enter): <code>ollama pull &lt;nazwa modelu&gt;</code>
+          pobiera model, <code>ollama list</code> pokazuje nazwy pobranych.</li>
+        <li><b>W OpenKeyTranslate:</b> <b class="ui">Ustawienia › Tłumaczenie i klucze API › + Dodaj klucz</b> → dostawca
+          <b class="ui">Zgodny z OpenAI</b>, adres <i>Ollama (local)</i> z listy, pole klucza puste, model = nazwa
+          z <code>ollama list</code> → <b class="ui">Test</b>.</li>
+      </ol>
+      Nazwy modeli i zmierzone ograniczenia: <b class="ui">Pomoc › Model lokalny (Ollama)</b>.</div>
   </div>
 </section>
 
@@ -314,8 +323,8 @@
     </ol>
     <figure class="shot full"><img src="img/04_nowy_projekt.png" alt=""><figcaption>Nowy projekt z folderu „Lighthouse” (wymyślony komiks z jednym rozdziałem).</figcaption></figure></div>
     <div class="keep"><p>Projekt pojawia się na liście; <b class="ui">Otwórz</b> prowadzi do listy jego stron. Pliki projektu (kopie stron,
-    tłumaczenia) są w <code>%APPDATA%\OpenKeyTranslate\projects_workspace</code>, nie w folderze programu – nowa wersja
-    programu może go po prostu zastąpić. Menu <b>⋯</b> przy projekcie: zmiana nazwy, archiwum, usunięcie.</p>
+    tłumaczenia) są w <code>%APPDATA%\OpenKeyTranslate\projects_workspace</code>, a nie w folderze programu – dlatego
+    przy aktualizacji folder programu można zastąpić nową wersją, a projekty zostają. Menu <b>⋯</b> przy projekcie: zmiana nazwy, archiwum, usunięcie.</p>
     <figure class="shot full"><img src="img/05_projekty.png" alt=""><figcaption>Lista projektów: Pierwsze kroki odhaczone do kroku 4, projekt gotowy do otwarcia.</figcaption></figure></div>
   </div>
 </section>
@@ -551,10 +560,10 @@
     <div class="keep"><h2><span class="num">i</span>Dane, kopia, odinstalowanie</h2>
     <ul>
       <li>Projekty, baza, ustawienia i logi: <code>%APPDATA%\OpenKeyTranslate</code>. Klucze API są tam zaszyfrowane
-        dla twojego konta Windows – skopiowany plik ustawień nie zadziała na innym komputerze.</li>
-      <li>Przeniesienie na inny komputer: Ustawienia › <b>Kopia zapasowa</b> – jeden plik ZIP. Klucze API są w nim tylko
-        po zaznaczeniu <b class="ui">Dołącz klucze API i .env</b>, zaszyfrowane hasłem, które wybierzesz (import pyta
-        o to samo hasło); bez tego wklejasz klucze na nowym komputerze jeszcze raz.</li>
+        przez Windows dla twojego konta – ktoś, kto skopiuje sam plik ustawień, nie odczyta z niego kluczy.</li>
+      <li>Przeniesienie na inny komputer, razem z kluczami: Ustawienia › <b>Kopia zapasowa</b> – jeden plik ZIP. Zaznacz
+        <b class="ui">Dołącz klucze API i .env</b> i wybierz hasło; na nowym komputerze import zapyta o to hasło i klucze
+        od razu działają. Bez zaznaczenia klucze wklejasz tam jeszcze raz.</li>
       <li>Nowa wersja: rozpakuj nowy zip w miejsce starego folderu – dane zostają.</li>
     </ul>
     <p><b>Odinstalowanie:</b> <b class="ui">Ustawienia › Miejsce na dysku i odinstalowanie › Rozpocznij
