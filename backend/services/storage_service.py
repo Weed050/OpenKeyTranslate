@@ -197,6 +197,10 @@ def delete_item(item_id: str) -> dict:
     item = next((i for i in _items() if i["id"] == item_id), None)
     if item is None or not item["deletable"]:
         raise ValueError(f"'{item_id}' cannot be deleted from the app.")
+    if item_id == "import_leftovers":
+        from services.backup_service import JOB_RUNNING, running_job
+        if running_job():                                # the folder an import (maybe paused) is unpacking into is here
+            raise ValueError(JOB_RUNNING)
     freed = kept = 0
     for path in item["paths"]:
         if not os.path.exists(path):

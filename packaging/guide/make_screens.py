@@ -3,7 +3,7 @@
 
 """
 Takes the pictures of the illustrated start guide (instrukcja_uruchomienia.html -> img/): the real app, driven step by
-step in headless Microsoft Edge - first start, a key, a project, OCR + translation, a correction, cleaning, Lettering,
+step in a headless browser - first start, a key, a project, OCR + translation, a correction, cleaning, Lettering,
 export, the optional AI model (install, Redraw (AI), remove) and a keyboard shortcut.
 
 Why a script and not screenshots by hand: the interface changes with every release and the pictures must change with
@@ -22,7 +22,8 @@ Nothing of the user's is touched or shown:
     process in docs mode (OKT_DOCS_BUILD=1, APPDATA in the temporary folder), the model file only read.
 The OCR and memory models are read from their usual caches (already downloaded by the app).
 
-Usage (Windows, Edge, the backend's venv): python packaging/guide/make_screens.py [--keep] [--lama <big-lama.pt>]
+Usage (Windows, Edge / Chrome / Brave, the backend's venv):
+    python packaging/guide/make_screens.py [--keep] [--lama <big-lama.pt>]
 Then: python packaging/guide/build_pdf.py, and commit img/ + the PDF.
 """
 
@@ -39,14 +40,13 @@ import time
 import urllib.request
 
 import websockets
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import comic_pages  # noqa: E402
+from build_pdf import find_browser  # noqa: E402
 
-EDGE_PATHS = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-              r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]
 WIDTH, HEIGHT = 1440, 900
 # made-up key for the Settings screenshot; split so the secret scan (pre-commit / gitleaks) does not take it for a key
 FAKE_KEY = "AIza" + "Sy-PRZYKLAD-nie-prawdziwy-klucz-0000"
@@ -381,7 +381,7 @@ async def walk(b: Browser, base: str, api: str, workspace: str, stages: str, lam
                                                      "document.getElementById('cleanAreaBtn')"], pad=12)
     await b.click(q("#cleanToolMenu button[data-tool=clean]"), 0.6)
     box = await b.page_rect(30, 904, 450, 1040)
-    a, z = await b.page_point(280, 950), await b.page_point(322, 984)
+    a, z = await b.page_point(282, 950), await b.page_point(331, 984)
     await b.drag(a, z, release=False)
     await asyncio.sleep(0.4)
     await b.shot("15_wyczysc_rysowanie", clip=[box], pad=0, scale=2)
@@ -391,6 +391,10 @@ async def walk(b: Browser, base: str, api: str, workspace: str, stages: str, lam
     await asyncio.sleep(1)
     shutil.copyfile(os.path.join(workspace, "processed", "Chapter_1", "ocr_page_001_inpainted.png"),
                     os.path.join(stages, "after_clean.png"))
+    before, after = (Image.open(os.path.join(stages, f"after_{x}.png")).convert("RGB") for x in ("ocr", "clean"))
+    if not ImageChops.difference(before, after).getbbox():
+        raise RuntimeError("the clean changed nothing: no dots of the caption were left on the page, so pictures 15 "
+                           "and k2 would show nothing (comic_pages.py, night)")
     await b.js("document.querySelectorAll('.save-toast button').forEach(x => x.click()); true")
 
     print("9. accept, Lettering, export")
@@ -458,6 +462,7 @@ async def walk(b: Browser, base: str, api: str, workspace: str, stages: str, lam
         await b.type("document.getElementById('letterSize')", "110")
         await b.key("Tab", "Tab", 9, wait=2.5)
         await b.click(q("#bubbleDetail button[data-act=bold], button[data-act=bold]"), 3)
+        night = await b.page_rect(24, 904, 876, 1326)          # again: the page may have moved in the view
         await b.shot("23b_przerysuj_sklad", clip=[night], pad=0, scale=1.5)
         for f in os.listdir(stages):
             if f.startswith("exported"):
@@ -591,9 +596,9 @@ def main() -> int:
         ai_gallery(args.lama, args.out)
         return 0
 
-    edge = next((p for p in EDGE_PATHS if os.path.isfile(p)), None) or shutil.which("msedge")
-    if not edge:
-        print("Microsoft Edge not found.")
+    program = find_browser()
+    if not program:
+        print("No Edge, Chrome or Brave found - install one of them.")
         return 1
     lama = os.path.isfile(args.lama)
     if not lama:
@@ -626,9 +631,9 @@ def main() -> int:
                     return 1
                 time.sleep(0.5)
 
-        browser = subprocess.Popen([edge, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--lang=pl-PL",
+        browser = subprocess.Popen([program, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--lang=pl-PL",
                                     f"--remote-debugging-port={args.cdp_port}",
-                                    f"--user-data-dir={os.path.join(temp, 'edge')}", f"--window-size={WIDTH},{HEIGHT}",
+                                    f"--user-data-dir={os.path.join(temp, 'profile')}", f"--window-size={WIDTH},{HEIGHT}",
                                     "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(60):
             try:

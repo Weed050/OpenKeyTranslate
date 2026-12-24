@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from core.database import get_db
 from models.models import Chapter, Project
 from services.chapter_import import ChapterImportError, build_preview, import_selected
+from utils.ui_text import details
 
 router = APIRouter(prefix="/projects", tags=["Chapters"])
 
@@ -78,7 +79,8 @@ def import_chapters(project_id: int, payload: ImportRequest, db: Session = Depen
             order_mode=payload.order_mode
         )
     except ChapterImportError as e:
-        raise HTTPException(status_code=409, detail="Import blocked:\n- " + "\n- ".join(e.errors))
+        raise HTTPException(status_code=409, detail={"message": "Import blocked:\n- " + "\n- ".join(e.errors),
+                                                     "errors": details(e.errors)})
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Import failed (rolled back): {e}")
     return {"message": f"Added {result['chapters_added']} chapter(s), {result['pages_added']} page(s).", **result}
@@ -99,4 +101,5 @@ def delete_many_chapters(payload: DeleteManyRequest, db: Session = Depends(get_d
         deleted.append(ch.number)
         db.delete(ch)  # cascades to pages
     db.commit()
-    return {"message": f"Deleted {len(deleted)} chapter(s), {pages_removed} page(s).", "deleted": deleted}
+    return {"message": f"Deleted {len(deleted)} chapter(s), {pages_removed} page(s).", "deleted": deleted,
+            "pages": pages_removed}

@@ -38,9 +38,16 @@ export const ready = I ? I.ready : Promise.resolve();
 /**
  * The translation of a text held in a VARIABLE - one written elsewhere as a plain literal: N_('…') in a module that
  * cannot import this one (js/shortcuts.js, js/theme.js), or a fixed text the backend sends that check_lang.py collects
- * from its source (BACKEND_TEXTS there). _() itself takes literals only, so that check_lang.py can find every text.
+ * from its source (BACKEND_TEXTS, BACKEND_CALLS there). _() itself takes literals only, so that check_lang.py can find every text.
  */
 export const tr = (text, params) => _(String(text ?? ""), params);
+
+/**
+ * A backend sentence with values in it (backend/utils/ui_text.py: {message, text, args}) in the interface language;
+ * `fallback` (an English text) when there is none - an answer of an older backend, or a library's own error.
+ */
+export const trDetail = (detail, fallback = "") =>
+    (detail && typeof detail.text === "string" ? tr(detail.text, detail.args) : String(detail?.message || fallback || ""));
 
 /** The translation escaped for innerHTML, then the params put in as HTML. */
 export function _h(key, params) {

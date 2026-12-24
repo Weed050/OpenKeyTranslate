@@ -14,6 +14,7 @@ import re
 import shutil
 from models.schemas import SettingsSchema
 from core import secret_store
+from utils.ui_text import UiText, details
 from utils.paths import is_inside, same_path      # 'C:/x/y' (Tk dialog) = 'C:\\x\\y' (APPDATA)
 from core.config import (APP_ROOT_DIR, load_settings, save_settings, get_default_app_root, APP_VERSION, DATABASE_PATH,
                          SETTINGS_FILE)
@@ -75,10 +76,13 @@ async def update_settings(new_settings: SettingsSchema):
     """
     old_path = APP_ROOT_DIR
     new_path = new_settings.app_root_dir
-    migration_msg = "Settings saved successfully."
+    migration_msg, code = "Settings saved successfully.", "saved"
 
     # Handle data migration if requested and path has changed
     if new_settings.migrate_data and not same_path(old_path, new_path):
+        from services.backup_service import JOB_RUNNING, running_job
+        if running_job():                                    # a paused import has its files in the old folder
+            raise HTTPException(status_code=409, detail=JOB_RUNNING)
         if not os.path.exists(old_path):
             raise HTTPException(status_code=404, detail="Source directory doesn't exist.")
         if is_inside(new_path, old_path) or is_inside(old_path, new_path):
@@ -88,9 +92,8 @@ async def update_settings(new_settings: SettingsSchema):
         # Prevent automated migration of oversized directories
         size_mb = get_dir_size_mb(old_path)
         if size_mb > 500:  # 500MB safety threshold
-            return {
-                "message": f"Directory is too large ({size_mb:.2f} MB) for automatic migration. Please move it manually."
-            }
+            return {"code": "too_large", "size_mb": round(size_mb), "path": old_path,
+                    "message": f"Directory is too large ({size_mb:.2f} MB) for automatic migration. Please move it manually."}
 
         try:
             print(f"Migration started: {old_path} -> {new_path}")
@@ -100,10 +103,11 @@ async def update_settings(new_settings: SettingsSchema):
             # Attempt to clean up the legacy directory
             try:
                 shutil.rmtree(old_path)
-                migration_msg = "Data migrated successfully."
+                migration_msg, code = "Data migrated successfully.", "moved"
             except PermissionError:
                 # Common fallback when SQLite database file is still locked/active
                 migration_msg = "Data copied. Please close the app to manually delete the old folder (database file is currently in use)."
+                code = "copied"
 
         except Exception as e:
 
@@ -122,7 +126,7 @@ async def update_settings(new_settings: SettingsSchema):
 
     save_settings(current_settings)
 
-    return {"message": f"{migration_msg} Please restart the application to apply changes."}
+    return {"code": code, "path": old_path, "message": f"{migration_msg} Please restart the application to apply changes."}
 
 @router.post("/reset-to-default")
 async def reset_to_default():
@@ -306,7 +310,8 @@ async def update_translation_settings(payload: dict):
                 else:                                           # ... unless it would now go somewhere else
                     value = ""
                     if secret:
-                        notes.append(f"Key '{label}': paste it again - it moved to another provider / server address.")
+                        notes.append(UiText("Key '{label}': paste it again - it moved to another provider / server "
+                                            "address.", label=label))
             entry["api_key"] = value
             key_model = str(k.get("model") or "").strip()
             if key_model:                                       # empty = the provider's default model
@@ -321,7 +326,8 @@ async def update_translation_settings(payload: dict):
 
     save_settings(current)
     reset_provider()
-    return {"message": "Translation settings saved and applied.", "notes": notes, "key_pool": _masked_pool()}
+    return {"message": "Translation settings saved and applied.", "notes": notes, "note_details": details(notes),
+            "key_pool": _masked_pool()}
 
 
 @router.post("/test-translation")
@@ -338,7 +344,8 @@ def test_translation():
     ms = int((time.monotonic() - start) * 1000)
     text = result.get("t", "").strip()
     if not text:
-        return {"ok": False, "message": "The provider answered but returned no translation."}
+        empty = UiText("The provider answered but returned no translation.")
+        return {"ok": False, "message": empty, "detail": empty.detail()}
     return {"ok": True, "key": provider.current_key_label, "model": provider.current_model, "ms": ms, "sample": text,
             "message": f"Key '{provider.current_key_label}' ({provider.current_model}) answered in {ms / 1000:.1f} s: "
                        f"\"Hello! Where are you going?\" -> \"{text}\""}

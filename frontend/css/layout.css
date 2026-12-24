@@ -396,6 +396,11 @@ html[data-keys="none"] .process-nokeys { display: block; }
 .ocr-notice-rows { display: flex; flex-direction: column; gap: 14px; width: 100%; }
 /* not over the sidebar (Settings / Projects links at its bottom) - next to it */
 body:has(.sidebar) .ocr-notice { left: calc(var(--sidebar-w) + 12px); }
+/* in the editor above the bar under the page (Export page, Accept page) */
+body:has(#editorLayout:not(.hidden)) .ocr-notice { bottom: 60px; }
+/* a menu the user opened is never under a notice (23.12.2026) */
+body:has(.cleanup-menu, .font-picker-pop, .combo-list, details[open] > .dash-menu-list, details[open] > .toolbar-more-menu, details[open] > .stage-filter-menu)
+  :is(.ocr-notice, .health-banner) { z-index: 15; }
 /* "Make it smaller" -> a pill with the progress; a click shows the whole notice again */
 .ocr-notice-min { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; padding: 0; border: none;
   background: transparent; color: var(--text-muted); font-size: 18px; line-height: 1; border-radius: var(--radius-sm); }

@@ -25,6 +25,7 @@ import time
 
 from core import secret_store
 from core.config import get_setting
+from utils.ui_text import UiText
 from .base import TranslationProvider, TranslationBatch, KeyCallError, RateLimited
 from .pool import KeyPool, scrub
 
@@ -121,16 +122,16 @@ def pool_entries(include_disabled: bool = False) -> list[dict]:
 
 
 def unusable_reason(entry: dict) -> str:
-    """'' when the key can be used, else why not (shown in Settings and the health check)."""
+    """'' when the key can be used, else why not (a UiText: Settings shows it translated; the health check, the log)."""
     if entry["provider"] not in PROVIDER_NAMES:
-        return f"unknown provider '{entry['provider']}'"
+        return UiText("unknown provider '{name}'", name=entry["provider"])
     if entry.get("unreadable"):
-        return "the saved key cannot be read on this Windows account - paste it again"
+        return UiText("the saved key cannot be read on this Windows account - paste it again")
     if not entry["model"]:
-        return "no model"
+        return UiText("no model")
     if entry["provider"] == "openai_compat":
-        return "" if entry["base_url"] else "no server address (base URL)"
-    return "" if entry["api_key"] else "no key"
+        return "" if entry["base_url"] else UiText("no server address (base URL)")
+    return "" if entry["api_key"] else UiText("no API key")
 
 
 def _settings_signature(entries: list[dict]) -> str:
@@ -172,14 +173,16 @@ def test_key(kid: str) -> dict:
     One tiny translation through ONE key, switched on or not (Settings: "Test" per key).
     -> {"ok", "kind" (ok / RateLimited / KeyRejected / OutOfCredits / Unreachable / Transient / ModelLooped / error /
         unusable), "message",
-        "model", "ms", "sample"}. Never contains the key.
+        "model", "ms", "sample", "detail"?: a fixed message for the page to translate}. Never contains the key.
     """
     entry = find_entry(kid)
     if entry is None:
-        return {"ok": False, "kind": "unusable", "message": "Key not found - save the settings first."}
+        gone = UiText("Key not found - save the settings first.")
+        return {"ok": False, "kind": "unusable", "message": gone, "detail": gone.detail()}
     reason = unusable_reason(entry)
     if reason:
-        return {"ok": False, "kind": "unusable", "message": f"Can't test: {reason}.", "model": entry["model"]}
+        return {"ok": False, "kind": "unusable", "message": f"Can't test: {reason}.", "detail": reason.detail(),
+                "model": entry["model"]}
     from .prompts import SYSTEM_PROMPT
     source = "Hello! Where are you going?"
     start = time.monotonic()
@@ -201,8 +204,8 @@ def test_key(kid: str) -> dict:
     record_success(entry)                                    # a Test is a request like any other (it counts too)
     text = next((t.translation for t in result.translations if t.id == "t"), "").strip()
     if not text:
-        return {"ok": False, "kind": "error", "model": entry["model"], "ms": ms,
-                "message": "The server answered, but without a translation (the model may not follow JSON instructions)."}
+        empty = UiText("The server answered, but without a translation (the model may not follow JSON instructions).")
+        return {"ok": False, "kind": "error", "model": entry["model"], "ms": ms, "message": empty, "detail": empty.detail()}
     return {"ok": True, "kind": "ok", "model": entry["model"], "ms": ms, "source": source, "sample": text,
             "message": f"{entry['model']} answered in {ms / 1000:.1f} s"}
 

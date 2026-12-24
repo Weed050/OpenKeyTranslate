@@ -3,11 +3,11 @@
  * @description Lettering mode of the editor: placing the translated text on the page. The same page, list and
  * zoom as Translate mode; one button under the image (or the toggleMode shortcut) switches between them.
  *
- * - The image always shows the typeset page (server render), so what you see is what an export writes.
- * - Every drawn bubble's text area is a box on the page (GET /pages/{id}/layout). The selected box can be moved
- *   (drag), resized (corners - also when it is rotated) and turned (the knob above it). On release the change is
- *   stored in the bubble's "layout" (PATCH .../layout) and the page is rendered again.
- * - The side panel sets font size (auto or fixed), alignment, rotation and the white outline, or resets everything.
+ * - The clean page with every text over it as a picture of its own, drawn by the export's code - what you see is what an
+ *   export writes. Dragging, resizing, turning, lining up, the magnet, several texts at once: js/editor-lettering-stage.js.
+ * - The side panel sets size, font, alignment, rotation, colours... of the selected text or of ALL selected ones. A
+ *   change is stored in each bubble's "layout" (PATCH .../layout); Ctrl+Z takes the last one back.
+ * - The words are edited on the page: a double-click on a text (js/editor-inline.js) -> changeWords.
  * - Font, bold / italic, letters and outline can be made the PROJECT's style ("Use in whole project", stored in the
  *   project folder - services/project_prefs.py): every bubble without a style of its own uses it, also on pages
  *   processed later and in exports. (Before 2026-11-05 the style "carried over" in the browser only to bubbles the
@@ -22,18 +22,29 @@ import { api, API_BASE } from "./api.js";
 import { pageId, state, el, escapeHtml, showToast, showExported } from "./editor-shared.js";
 import { askOk } from "./dialogs.js";
 import { _, _n, _h, escHtml } from "./lang.js";
+import { renderMergeBar } from "./editor-merge.js";
+import { initStage, renderStage, clearStage, settleStage, previewLook, selectedIds, pickAll, dropPicks, lineUp, spaceOut,
+         toPageMiddle, snapOn, setSnap, lineUpByFirst, setLineUpByFirst } from "./editor-lettering-stage.js";
 
 const MODE_KEY = "okt-editor-mode";
 const EXPORT_KEY = "okt-export-options";
 
-/** Callbacks from editor.js: select(i), rerender(), refreshImage(), saveIfChanged(), acceptOpen(), status(bubble),
- *  navigate(dir), shortcutLabel(actionId), renderReview(slot) (page review controls, js/editor-review.js). */
+/** Callbacks from editor.js: select(i), rerender(), refreshImage(), rightImage() (another page image only when the mode
+ *  needs one), saveIfChanged(), saveWords(bubble, text), acceptOpen(), status(bubble), navigate(dir), shortcutLabel(actionId), renderReview(slot)
+ *  (page review controls, js/editor-review.js). */
 let hooks = {};
 
 export function initLettering(editorHooks) {
     hooks = editorHooks;
     try { state.mode = localStorage.getItem(MODE_KEY) === "lettering" ? "lettering" : "translate"; } catch { state.mode = "translate"; }
     state.layout = {};
+    initStage({
+        select: hooks.select,
+        rerender: hooks.rerender,
+        change: changeLayouts,
+        changeByLook,
+        preview: async (items) => (await api.pages.previewLayout(pageId, items)).bubbles,
+    });
 }
 
 export function isLettering() {
@@ -66,9 +77,9 @@ function letteringBlocker() {
 
 export async function setMode(mode, { quiet = false } = {}) {
     if (mode === state.mode) return;
+    // typed text first: it used to be checked BEFORE saving, so an edited last bubble blocked the switch
+    if (!(await hooks.saveIfChanged())) return;
     if (mode === "lettering") {
-        // typed text first: it used to be checked BEFORE saving, so an edited last bubble blocked the switch
-        if (!(await hooks.saveIfChanged())) return;
         let blocked = letteringBlocker();
         if (blocked?.onlyOpen) {
             // the last bubble is open and unchanged: switching modes = moving on from it, as the arrow does
@@ -89,10 +100,11 @@ export async function setMode(mode, { quiet = false } = {}) {
             return;
         }
     }
+    await layoutSaved();
     state.mode = mode;
     try { localStorage.setItem(MODE_KEY, mode); } catch { /* this page only */ }
     await enterCurrentMode();
-    if (!quiet) showToast(mode === "lettering" ? _("Lettering: drag the text boxes on the page") : _("Translate: review and edit the text"), 2200);
+    if (!quiet) showToast(mode === "lettering" ? _("Lettering: drag the texts on the page") : _("Translate: review and edit the text"), 2200);
 }
 
 export function toggleMode() {
@@ -102,18 +114,23 @@ export function toggleMode() {
 /** Apply state.mode after a page load or a switch: preview image, text areas, panel, mode bar. */
 export async function enterCurrentMode() {
     document.body.classList.toggle("lettering-mode", isLettering());
+    renderModeBar();            // before the wait below: a page that opens is fitted to the space the bar leaves
     if (isLettering()) {
         if (state.previewBeforeLettering === undefined) state.previewBeforeLettering = !!state.preview;
         state.preview = !state.letteringTextHidden;     // Preview text off in Lettering = the clean page under the boxes
+        state.mergePicks = [];                          // Shift+click picks texts here, not bubbles to merge
+        renderMergeBar();
         await loadLayout();
     } else {
         if (state.previewBeforeLettering !== undefined) state.preview = state.previewBeforeLettering;
         state.previewBeforeLettering = undefined;
         state.layout = {};
+        state.letterPicks = [];
+        undoSteps.length = 0;
+        clearStage();
     }
     document.getElementById("previewBtn")?.classList.toggle("primary", !!state.preview);
-    hooks.refreshImage();
-    renderModeBar();
+    hooks.rightImage();
     hooks.rerender();
 }
 
@@ -131,6 +148,14 @@ export async function checkReviewedOnLoad() {
     await enterCurrentMode();
 }
 
+/** The clean page changed (a clean tool, Skip...): the letters' automatic colour may follow it. */
+export async function reloadLayout() {
+    if (!isLettering()) return;
+    await layoutSaved();
+    await loadLayout();
+    redraw();
+}
+
 async function loadLayout() {
     if (state.projectId && state.projectStyleFor !== state.projectId) {
         try {
@@ -140,7 +165,10 @@ async function loadLayout() {
     }
     try {
         const { bubbles } = await api.pages.layout(pageId);
-        state.layout = Object.fromEntries(bubbles.map((p) => [p.bubble_id, p]));
+        drawn = placementsById(bubbles);
+        state.layout = { ...drawn };
+        // false = a backend started before the texts were pictures of their own (the page image has them drawn in)
+        state.letterLayers = bubbles.every((p) => "text_image" in p);
     } catch (e) {
         state.layout = {};
         if (state.bubbles.some((b) => !b.skip && (b.translation || "").trim())) showToast(_("Text areas: {error}", { error: e.message }), 4000);
@@ -251,6 +279,7 @@ function openExportMenu(anchor) {
 /** folder: another folder than the project's exported one ("" = the project folder). */
 export async function exportPage(folder = "") {
     if (!(await hooks.saveIfChanged())) return;
+    await layoutSaved();
     const opts = { ...exportOptions(), path: folder || "" };
     try {
         const r = await api.pages.exportPage(pageId, opts);
@@ -265,110 +294,288 @@ export async function exportPage(folder = "") {
     }
 }
 
-/* ------------------------------------------------------------------ text boxes on the page */
+/* ------------------------------------------------------------------ the texts on the page */
 
-const rad = (deg) => (deg * Math.PI) / 180;
-
-/** Draw every text area (called by editor.js renderBubbleOutlines instead of the OCR outlines). */
+/** Every text and its frame over the page (called by editor.js renderBubbleOutlines instead of the OCR outlines). */
 export function renderLetteringOverlay(scale) {
-    el.imageCanvas.querySelectorAll(".letter-area").forEach((n) => n.remove());
-    state.bubbles.forEach((bubble, index) => {
-        const p = state.layout[bubble.bubble_id];
-        if (!p) return;
-        const selected = index === state.selectedIndex;
-        const box = document.createElement("div");
-        box.className = "letter-area" + (selected ? " selected" : "") + (p.overflow ? " overflow" : "") + (p.manual_box ? " manual" : "");
-        placeBox(box, p.box, p.angle, scale);
-        box.title = p.overflow ? _("Bubble {n} - the text does not fit", { n: index + 1 }) : _("Bubble {n}", { n: index + 1 });
-        box.innerHTML = `<span class="letter-index">${index + 1}</span>`;
-        if (selected) {
-            // corners: both sides at once; edges (the whole side can be grabbed): that side only
-            const sideTip = _h("Drag: move this side (Alt: both opposite sides)");
-            box.insertAdjacentHTML("beforeend", ["n", "s", "e", "w"].map((h) => `<i class="le le-${h}" data-h="${h}" title="${sideTip}"></i>`).join("")
-                + ["nw", "ne", "sw", "se"].map((h) => `<i class="lh lh-${h}" data-h="${h}"></i>`).join("")
-                + `<i class="lrot" data-h="rotate" title="${_h("Turn (Shift: free, otherwise snaps to 5°)")}"></i>`);
-            box.addEventListener("mousedown", (e) => startDrag(e, bubble.bubble_id, box, scale));
-        } else {
-            box.addEventListener("click", () => hooks.select(index));
-        }
-        el.imageCanvas.appendChild(box);
-    });
-}
-
-function placeBox(node, b, angle, scale) {
-    Object.assign(node.style, {
-        left: `${b[0] * scale}px`, top: `${b[1] * scale}px`,
-        width: `${(b[2] - b[0]) * scale}px`, height: `${(b[3] - b[1]) * scale}px`,
-        transform: angle ? `rotate(${angle}deg)` : "",
-    });
-}
-
-function startDrag(e, bubbleId, node, scale) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const p = state.layout[bubbleId];
-    const kind = e.target.dataset.h || "move";
-    const [x1, y1, x2, y2] = p.box;
-    const start = { x: e.clientX, y: e.clientY, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: x2 - x1, h: y2 - y1, angle: p.angle || 0 };
-    const canvasRect = el.imageCanvas.getBoundingClientRect();
-    let box = [...p.box];
-    let angle = start.angle;
-    let moved = false;
-
-    const onMove = (ev) => {
-        const dx = (ev.clientX - start.x) / scale;
-        const dy = (ev.clientY - start.y) / scale;
-        if (!moved && Math.hypot(dx, dy) * scale < 3) return;
-        moved = true;
-        if (kind === "move") {
-            box = [x1 + dx, y1 + dy, x2 + dx, y2 + dy];
-        } else if (kind === "rotate") {
-            const mx = (ev.clientX - canvasRect.left) / scale - start.cx;
-            const my = (ev.clientY - canvasRect.top) / scale - start.cy;
-            angle = (Math.atan2(mx, -my) * 180) / Math.PI;
-            if (!ev.shiftKey) angle = Math.round(angle / 5) * 5;
-        } else {
-            // resize in the box's own (rotated) frame; the opposite corner / side stays where it is. A side handle
-            // (n / s / e / w) changes one direction only (sx or sy = 0)
-            const a = rad(start.angle);
-            const lx = dx * Math.cos(a) + dy * Math.sin(a);
-            const ly = -dx * Math.sin(a) + dy * Math.cos(a);
-            const sx = kind.includes("e") ? 1 : kind.includes("w") ? -1 : 0;
-            const sy = kind.includes("s") ? 1 : kind.includes("n") ? -1 : 0;
-            if (ev.altKey) {                         // Alt: grow / shrink evenly in every direction, the centre stays
-                const w = sx ? Math.max(12, start.w + 2 * sx * lx) : start.w;
-                const h = sy ? Math.max(12, start.h + 2 * sy * ly) : start.h;
-                box = [start.cx - w / 2, start.cy - h / 2, start.cx + w / 2, start.cy + h / 2];
-                placeBox(node, box, angle, scale);
-                return;
-            }
-            const w = sx ? Math.max(12, start.w + sx * lx) : start.w;
-            const h = sy ? Math.max(12, start.h + sy * ly) : start.h;
-            const ax = -sx * start.w / 2, ay = -sy * start.h / 2;              // anchor in local coordinates
-            const gx = start.cx + ax * Math.cos(a) - ay * Math.sin(a);         // ... and on the page
-            const gy = start.cy + ax * Math.sin(a) + ay * Math.cos(a);
-            const nax = -sx * w / 2, nay = -sy * h / 2;
-            const cx = gx - (nax * Math.cos(a) - nay * Math.sin(a));
-            const cy = gy - (nax * Math.sin(a) + nay * Math.cos(a));
-            box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
-        }
-        placeBox(node, box, angle, scale);
-    };
-    const onUp = async () => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-        if (!moved) return;
-        const changes = kind === "rotate" ? { angle: Math.round(angle * 10) / 10 } : { box: box.map((v) => Math.round(v)) };
-        await patchLayout(bubbleId, changes);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    renderStage(scale);
 }
 
 /* ------------------------------------------------------------------ changes */
 
-/* ------------------------------------------------------------------ style of the whole project */
+const waiting = [];                 // changes on their way to the server, oldest first - shown on the page already
+let drawn = {};                     // the server's last answer: every text as it is really drawn ({id: placement})
+const undoSteps = [];               // [{items, words}] - what to send to take a change back, newest last
+const UNDO_MOST = 50;
+let queue = Promise.resolve();      // one change after another: the page JSON gets them in the order they were made
+
+/** Resolves when every change made so far is saved (before an export, a mode switch, another page). */
+export function layoutSaved() {
+    return queue;
+}
+
+const placementsById = (list) => Object.fromEntries(list.map((p) => [p.bubble_id, p]));
+
+/**
+ * Change one or several texts: items = [{bubble_id, ...changes as in PATCH .../layout}]. The new values show at once
+ * (showAtOnce), the server's answer replaces them. One text = one "layout" operation in the page's log, several (or a
+ * change with a name of its own, `how`) = ONE "layout_bulk".
+ *   shifts  {id: [dx, dy]} - the text only moves: its picture moves along without waiting
+ *   say     a message with Undo, for a change of several texts
+ */
+function changeLayouts(items, { how = "several", shifts = null, say = "", undo = true, always = false } = {}) {
+    if (!items.length) return queue;
+    const job = { items, how, shifts, bulk: always || items.length > 1 };
+    waiting.push(job);
+    showAtOnce(job);
+    redraw();
+    queue = queue.then(() => send(job, { undo, say: items.length > 1 ? say : "" }));
+    return queue;
+}
+
+/**
+ * A change worked out from how the texts ids look now (lining up, "+", a moved text): make(layout) gives {items, shifts}.
+ * Usually it is sent like any other. But when an earlier change of these texts is still on its way and only the server
+ * can tell what comes out of it, it is worked out in its turn, from the answer - "Line up" clicked right after a slow
+ * "Reset" used the old places and left a text beside the line. `shifts` (a drag) shows the move in the meantime.
+ */
+function changeByLook(ids, make, { shifts = null, ...options } = {}) {
+    if (!waiting.some((job) => unclear(job, ids, options.how))) {
+        const made = make(state.layout);
+        return changeLayouts(made.items, { ...options, shifts: made.shifts });
+    }
+    const job = { items: shifts ? ids.map((id) => ({ bubble_id: id })) : [], how: options.how, shifts, later: true };
+    waiting.push(job);
+    showAtOnce(job);
+    redraw();
+    queue = queue.then(async () => {
+        const made = make(drawn);
+        Object.assign(job, { ...made, later: false, bulk: made.items.length > 1 });
+        if (!made.items.length) {
+            settle(job);
+            redraw();
+            return;
+        }
+        if (isLettering()) {
+            state.layout = { ...drawn };
+            waiting.forEach(showAtOnce);
+            redraw();
+        }
+        await send(job, { undo: true, say: made.items.length > 1 ? options.say || "" : "" });
+    });
+    return queue;
+}
+
+/** Will this waiting change alter these texts in a way the page can not know yet? */
+function unclear(job, ids, how) {
+    if (job.later) return true;
+    const mine = job.items.filter((i) => ids.includes(i.bubble_id));
+    if (mine.some((i) => i.reset)) return true;
+    if (how === "font_size") return !!mine.length && !job.shifts && mine.some((i) => !state.layout[i.bubble_id]?.manual_size);
+    if (how === "angle") return mine.some((i) => i.angle === null);
+    if (MOVES.test(how)) return !!mine.length && !job.shifts;
+    return false;
+}
+
+const MOVES = /^(move|align_|space_|page_middle_|box_to_text)/;      // worked out from where the letters are
+
+/** A change is done: no longer shown in advance. */
+function settle(job) {
+    waiting.splice(waiting.indexOf(job), 1);
+    if (!waiting.length) settleStage();
+}
+
+function redraw() {
+    if (!isLettering()) return;
+    renderStage();
+    renderLetteringPanel();
+}
+
+async function send(job, { undo, say }) {
+    const step = { items: job.items.map((i) => lookOf(i.bubble_id)) };
+    let failed = null;
+    try {
+        const only = job.items[0];
+        const { bubble_id: id, ...changes } = only;
+        const r = job.bulk ? await api.pages.setLayouts(pageId, job.items, job.how) : await api.pages.setLayout(pageId, id, changes);
+        const layouts = job.bulk ? r.layouts : { [id]: r.layout };
+        for (const [bid, layout] of Object.entries(layouts)) {
+            const bubble = state.bubbles.find((b) => b.bubble_id === bid);
+            if (!bubble) continue;
+            if (Object.keys(layout).length) bubble.layout = layout;
+            else delete bubble.layout;
+        }
+        if (r.bubbles) drawn = placementsById(r.bubbles);
+        else if (r.placement) drawn = { ...drawn, [id]: r.placement };
+        if (isLettering()) state.layout = { ...drawn };
+        if (undo) {
+            undoSteps.push(step);
+            if (undoSteps.length > UNDO_MOST) undoSteps.shift();
+        }
+    } catch (e) {
+        failed = e;
+    }
+    waiting.splice(waiting.indexOf(job), 1);
+    if (failed) {
+        showToast(_("Lettering: {message}", { message: failed.message }), 5000);
+        if (isLettering()) await loadLayout();                          // what is really saved
+    } else if (say) {
+        showToast(say, 2500, { label: _("Undo"), run: undoLettering });
+    }
+    waiting.forEach(showAtOnce);
+    if (!waiting.length) settleStage();
+    if (!state.letterLayers && !failed) hooks.refreshImage();           // an older backend: the text is in the page image
+    redraw();
+}
+
+/** The request that brings a bubble back to how it is stored now. */
+function lookOf(id) {
+    const layout = state.bubbles.find((b) => b.bubble_id === id)?.layout || {};
+    return { bubble_id: id, reset: true, ...layout, ...("color" in layout ? { color_explicit: true } : {}) };
+}
+
+/** Ctrl+Z / the arrow in the panel: the last change of the lettering back (the changes made on this page view). */
+export function undoLettering() {
+    queue = queue.then(async () => {
+        const step = undoSteps.pop();
+        if (step?.words) {
+            const bubble = state.bubbles.find((b) => b.bubble_id === step.words.id);
+            if (!bubble || !(await hooks.saveWords(bubble, step.words.text))) { redraw(); return; }
+        }
+        const items = (step?.items || []).filter((i) => state.bubbles.some((b) => b.bubble_id === i.bubble_id));
+        if (!items.length) { redraw(); return; }
+        const job = { items, how: "undo", bulk: true };
+        waiting.unshift(job);
+        await send(job, { undo: false, say: "" });
+        showToast(_("Lettering change undone"), 1500);
+    });
+    return queue;
+}
+
+/* ---- the words, edited on the page (a double-click on the text, js/editor-inline.js) */
+
+const spaced = (text) => (text || "").replace(/\s+/g, " ").trim();
+
+/** What the field starts with: the user's own lines, when there are some and they are cut between words - else the plain
+ *  text (lines the app chose are not shown: saving them back would fix them for good). */
+export function wordsToEdit(bubble) {
+    const own = state.layout[bubble.bubble_id]?.manual_lines ? bubble.layout?.lines || [] : [];
+    return own.length > 1 && spaced(own.join(" ")) === spaced(bubble.translation) ? own.join("\n") : bubble.translation || "";
+}
+
+/**
+ * Save what was typed over a text: the words as a correction (the same request as Save in Translate: page, memory,
+ * glossary suggestions), Enter = the user's own line breaks, stored in the layout as the "Lines" field does. In the
+ * queue like every other change: a text dragged or resized a moment ago is saved first. -> promise of true = saved.
+ */
+export function changeWords(id, typed) {
+    const lines = typed.split("\n").map(spaced).filter(Boolean);
+    const words = lines.join(" ");
+    const now = state.bubbles.find((b) => b.bubble_id === id);
+    if (!now) return Promise.resolve(true);
+    if (!words) {
+        showToast(_("A text can not be empty here - Skip in Translate leaves a bubble without one"), 4500);
+        return Promise.resolve(true);
+    }
+    const job = { items: [], how: "words", later: true };           // others that need its look wait for it
+    waiting.push(job);
+    redraw();
+    let saved = true;
+    queue = queue.then(async () => {
+        const bubble = state.bubbles.find((b) => b.bubble_id === id);
+        const before = bubble?.translation || "";
+        const change = !!bubble && words !== spaced(before);
+        const hadLines = !!state.layout[id]?.manual_lines;
+        const look = lookOf(id);
+        if (change) saved = await hooks.saveWords(bubble, words);
+        const newLines = lines.length > 1 ? lines : null;
+        if (bubble && saved && (newLines || (hadLines && !change))) {
+            Object.assign(job, { items: [{ bubble_id: id, lines: newLines }], later: false, bulk: false });
+            await send(job, { undo: false, say: "" });
+        } else {
+            settle(job);
+            if (change && saved && isLettering()) {
+                await loadLayout();                                 // the text as it is drawn now
+                waiting.forEach(showAtOnce);
+                if (!state.letterLayers) hooks.refreshImage();
+            }
+        }
+        if (bubble && saved) {                                      // Ctrl+Z: the old words, then the old look
+            undoSteps.push({ items: [look], ...(change ? { words: { id, text: before } } : {}) });
+            if (undoSteps.length > UNDO_MOST) undoSteps.shift();
+        }
+        redraw();
+    });
+    return queue.then(() => saved);
+}
+
+/** The new values in state.layout before the server answers, so the panel and the frames follow without a jump. */
+function showAtOnce(job) {
+    for (const { bubble_id: id, reset, ...c } of job.items) {
+        const p = state.layout[id];
+        if (!p || reset) continue;
+        const n = { ...p };
+        if ("box" in c) { n.manual_box = !!c.box; if (c.box) n.box = c.box; }
+        if ("font_size" in c) { n.manual_size = !!c.font_size; if (c.font_size) n.font_size = c.font_size; }
+        if ("angle" in c) { n.manual_angle = c.angle !== null; if (c.angle !== null) n.angle = levelAngle(c.angle); }
+        if ("lines" in c) { n.manual_lines = (c.lines || []).length > 1; if (c.lines) n.line_texts = c.lines; }
+        if ("opacity" in c) n.opacity = c.opacity ?? 100;
+        if ("color" in c) { n.auto_color = false; if (c.color) n.color = c.color; }
+        if ("font" in c) n.font = c.font || null;
+        for (const k of ["align", "valign", "stroke", "bold", "italic"]) if (k in c) n[k] = c[k];
+        const by = job.shifts?.[id];
+        if (by && job.later) n.box = p.box.map((v, i) => v + by[i % 2]);
+        if (by && p.text_at) {
+            const [dx, dy] = by;
+            const [x, y, w, h] = p.text_at;
+            n.text_at = [x + dx, y + dy, w, h];
+            n.text_block = p.text_block.map((v, i) => v + by[i % 2]);
+            n.shaped = false;
+        }
+        state.layout[id] = n;
+    }
+}
+
+/** -180..180, as the server keeps it. */
+function levelAngle(angle) {
+    const a = ((angle % 360) + 360) % 360;
+    return Math.round((a > 180 ? a - 360 : a) * 10) / 10;
+}
+
+const FONT_LEAST = 6, FONT_MOST = 300;                // as the server clamps it (services/bubble_edit.set_layout)
+const fontPx = (v) => Math.max(FONT_LEAST, Math.min(FONT_MOST, Math.round(v)));
+
+/** The same change for every selected text: a plain object, or a function of its placement. */
+function changeSelected(changes, options = {}) {
+    const ids = selectedIds();
+    if (typeof changes !== "function") return changeLayouts(ids.map((id) => ({ bubble_id: id, ...changes })), options);
+    return changeByLook(ids, (layout) => ({ items: ids.filter((id) => layout[id]).map((id) => ({ bubble_id: id, ...changes(layout[id]) })) }), options);
+}
+
+const resizeText = (by) => changeSelected((p) => ({ font_size: fontPx(p.font_size + by) }), { how: "font_size" });
+const turnText = (by) => changeSelected((p) => ({ angle: levelAngle((p.angle || 0) + by) }), { how: "angle" });
+const resetText = () => changeSelected({ reset: true }, { how: "reset", say: _("Texts back to automatic") });
+
+/** Keyboard actions of Lettering mode (shortcuts fontBigger / fontSmaller / rotateLeft / rotateRight / resetLayout). */
+export function letteringAction(action) {
+    if (action === "fontBigger") resizeText(2);
+    else if (action === "fontSmaller") resizeText(-2);
+    else if (action === "rotateRight") turnText(5);
+    else if (action === "rotateLeft") turnText(-5);
+    else if (action === "resetLayout") resetText();
+}
+
+/** Fixed keys of Lettering mode (editor.js asks before its own shortcuts): Esc, Ctrl+A, Ctrl+Z. True = used here. */
+export function letteringKey(event, typing) {
+    if (!isLettering()) return false;
+    if (event.key === "Escape") return dropPicks();
+    if (typing || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return false;
+    if (event.code === "KeyA") { pickAll(); return true; }
+    if (event.code === "KeyZ") { undoLettering(); return true; }
+    return false;
+}
+
+/* ------------------------------------------------------------------ style of the page / the whole project */
 
 // font, B / I, outline and colour can be the PROJECT's style (a series uses one font); the area, size, alignment and
 // angle belong to each bubble. A bubble's own choice wins over the project style (the server keeps only differences).
@@ -376,7 +583,8 @@ const STYLE_DEFAULTS = { font: null, bold: false, italic: false, stroke: "none",
 
 /** The style of a bubble's placement (GET layout) - every key, defaults included. */
 function styleOfPlacement(p) {
-    return { font: p.font || null, bold: !!p.bold, italic: !!p.italic, stroke: p.stroke || "none", color: p.color || "black" };
+    // white only because THIS area is dark = not a choice to copy
+    return { font: p.font || null, bold: !!p.bold, italic: !!p.italic, stroke: p.stroke || "none", color: p.auto_color ? "black" : p.color || "black" };
 }
 
 function describeStyle(st) {
@@ -389,99 +597,63 @@ function describeStyle(st) {
 const isDefaultStyle = (st) => Object.keys(STYLE_DEFAULTS).every((k) => (st[k] ?? STYLE_DEFAULTS[k]) === STYLE_DEFAULTS[k]);
 
 /** "Use in whole project": this bubble's font / B / I / letters / outline for every bubble without its own style. */
-async function styleToProject(b) {
-    const p = state.layout[b.bubble_id];
+async function styleToProject() {
+    const p = state.layout[selected()?.bubble_id];
+    if (!p) return;
     const st = styleOfPlacement(p);
-    if (p.auto_color) st.color = "black";       // white only because THIS area is dark - not a project choice
     const what = describeStyle(st);
     if (!(await askOk(_("Project style: {style}", { style: what }) + "\n\n"
         + _("Used by every bubble of the project that has no style of its own - also on pages processed later and in exports. Bubbles with a style of their own keep it (Reset bubble = project style)."),
         { ok: _("Use in whole project") }))) return;
+    await layoutSaved();
     try {
         const prefs = await api.projects.setPrefs(state.projectId, { lettering_style: isDefaultStyle(st) ? null : st });
         state.projectStyle = prefs.lettering_style || {};
         // this page's bubbles that only repeat the new project style: drop the copies, so they follow later changes
-        for (const x of state.bubbles) {
+        const copies = state.bubbles.map((x) => {
             const own = x.layout || {};
             const same = Object.keys(STYLE_DEFAULTS).filter((k) => k in own && (own[k] || STYLE_DEFAULTS[k]) === (st[k] ?? STYLE_DEFAULTS[k]));
-            if (same.length) {
-                // bulk: one click, many requests - the page's manual_ops count it once (routers/pages.py set_bubble_layout)
-                const r = await api.pages.setLayout(pageId, x.bubble_id, { ...Object.fromEntries(same.map((k) => [k, st[k] ?? STYLE_DEFAULTS[k]])), bulk: "project_style" });
-                if (Object.keys(r.layout).length) x.layout = r.layout; else delete x.layout;
-            }
-        }
-        await loadLayout();
+            return same.length ? { bubble_id: x.bubble_id, ...Object.fromEntries(same.map((k) => [k, st[k] ?? STYLE_DEFAULTS[k]])) } : null;
+        }).filter(Boolean);
+        undoSteps.length = 0;                       // they describe bubbles under the old project style
+        if (copies.length) await changeLayouts(copies, { how: "project_style", always: true, undo: false });
+        else await loadLayout();
         showToast(_("Project style: {style}", { style: what }), 3000);
     } catch (e) {
         showToast(_("Project style: {style}", { style: e.message }), 5000);
     }
-    hooks.refreshImage();
-    hooks.rerender();
+    if (!state.letterLayers) hooks.refreshImage();
+    redraw();
 }
 
 async function clearProjectStyle() {
     if (!(await askOk(_("Remove the project style? Bubbles without a style of their own go back to the Settings font and plain black letters."), { ok: _("Remove"), danger: true }))) return;
+    await layoutSaved();
     try {
         state.projectStyle = (await api.projects.setPrefs(state.projectId, { lettering_style: null })).lettering_style || {};
+        undoSteps.length = 0;
         await loadLayout();
         showToast(_("Project style removed"), 2500);
     } catch (e) {
         showToast(_("Project style: {style}", { style: e.message }), 5000);
     }
-    hooks.refreshImage();
-    hooks.rerender();
+    if (!state.letterLayers) hooks.refreshImage();
+    redraw();
 }
 
 /** This bubble's style on every other translated bubble of the page. */
-async function styleToPage(b) {
-    const st = styleOfPlacement(state.layout[b.bubble_id]);
-    const others = state.bubbles.filter((x) => x !== b && !x.skip && state.layout[x.bubble_id]);
-    if (!others.length) return;
-    try {
-        for (const x of others) {
-            const r = await api.pages.setLayout(pageId, x.bubble_id, { ...st, bulk: "page_style" });
-            if (Object.keys(r.layout).length) x.layout = r.layout; else delete x.layout;
-            if (r.placement) state.layout[x.bubble_id] = r.placement;
-        }
-        showToast(_n(others.length, "Style used on {n} more bubble", "Style used on {n} more bubbles"), 2500);
-    } catch (e) {
-        showToast(_("Lettering: {message}", { message: e.message }), 5000);
-    }
-    hooks.refreshImage();
-    hooks.rerender();
-}
-
-async function patchLayout(bubbleId, changes) {
-    try {
-        const r = await api.pages.setLayout(pageId, bubbleId, changes);
-        const bubble = state.bubbles.find((b) => b.bubble_id === bubbleId);
-        if (bubble) {
-            if (Object.keys(r.layout).length) bubble.layout = r.layout;
-            else delete bubble.layout;
-        }
-        if (r.placement) state.layout[bubbleId] = r.placement;
-        hooks.refreshImage();
-        hooks.rerender();
-    } catch (e) {
-        showToast(_("Lettering: {message}", { message: e.message }), 5000);
-        hooks.rerender();
-    }
+function styleToPage() {
+    const lead = selected();
+    if (!lead || !state.layout[lead.bubble_id]) return;
+    const st = styleOfPlacement(state.layout[lead.bubble_id]);
+    const others = state.bubbles.filter((x) => x !== lead && !x.skip && state.layout[x.bubble_id]);
+    changeLayouts(others.map((x) => ({ bubble_id: x.bubble_id, ...st })), {
+        how: "page_style", always: true, say: _n(others.length, "Style used on {n} more bubble", "Style used on {n} more bubbles"),
+    });
 }
 
 function selected() {
     return state.selectedIndex === null ? null : state.bubbles[state.selectedIndex];
-}
-
-/** Keyboard actions of Lettering mode (shortcuts fontBigger / fontSmaller / rotateLeft / rotateRight / resetLayout). */
-export function letteringAction(action) {
-    const b = selected();
-    const p = b && state.layout[b.bubble_id];
-    if (!p) return;
-    if (action === "fontBigger") patchLayout(b.bubble_id, { font_size: p.font_size + 2 });
-    else if (action === "fontSmaller") patchLayout(b.bubble_id, { font_size: Math.max(6, p.font_size - 2) });
-    else if (action === "rotateRight") patchLayout(b.bubble_id, { angle: (p.angle || 0) + 5 });
-    else if (action === "rotateLeft") patchLayout(b.bubble_id, { angle: (p.angle || 0) - 5 });
-    else if (action === "resetLayout") patchLayout(b.bubble_id, { reset: true });
 }
 
 /* ------------------------------------------------------------------ fonts */
@@ -590,168 +762,373 @@ function openFontPicker(anchor, current, onPick) {
 
 /* ------------------------------------------------------------------ side panel */
 
+/*
+ * The panel is built ONCE and then only filled with values (23.12.2026: "controls change their place when a value
+ * changes - super annoying"; it used to be written anew after every change, with buttons and notes that came and
+ * went). So: every control is always in its row - one that has nothing to do is dimmed, never removed; "Auto" sits in
+ * a column of its own; the texts that change (fits / does not fit) have their space reserved. The same panel serves
+ * one text and several: a value that differs between them shows as "mixed", + / - change each from its own value.
+ */
+
+const svg = (body) => `<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">${body}</svg>`;
+const bar = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" fill="currentColor" stroke="none"/>`;
+const FRAME = '<rect x="3" y="2.2" width="14" height="15.6" rx="1.5" stroke-width="1.2" opacity=".55"/>';
+const ICONS = {
+    left: svg('<path d="M3 4.5h14M3 8.2h9M3 11.8h14M3 15.5h9"/>'),
+    center: svg('<path d="M3 4.5h14M5.5 8.2h9M3 11.8h14M5.5 15.5h9"/>'),
+    right: svg('<path d="M3 4.5h14M8 8.2h9M3 11.8h14M8 15.5h9"/>'),
+    top: svg(`${FRAME}<path d="M6 5.4h8M7.5 8.4h5"/>`),
+    middle: svg(`${FRAME}<path d="M6 8.5h8M7.5 11.5h5"/>`),
+    bottom: svg(`${FRAME}<path d="M6 11.6h8M7.5 14.6h5"/>`),
+    // several texts on one line: the line + two blocks standing at it
+    lineLeft: svg(`<path d="M3 2.5v15"/>${bar(5.5, 4.5, 11, 4)}${bar(5.5, 11.5, 7, 4)}`),
+    lineCenter: svg(`<path d="M10 2.5v15"/>${bar(4, 4.5, 12, 4)}${bar(6.5, 11.5, 7, 4)}`),
+    lineRight: svg(`<path d="M17 2.5v15"/>${bar(3.5, 4.5, 11, 4)}${bar(7.5, 11.5, 7, 4)}`),
+    lineTop: svg(`<path d="M2.5 3h15"/>${bar(4.5, 5.5, 4, 11)}${bar(11.5, 5.5, 4, 7)}`),
+    lineMiddle: svg(`<path d="M2.5 10h15"/>${bar(4.5, 4, 4, 12)}${bar(11.5, 6.5, 4, 7)}`),
+    lineBottom: svg(`<path d="M2.5 17h15"/>${bar(4.5, 3.5, 4, 11)}${bar(11.5, 7.5, 4, 7)}`),
+    gapsDown: svg(`${bar(4, 2.2, 12, 3)}${bar(4, 8.5, 12, 3)}${bar(4, 14.8, 12, 3)}`),
+    gapsAcross: svg(`${bar(2.2, 4, 3, 12)}${bar(8.5, 4, 3, 12)}${bar(14.8, 4, 3, 12)}`),
+    // on the page's own middle line: the page, the line, a block on it
+    pageAcross: svg(`${FRAME}<path d="M10 2.6v4M10 13.4v4" stroke-width="1.5"/>${bar(6, 7.6, 8, 4.8)}`),
+    pageDown: svg(`${FRAME}<path d="M3.4 10h2.4M14.2 10h2.4" stroke-width="1.5"/>${bar(7.2, 6, 5.6, 8)}`),
+    magnet: svg('<path d="M4.5 3.5v6.2a5.5 5.5 0 0 0 11 0V3.5h-3.6v6.2a1.9 1.9 0 0 1-3.8 0V3.5zM4.5 6.6h3.6M11.9 6.6h3.6" stroke-width="1.5" stroke-linejoin="round"/>'),
+    undo: svg('<path d="M7.5 4 3.8 7.7l3.7 3.7M4.2 7.7h7.6a4.2 4.2 0 0 1 0 8.4H8" stroke-linejoin="round"/>'),
+};
+
+const iconButton = (attrs, icon, title) => `<button type="button" ${attrs} title="${title}" aria-label="${title}">${ICONS[icon]}</button>`;
+const autoChip = (act, title) => `<button type="button" class="auto-chip" data-act="${act}" title="${title}">${_h("Auto")}</button>`;
+
+/** The panel's parts; texts and values come from fillPanel. */
+function panelHtml() {
+    const seg = (field, options) => `<div class="segmented" data-field="${field}">${options.map(([value, label, title]) =>
+        `<button type="button" data-value="${value}" title="${title || label}">${label}</button>`).join("")}</div>`;
+    const icons = (field, options) => `<div class="segmented lp-icons" data-field="${field}">${options.map(([value, icon, title]) =>
+        iconButton(`data-value="${value}"`, icon, title)).join("")}</div>`;
+    const row = (label, control, auto = "") => `<div class="lettering-row"><span class="lp-label">${label}</span>${auto
+        ? `${control}${auto}` : `<div class="lp-wide">${control}</div>`}</div>`;
+    return `<div class="lettering-panel" data-kind="tools">
+        <div class="lp-head">
+            <span class="field-label" id="letterTitle"></span>
+            ${iconButton('data-act="undo" class="lp-icon"', "undo", _h("Undo the last lettering change (Ctrl+Z)"))}
+            <button type="button" class="help-chip" data-act="help" title="${_h("What can be done here? (Help)")}">?</button>
+        </div>
+        <p class="text-muted lp-hint" id="letterHint"></p>
+        <div class="lp-stack">
+            <div class="lp-one">
+                <div class="lettering-row"><label class="lp-label" for="letterLines">${_h("Lines")}</label>
+                    <div><button type="button" data-act="linesVertical" title="${_h("One letter per line, an empty line between words - for a tall narrow bubble or a sound effect written downwards")}">${_h("Vertical")}</button></div>
+                    ${autoChip("linesAuto", _h("Line breaks chosen automatically - your own ones off"))}</div>
+                <textarea id="letterLines" spellcheck="false" title="${_h("The text as it is drawn, line by line. Enter = your own line break (also inside a word: a sound effect one letter per line). Only the breaks can change here.")}"></textarea>
+            </div>
+            <div class="lp-many">
+                ${row(_h("Line up"), `<div class="segmented lp-icons">${[
+                    ["left", "lineLeft", _h("Left edges on one line")], ["center", "lineCenter", _h("Middles on one line, one under another")],
+                    ["right", "lineRight", _h("Right edges on one line")], ["top", "lineTop", _h("Top edges on one line")],
+                    ["middle", "lineMiddle", _h("Middles on one line, side by side")], ["bottom", "lineBottom", _h("Bottom edges on one line")],
+                ].map(([edge, icon, title]) => iconButton(`data-line-up="${edge}"`, icon, title)).join("")}</div>`)}
+                ${row(_h("to the text"), `<div class="segmented">
+                    <button type="button" data-line-by="first" title="${_h("The text picked first stays where it is, the others come to its edge (it has a thicker frame on the page). Picked with a rectangle or Ctrl+A: the first one in the list.")}">${_h("picked first")}</button>
+                    <button type="button" data-line-by="outer" title="${_h("The outermost text decides: the leftmost one for the left edge, the lowest one for the bottom...")}">${_h("outermost")}</button></div>`)}
+                ${row(_h("Equal gaps"), `<div class="segmented lp-icons lp-two">${iconButton('data-gaps="y"', "gapsDown", _h("The same gap between texts one under another (3 or more; the outer two stay)"))}${
+                    iconButton('data-gaps="x"', "gapsAcross", _h("The same gap between texts side by side (3 or more; the outer two stay)"))}</div>`)}
+            </div>
+        </div>
+        <div class="lp-status"><span id="letterStatus"></span>
+            <button type="button" data-act="boxToText" title="${_h("Make the box as big as the text needs at this font size (the middle stays; within the page)")}">${_h("Box to the text")}</button></div>
+        ${row(_h("Position"), `<div class="lp-place"><div class="segmented lp-icons">${iconButton('data-page-middle="x"', "pageAcross", _h("To the middle of the page, left - right"))}${
+            iconButton('data-page-middle="y"', "pageDown", _h("To the middle of the page, up - down"))}</div>
+            <button type="button" data-act="magnet" class="lp-icon" title="${_h("Magnet: a dragged text catches the edges and the middle of the other texts and the middle of the page. Hold Ctrl while dragging to switch it off for a moment.")}" aria-label="${_h("Magnet")}">${ICONS.magnet}</button></div>`,
+            autoChip("areaAuto", _h("Automatic text area: the inside of the bubble. Off = moved or resized by hand; a click brings the automatic one back.")))}
+        ${row(_h("Font size"), `<div class="lp-step">
+            <button type="button" data-act="smaller" title="${_h("Smaller (fixed size)")}">&minus;</button>
+            <input type="number" id="letterSize" min="${FONT_LEAST}" max="${FONT_MOST}" title="${_h("Font size in px")}">
+            <button type="button" data-act="bigger" title="${_h("Bigger (fixed size)")}">+</button></div>`, autoChip("sizeAuto", _h("Largest size that fits")))}
+        ${row(_h("Font"), `<div class="lettering-font">
+            <button type="button" id="letterFont" class="font-picker-btn" title="${_h("Font of this bubble - click and type to search (fonts: Settings > Text & fonts)")}"><span class="name"></span><span class="chev">&#9662;</span></button>
+            <button type="button" data-act="bold" title="${_h("Bold (imitated when the font has no bold file)")}"><b>B</b></button>
+            <button type="button" data-act="italic" title="${_h("Italic (imitated when the font has no italic file)")}"><i>I</i></button></div>`)}
+        ${row(_h("Align"), `<div class="lp-pair">${icons("align", [["left", "left", _h("Left")], ["center", "center", _h("Center")], ["right", "right", _h("Right")]])}
+            ${icons("valign", [["top", "top", _h("Top")], ["middle", "middle", _h("Middle")], ["bottom", "bottom", _h("Bottom")]])}</div>`)}
+        ${row(_h("Rotation"), `<div class="lp-step lp-turn">
+            <button type="button" data-act="rotLeft" title="-5°">&#8634;</button>
+            <input type="number" id="letterAngle" min="-180" max="180" step="1" title="${_h("Degrees, clockwise")}">
+            <button type="button" data-act="rotRight" title="+5°">&#8635;</button>
+            <button type="button" data-act="rotZero" title="${_h("Level (0°)")}">0°</button></div>`,
+            autoChip("angleAuto", _h("Level - or, when the original text is tilted, along the same slant")))}
+        ${row(_h("Letters"), seg("color", [["black", _h("Black"), _h("Black letters (outline: white)")], ["white", _h("White"), _h("White letters (outline: black) - text on dark artwork")]]),
+            autoChip("colorAuto", _h("White letters where the text area is dark, otherwise the project's colour (black)")))}
+        ${row(_h("Outline"), seg("stroke", [["none", _h("None")], ["thin", _h("Thin"), _h("Thin outline in the other colour (white around black letters: seen over artwork, not in a white bubble)")],
+            ["thick", _h("Thick"), _h("Thick outline in the other colour (white around black letters: seen over artwork, not in a white bubble)")]]))}
+        ${row(_h("Opacity"), `<div class="lp-opacity"><input type="range" id="letterOpacity" min="5" max="100" step="5"
+            title="${_h("How see-through the letters (and the outline) are: 100% = solid, lower = the picture shows through")}"><span id="letterOpacityVal" class="text-mono"></span></div>`)}
+        <div class="lp-style">
+            <button type="button" data-act="styleToPage" title="${_h("Font, bold / italic, letters and outline of this bubble on every bubble of this page (as their own style)")}">${_h("Use on whole page")}</button>
+            <button type="button" data-act="styleToProject" title="${_h("Font, bold / italic, letters and outline of this bubble for EVERY bubble of the project without a style of its own - also pages processed later and exports")}">${_h("Use in whole project")}</button>
+        </div>
+        <p class="text-muted lettering-note" id="letterProjectStyle"><span></span>
+            <button type="button" class="link-btn" data-act="clearProjectStyle" title="${_h("Back to the Settings font and plain black letters for bubbles without their own style")}">${_h("remove")}</button></p>
+        <div class="detail-actions detail-bottom">
+            <button type="button" data-act="fit" title="${_h("Text area = the inside of the bubble, centred both ways, largest size that fits (font, outline and angle stay)")}">${_h("Fit to bubble")}</button>
+            <button type="button" data-act="reset" title="${_h("Everything of this bubble back to automatic")}">${_h("Reset bubble")}</button>
+            ${navButtons()}
+        </div>
+    </div>`;
+}
+
+const squash = (t) => (t || "").replace(/\s+/g, "").toLowerCase();
+
+/** The lines as drawn - unless the automatic wrap had to cut a word (hyphens added): then the plain text. */
+function linesOf(bubble, p) {
+    const drawn = (p.line_texts || []).join("\n");
+    return squash(drawn) === squash(bubble.translation) ? drawn : (bubble.translation || "");
+}
+
+/** Bigger box for a text that does not fit: at least what it needs (+ a small margin), around the same middle. */
+function boxToText(p) {
+    const [x1, y1, x2, y2] = p.box;
+    const [tw, th] = p.text_size;
+    const w = Math.max(x2 - x1, tw + 8), h = Math.max(y2 - y1, th + 8);
+    const W = state.naturalW || Infinity, H = state.naturalH || Infinity;
+    const nx1 = Math.max(0, Math.min((x1 + x2) / 2 - w / 2, W - w));            // within the page: shifted rather than cut
+    const ny1 = Math.max(0, Math.min((y1 + y2) / 2 - h / 2, H - h));
+    return [nx1, ny1, nx1 + w, ny1 + h].map((v) => Math.round(v));
+}
+
+/** Handlers of the panel, once. Each asks what is selected when it runs. */
+function wirePanel(root) {
+    const act = {
+        undo: undoLettering,
+        help: () => window.oktHelp?.open("lettering"),
+        linesAuto: () => changeSelected({ lines: null }),
+        // every word letter by letter, words apart by an empty line (the field accepted that typed by hand already)
+        linesVertical: () => {
+            const words = (selected()?.translation || "").split(/\s+/).filter(Boolean);
+            if (words.length) changeSelected({ lines: words.flatMap((w, i) => [...(i ? [""] : []), ...Array.from(w)]) });
+        },
+        boxToText: () => {
+            const ids = selectedIds();
+            return changeByLook(ids, (layout) => ({ items: ids.map((id) => layout[id]).filter((p) => p?.overflow && p.text_size)
+                .map((p) => ({ bubble_id: p.bubble_id, box: boxToText(p) })) }), { how: "box_to_text" });
+        },
+        magnet: () => { setSnap(!snapOn()); renderLetteringPanel(); },
+        areaAuto: () => changeSelected({ box: null }, { how: "area_auto" }),
+        smaller: () => resizeText(-2),
+        bigger: () => resizeText(2),
+        sizeAuto: () => changeSelected({ font_size: null }, { how: "font_size" }),
+        rotLeft: () => turnText(-5),
+        rotRight: () => turnText(5),
+        rotZero: () => changeSelected({ angle: 0 }, { how: "angle" }),
+        angleAuto: () => changeSelected({ angle: null }, { how: "angle" }),
+        colorAuto: () => changeSelected({ color: null }, { how: "color" }),
+        bold: () => { const on = !selectedIds().every((id) => state.layout[id].bold); changeSelected({ bold: on }, { how: "bold" }); },
+        italic: () => { const on = !selectedIds().every((id) => state.layout[id].italic); changeSelected({ italic: on }, { how: "italic" }); },
+        styleToPage, styleToProject, clearProjectStyle,
+        fit: () => changeSelected({ box: null, font_size: null, align: "center", valign: "middle" }, { how: "fit", say: _("Texts fitted to their bubbles") }),
+        reset: resetText,
+    };
+    root.addEventListener("click", (e) => {
+        const btn = e.target.closest("button");
+        if (!btn || btn.disabled) return;
+        const { act: name, lineUp: edge, lineBy, gaps, pageMiddle, value } = btn.dataset;
+        if (name) act[name]?.();
+        else if (edge) lineUp(edge);
+        else if (lineBy) { setLineUpByFirst(lineBy === "first"); renderLetteringPanel(); }
+        else if (gaps) spaceOut(gaps);
+        else if (pageMiddle) toPageMiddle(pageMiddle);
+        else if (value) {
+            const field = btn.parentElement.dataset.field;
+            // black on an area that made the letters white automatically: stored on purpose (it is the default otherwise)
+            changeSelected((p) => ({ [field]: value, ...(field === "color" && p.auto_color ? { color_explicit: true } : {}) }), { how: field });
+        }
+    });
+
+    // typed fields: saved when the field is left or Enter is pressed. `typed` = do not write over it meanwhile
+    const field = (id, save) => {
+        const input = root.querySelector(id);
+        input.addEventListener("input", () => { input.dataset.typed = "1"; });
+        input.addEventListener("change", () => {
+            delete input.dataset.typed;
+            save(input);
+            renderLetteringPanel();               // also puts back a value that was refused or left empty
+        });
+        if (input.type === "number") input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); input.blur(); } });
+        return input;
+    };
+    field("#letterSize", (input) => {
+        const px = parseInt(input.value, 10);
+        if (px) changeSelected({ font_size: fontPx(px) }, { how: "font_size" });
+        else if (selectedIds().length === 1) changeSelected({ font_size: null });       // emptied = automatic
+    });
+    field("#letterAngle", (input) => {
+        const deg = parseFloat(input.value);
+        if (Number.isFinite(deg)) changeSelected({ angle: levelAngle(deg) }, { how: "angle" });
+    });
+    field("#letterLines", (input) => {
+        const b = selected();
+        const p = b && state.layout[b.bubble_id];
+        if (!p || selectedIds().length > 1) return;
+        if (squash(input.value) !== squash(b.translation)) {
+            showToast(_("Only the line breaks can be changed here - to edit the words, double-click the text on the page"), 4500);
+        } else if (input.value.trim() !== linesOf(b, p).trim()) {
+            changeSelected({ lines: input.value.split("\n") });
+        }
+    });
+
+    const opacity = root.querySelector("#letterOpacity");
+    const opacityNow = () => ({ opacity: parseInt(opacity.value, 10) });
+    opacity.addEventListener("input", () => {                       // the letters follow the slider, saved on release
+        opacity.dataset.typed = "1";
+        showOpacity(root, opacity.value);
+        previewLook(selectedIds().map((id) => ({ bubble_id: id, ...opacityNow() })));
+    });
+    opacity.addEventListener("change", () => {
+        delete opacity.dataset.typed;
+        changeSelected(opacityNow(), { how: "opacity" });
+    });
+    opacity.addEventListener("pointerup", () => setTimeout(() => opacity.blur()));       // the arrow keys go on to the next bubble
+
+    const fontBtn = root.querySelector("#letterFont");
+    fontBtn.addEventListener("click", () => {
+        const fonts = new Set(selectedIds().map((id) => state.layout[id].font || ""));
+        openFontPicker(fontBtn, fonts.size === 1 ? [...fonts][0] : null, (family) => {
+            rememberFont(family);
+            changeSelected({ font: family || null }, { how: "font" });
+        });
+    });
+    wireNav(root);
+}
+
+function showOpacity(root, value) {
+    root.querySelector("#letterOpacityVal").textContent = value === null ? "–" : `${value}%`;
+}
+
+/** The values of the selected texts in the panel. Nothing is added or removed: no control changes its place. */
+function fillPanel(root, ids) {
+    const many = ids.length > 1;
+    const places = ids.map((id) => state.layout[id]);
+    const bubble = selected();
+    const same = (get) => { const v = get(places[0]); return places.every((p) => get(p) === v) ? v : null; };       // null = mixed
+    const $ = (sel) => root.querySelector(sel);
+    const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+    const enable = (name, on) => { $(`[data-act="${name}"]`).disabled = !on; };
+    const chip = (name, on) => {                                     // pressed = automatic now, nothing left to click
+        const node = $(`[data-act="${name}"]`);
+        node.classList.toggle("on", on);
+        node.disabled = on;
+        node.setAttribute("aria-pressed", String(on));
+    };
+    const number = (node, value) => {
+        node.placeholder = value === null ? _("mixed") : "";
+        if (node.dataset.typed && document.activeElement === node) return;       // being typed in
+        delete node.dataset.typed;
+        const shown = value === null ? "" : String(value);
+        if (node.value !== shown) node.value = shown;
+    };
+
+    root.classList.toggle("many", many);
+    text($("#letterTitle"), many ? _n(ids.length, "{n} text selected", "{n} texts selected") : _("Bubble {n}", { n: state.selectedIndex + 1 }));
+    const hint = many ? _("What you change here changes in all of them. Esc: back to one") : _("Double-click: edit the words. Shift+click: several texts");
+    text($("#letterHint"), hint);
+    $("#letterHint").title = hint;                      // cut off in a narrow panel
+    enable("undo", undoSteps.length > 0 || waiting.length > 0);
+
+    // the top part: the line breaks of one text / lining up of several, both in the same space
+    $(".lp-one").inert = many;
+    $(".lp-many").inert = !many;
+    root.querySelectorAll("[data-gaps]").forEach((b) => { b.disabled = ids.length < 3; });
+    root.querySelectorAll("[data-line-by]").forEach((b) => {
+        const on = (b.dataset.lineBy === "first") === lineUpByFirst();
+        b.classList.toggle("selected", on);
+        b.setAttribute("aria-pressed", String(on));
+    });
+    const lines = $("#letterLines");
+    if (!many && !(lines.dataset.typed && document.activeElement === lines)) {
+        delete lines.dataset.typed;
+        const now = linesOf(bubble, places[0]);
+        if (lines.value !== now) lines.value = now;
+    }
+    if (!many) chip("linesAuto", !places[0].manual_lines);
+
+    const tooBig = places.filter((p) => p.overflow);
+    root.classList.toggle("too-big", tooBig.length > 0);
+    text($("#letterStatus"), !tooBig.length ? (many ? _("Every text fits its area.") : _("The text fits its area."))
+        : many ? _n(tooBig.length, "{n} text does not fit its area.", "{n} texts do not fit their areas.")
+               : _("The text does not fit its area."));
+    $('[data-act="boxToText"]').disabled = !tooBig.some((p) => p.text_size);
+
+    const magnet = $('[data-act="magnet"]');
+    magnet.classList.toggle("selected", snapOn());
+    magnet.setAttribute("aria-pressed", String(snapOn()));
+
+    chip("areaAuto", places.every((p) => !p.manual_box));
+    chip("sizeAuto", places.every((p) => !p.manual_size));
+    chip("angleAuto", places.every((p) => !p.manual_angle));
+    chip("colorAuto", bubblesOf(ids).every((b) => !("color" in (b.layout || {}))));
+    number($("#letterSize"), same((p) => p.font_size));
+    number($("#letterAngle"), same((p) => Math.round(p.angle || 0)));
+    enable("rotZero", places.some((p) => p.angle));
+
+    const font = same((p) => p.font || "");
+    const fontBtn = $("#letterFont");
+    text(fontBtn.querySelector(".name"), font === null ? _("mixed") : font || _("Default (Settings)"));
+    fontBtn.style.fontFamily = font ? `'${font.replace(/['"\\]/g, "")}', inherit` : "";
+    for (const k of ["bold", "italic"]) {
+        const on = places.every((p) => p[k]);
+        $(`[data-act="${k}"]`).classList.toggle("selected", on);
+        $(`[data-act="${k}"]`).setAttribute("aria-pressed", String(on));
+    }
+    const values = { align: same((p) => p.align), valign: same((p) => p.valign || "middle"), color: same((p) => p.color || "black"), stroke: same((p) => p.stroke || "none") };
+    for (const [name, value] of Object.entries(values)) {
+        root.querySelectorAll(`[data-field="${name}"] button`).forEach((b) => {
+            b.classList.toggle("selected", b.dataset.value === value);
+            b.setAttribute("aria-pressed", String(b.dataset.value === value));
+        });
+    }
+    const opacity = $("#letterOpacity");
+    if (!opacity.dataset.typed) {
+        const value = same((p) => p.opacity ?? 100);
+        opacity.value = value ?? Math.max(...places.map((p) => p.opacity ?? 100));
+        showOpacity(root, value);
+    }
+
+    enable("styleToPage", !many && Object.keys(state.layout).length > 1);
+    enable("styleToProject", !many);
+    const style = state.projectStyle || {};
+    $("#letterProjectStyle").classList.toggle("hidden", !Object.keys(style).length);
+    text($("#letterProjectStyle span"), _("Project style: {style}", { style: describeStyle(style) }));
+}
+
+const bubblesOf = (ids) => state.bubbles.filter((b) => ids.includes(b.bubble_id));
+
 export function renderLetteringPanel() {
     const panel = el.bubbleDetail;
     panel.classList.remove("hidden");
-    const b = selected();
-    if (!b) {
-        panel.innerHTML = `<p class="text-muted detail-empty">${_h("Pick a bubble in the list or a text box on the page.")}</p>
-            <div class="detail-actions detail-bottom">${navButtons()}</div>`;
-        wireNav(panel);
-        return;
-    }
-    if (!fontList) loadFonts().then(() => { if (isLettering()) renderLetteringPanel(); });
-    const index = state.selectedIndex;
-    const p = state.layout[b.bubble_id];
-    const nav = navButtons();
-    if (!p) {
-        const why = b.skip ? _h("This bubble is skipped - nothing is drawn.") : _h("No translation yet - nothing is drawn. Translate it first.");
-        panel.innerHTML = `<div class="lettering-panel"><div class="field-label">${_h("Bubble {n}", { n: index + 1 })}</div><p class="text-muted">${why}</p>
-            <div class="detail-actions detail-bottom">${nav}</div></div>`;
-        wireNav(panel);
-        return;
-    }
-    // the lines as drawn - unless the automatic wrap had to cut a word (hyphens added): then the plain text
-    const squash = (t) => (t || "").replace(/\s+/g, "").toLowerCase();
-    const drawn = (p.line_texts || []).join("\n");
-    const linesText = squash(drawn) === squash(b.translation) ? drawn : (b.translation || "");
-    const seg = (name, options, current) => `<div class="segmented" data-field="${name}">${options.map(([v, label, title]) =>
-        `<button type="button" data-value="${v}" class="${String(v) === String(current) ? "selected" : ""}" title="${escHtml(title || label)}">${escapeHtml(label)}</button>`).join("")}</div>`;
-    const auto = (tip) => `<span class="text-muted"${tip ? ` title="${tip}"` : ""}>${_h("auto")}</span>`;
-    panel.innerHTML = `
-        <div class="lettering-panel">
-            <div class="field-label">${_h("Bubble {n}", { n: index + 1 })}</div>
-            <div class="lettering-text">${escapeHtml(b.translation || "")}</div>
-            <p class="text-muted lettering-note">${_h("Edit the words in Translate - here only where and how they are drawn. On the page: drag the box to move it, corners and sides resize (Alt: evenly from the centre), the knob above turns it.")}</p>
-            <div class="lettering-row lettering-lines-row"><span>${_h("Lines")}</span>
-                <span class="lettering-lines">
-                    <textarea id="letterLines" rows="${Math.min(8, Math.max(2, linesText.split("\n").length))}" spellcheck="false"
-                        title="${_h("The text as it is drawn, line by line. Enter = your own line break (also inside a word: a sound effect one letter per line). Only the breaks can change here.")}">${escapeHtml(linesText)}</textarea>
-                    <span class="lettering-lines-btns">
-                        <button type="button" data-act="linesVertical" title="${_h("One letter per line, an empty line between words - for a tall narrow bubble or a sound effect written downwards")}">${_h("Vertical")}</button>
-                        ${p.manual_lines ? `<button type="button" data-act="linesAuto" title="${_h("Your line breaks off - the automatic wrap again")}">${_h("Reset")}</button>` : auto(_h("Line breaks chosen automatically"))}
-                    </span>
-                </span></div>
-            ${p.overflow ? `<p class="import-error">${_h("The text does not fit this area - make the box bigger or the font smaller.")}
-                ${p.text_size ? `<button type="button" data-act="boxToText" title="${_h("Make the box as big as the text needs at this font size (the middle stays; within the page)")}">${_h("Box to the text")}</button>` : ""}</p>` : ""}
-            <div class="lettering-row"><span>${_h("Area")}</span>
-                <span>${p.manual_box ? _h("drawn by hand") : _h("automatic (bubble inside)")}</span>
-                ${p.manual_box ? `<button type="button" data-act="areaAuto" title="${_h("Back to the automatic area")}">${_h("Automatic")}</button>` : ""}</div>
-            <div class="lettering-row"><span>${_h("Font size")}</span>
-                <span class="lettering-size">
-                    <button type="button" data-act="smaller" title="${_h("Smaller (fixed size)")}">&minus;</button>
-                    <input type="number" id="letterSize" min="6" max="300" value="${p.font_size}" title="${_h("Font size in px")}">
-                    <button type="button" data-act="bigger" title="${_h("Bigger (fixed size)")}">+</button>
-                    ${p.manual_size ? `<button type="button" data-act="sizeAuto" title="${_h("Largest size that fits")}">${_h("Auto")}</button>` : auto("")}
-                </span></div>
-            <div class="lettering-row"><span>${_h("Font")}</span>
-                <span class="lettering-font">
-                    <button type="button" id="letterFont" class="font-picker-btn" title="${_h("Font of this bubble - click and type to search (fonts: Settings > Text & fonts)")}"
-                        ${p.font ? `style="font-family:'${escapeHtml(p.font.replace(/'/g, ""))}', inherit"` : ""}>${escapeHtml(p.font || _("Default (Settings)"))}<span class="chev">&#9662;</span></button>
-                    <button type="button" data-act="bold" class="${p.bold ? "selected" : ""}" title="${_h("Bold (imitated when the font has no bold file)")}"><b>B</b></button>
-                    <button type="button" data-act="italic" class="${p.italic ? "selected" : ""}" title="${_h("Italic (imitated when the font has no italic file)")}"><i>I</i></button>
-                </span></div>
-            <div class="lettering-row"><span>${_h("Align")}</span>${seg("align", [["left", _("Left")], ["center", _("Center")], ["right", _("Right")]], p.align)}</div>
-            <div class="lettering-row"><span>${_h("Vertical")}</span>${seg("valign", [["top", _("Top")], ["middle", _("Middle")], ["bottom", _("Bottom")]], p.valign || "middle")}</div>
-            <div class="lettering-row"><span>${_h("Rotation")}</span>
-                <span class="lettering-size">
-                    <button type="button" data-act="rotLeft" title="-5°">&#8634;</button>
-                    <input type="number" id="letterAngle" min="-180" max="180" step="1" value="${Math.round(p.angle || 0)}" title="${_h("Degrees, clockwise")}">
-                    <button type="button" data-act="rotRight" title="+5°">&#8635;</button>
-                    ${p.angle ? '<button type="button" data-act="rotZero">0°</button>' : ""}
-                    ${p.angle && !p.manual_angle ? auto(_h("The original text is tilted - the translation follows it")) : ""}
-                </span></div>
-            <div class="lettering-row"><span>${_h("Letters")}</span>${seg("color", [["black", _("Black"), _("Black letters (outline: white)")], ["white", _("White"), _("White letters (outline: black) - text on dark artwork")]], p.color || "black")}
-                ${p.auto_color ? auto(_h("The text area is dark, so the letters are white unless chosen otherwise")) : ""}</div>
-            <div class="lettering-row"><span>${_h("Outline")}</span>${seg("stroke", [["none", _("None")], ["thin", _("Thin"), _("Thin outline in the other colour")], ["thick", _("Thick"), _("Thick outline in the other colour")]], p.stroke)}</div>
-            ${p.stroke !== "none" && (p.color || "black") === "black" ? `<p class="text-muted lettering-note">${_h("The outline is white: in a white bubble it is invisible - it shows where the text lies over artwork.")}</p>` : ""}
-            <div class="lettering-row"><span>${_h("Opacity")}</span>
-                <span class="lettering-size lettering-opacity">
-                    <input type="range" id="letterOpacity" min="5" max="100" step="5" value="${p.opacity ?? 100}"
-                        title="${_h("How see-through the letters (and the outline) are: 100% = solid, lower = the picture shows through")}">
-                    <span id="letterOpacityVal" class="text-mono">${p.opacity ?? 100}%</span>
-                    ${(p.opacity ?? 100) < 100 ? `<button type="button" data-act="opacityFull" title="${_h("Solid letters again")}">100%</button>` : ""}
-                </span></div>
-            <div class="lettering-row lettering-style-row">
-                <button type="button" data-act="styleToProject" title="${_h("Font, bold / italic, letters and outline of this bubble for EVERY bubble of the project without a style of its own - also pages processed later and exports")}">${_h("Use in whole project")}</button>
-                <button type="button" data-act="styleToPage" title="${_h("Font, bold / italic, letters and outline of this bubble on every bubble of this page (as their own style)")}">${_h("Use on whole page")}</button>
-            </div>
-            ${Object.keys(state.projectStyle || {}).length ? `<p class="text-muted lettering-note">${_h("Project style: {style}", { style: escapeHtml(describeStyle(state.projectStyle)) })}
-                <button type="button" class="link-btn" data-act="clearProjectStyle" title="${_h("Back to the Settings font and plain black letters for bubbles without their own style")}">${_h("remove")}</button></p>` : ""}
-            <div class="detail-actions detail-bottom">
-                <button type="button" data-act="fit" title="${_h("Text area = the inside of the bubble, centred both ways, largest size that fits (font, outline and angle stay)")}">${_h("Fit to bubble")}</button>
-                <button type="button" data-act="reset" title="${_h("Everything of this bubble back to automatic")}">${_h("Reset bubble")}</button>
-                ${nav}
-            </div>
-        </div>`;
-    const id = b.bubble_id;
-    panel.querySelectorAll(".segmented[data-field] button").forEach((btn) => btn.addEventListener("click", () => {
-        const field = btn.parentElement.dataset.field;
-        // black on an area that made the letters white automatically: stored on purpose (it is the default otherwise)
-        patchLayout(id, { [field]: btn.dataset.value, ...(field === "color" && p.auto_color ? { color_explicit: true } : {}) });
-    }));
-    const act = (name, fn) => panel.querySelector(`[data-act="${name}"]`)?.addEventListener("click", fn);
-    act("areaAuto", () => patchLayout(id, { box: null }));
-    act("smaller", () => patchLayout(id, { font_size: Math.max(6, p.font_size - 2) }));
-    act("bigger", () => patchLayout(id, { font_size: p.font_size + 2 }));
-    act("sizeAuto", () => patchLayout(id, { font_size: null }));
-    act("rotLeft", () => patchLayout(id, { angle: (p.angle || 0) - 5 }));
-    act("rotRight", () => patchLayout(id, { angle: (p.angle || 0) + 5 }));
-    act("rotZero", () => patchLayout(id, { angle: 0 }));
-    act("reset", () => patchLayout(id, { reset: true }));
-    act("fit", () => patchLayout(id, { box: null, font_size: null, align: "center", valign: "middle" }));
-    act("linesAuto", () => patchLayout(id, { lines: null }));
-    // every word letter by letter, words apart by an empty line (the field accepted that typed by hand already)
-    act("linesVertical", () => {
-        const words = (b.translation || "").split(/\s+/).filter(Boolean);
-        if (!words.length) return;
-        patchLayout(id, { lines: words.flatMap((w, i) => [...(i ? [""] : []), ...Array.from(w)]) });
-    });
-    // "Box to the text": at least as big as the text needs (+ a small margin), around the same middle
-    act("boxToText", () => {
-        const [x1, y1, x2, y2] = p.box;
-        const [tw, th] = p.text_size;
-        const w = Math.max(x2 - x1, tw + 8), h = Math.max(y2 - y1, th + 8);
-        const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-        const W = state.naturalW || Infinity, H = state.naturalH || Infinity;
-        let nx1 = cx - w / 2, ny1 = cy - h / 2;
-        nx1 = Math.max(0, Math.min(nx1, W - w));            // within the page: shifted rather than cut
-        ny1 = Math.max(0, Math.min(ny1, H - h));
-        patchLayout(id, { box: [nx1, ny1, nx1 + w, ny1 + h].map((v) => Math.round(v)) });
-    });
-    panel.querySelector("#letterLines").addEventListener("change", (e) => {
-        const typed = e.target.value;
-        if (squash(typed) !== squash(b.translation)) {
-            showToast(_("Only the line breaks can be changed here - edit the words in Translate"), 4500);
-            e.target.value = linesText;
-            return;
+    const ids = selectedIds();
+    if (ids.length) {
+        let root = panel.querySelector('.lettering-panel[data-kind="tools"]');
+        if (!root) {
+            panel.innerHTML = panelHtml();
+            root = panel.firstElementChild;
+            wirePanel(root);
+            loadFonts();                               // the picker's list, ready before it is opened
         }
-        if (typed.trim() !== linesText.trim()) patchLayout(id, { lines: typed.split("\n") });
-    });
-    act("opacityFull", () => patchLayout(id, { opacity: null }));
-    const opacity = panel.querySelector("#letterOpacity");
-    opacity.addEventListener("input", () => { panel.querySelector("#letterOpacityVal").textContent = `${opacity.value}%`; });
-    opacity.addEventListener("change", () => patchLayout(id, { opacity: parseInt(opacity.value, 10) }));
-    act("bold", () => patchLayout(id, { bold: !p.bold }));
-    act("italic", () => patchLayout(id, { italic: !p.italic }));
-    act("styleToPage", () => styleToPage(b));
-    act("styleToProject", () => styleToProject(b));
-    act("clearProjectStyle", clearProjectStyle);
-    const fontBtn = panel.querySelector("#letterFont");
-    fontBtn.addEventListener("click", () => openFontPicker(fontBtn, p.font || "", (family) => {
-        rememberFont(family);
-        patchLayout(id, { font: family || null });
-    }));
-    panel.querySelector("#letterSize").addEventListener("change", (e) => patchLayout(id, { font_size: parseInt(e.target.value, 10) || null }));
-    panel.querySelector("#letterAngle").addEventListener("change", (e) => patchLayout(id, { angle: parseFloat(e.target.value) || 0 }));
+        fillPanel(root, ids);
+        return;
+    }
+    const b = selected();
+    const why = !b ? _h("Pick a bubble in the list or a text box on the page.")
+        : b.skip ? _h("This bubble is skipped - nothing is drawn.") : _h("No translation yet - nothing is drawn. Translate it first.");
+    panel.innerHTML = `<div class="lettering-panel">${b ? `<div class="field-label">${_h("Bubble {n}", { n: state.selectedIndex + 1 })}</div>` : ""}
+        <p class="text-muted detail-empty">${why}</p><div class="detail-actions detail-bottom">${navButtons()}</div></div>`;
     wireNav(panel);
 }
 
 function navButtons() {
     return `
         <div class="detail-nav-actions" style="margin-left:auto;">
-            <button id="letterPrevBtn" title="${_h("Previous bubble")}">&#8592;</button>
-            <button id="letterNextBtn" title="${_h("Next bubble")}">&#8594;</button>
+            <button type="button" id="letterPrevBtn" title="${_h("Previous bubble")}">&#8592;</button>
+            <button type="button" id="letterNextBtn" title="${_h("Next bubble")}">&#8594;</button>
         </div>`;
 }
 

@@ -2,6 +2,62 @@
 
 All notable changes to OpenKeyTranslate. Versions follow `APP_VERSION` in `backend/core/config.py`.
 
+## [0.8.1] - 2026-12-24
+
+Lettering rebuilt (a panel that stays still, several texts at once, line up, magnet, undo), a text edited right on the
+page, and exports / imports of all data that can be paused or cancelled.
+
+### Added
+- **Double-click a text on the page to edit it right there**, in Translate and in Lettering. Ctrl+Enter or a click
+  beside it saves, Esc leaves it as it was. It is the same translation as in the side panel, so the change is a
+  correction like any other.
+- **Pause, resume and cancel for the export / import of all data** (Settings > Backup). The buttons show under the
+  progress bar, and Settings opened again still follows a running one. A cancelled export writes no zip and leaves
+  an older one of that name as it was; a cancelled import changes nothing. Only the last moment of an import, when
+  the data is put in place, cannot be stopped. A paused one ends when the program is closed.
+- **Several texts at once in Lettering**: Shift+click them on the page or in the list, draw a rectangle around them,
+  or press Ctrl+A. Size, font, colour, outline, alignment, rotation and opacity then change for all of them, and
+  dragging one moves them all.
+- **Line up, Equal gaps, Middle of the page** for the selected texts (a table of contents, credits). The texts go to
+  the one selected first, which stays where it is, or to the one that sticks out the most - your choice is remembered.
+  Text size and line breaks stay as they are.
+- **Magnet**: a dragged text catches on the edges and the middle of the other texts and on the middle of the page, and
+  a line shows what it caught on. A button switches it off for good, holding Ctrl for a moment.
+- **Undo in Lettering** (Ctrl+Z, or the button in the panel), also for a change of several texts or of the whole page.
+- **Auto** next to a setting of Lettering brings back only that one (size, colour, rotation, ...).
+- **What was hard and what suits what**: `docs/LESSONS_LEARNED.md` in the repository collects the problems met while
+  building the app (PaddleOCR, erasing text, translation models, the exe), their causes and what helped. The Polish
+  README is written anew.
+
+### Changed
+- **The page can be moved past its edge** (drag with the middle mouse button), so a bubble in a corner can stand in the
+  middle of the view. The mouse wheel stops at the edge of the page first.
+- **Messages no longer cover an open menu.** In the editor they show at the bottom of the page view, and move away from
+  menus, windows and the panel's buttons. A hint about what to draw or click on the page goes at the first click there.
+- **Dragging a text in Lettering follows the cursor.** The page used to be drawn again for every step. Now only the
+  text moves and it is saved when you let go; Esc puts it back. Resizing, turning and opacity show at once too.
+- **The Lettering panel stays still.** Its rows no longer jump when the size, the text or a message changes, at any
+  width of the panel. Align and Vertical are icons in one row, with their names in the tooltips.
+- While an export or import runs or is paused, the data folder cannot be moved and what an import unpacks cannot be
+  deleted in Storage.
+- An import looks once more right before it replaces the data whether pages are being processed, or projects were
+  added meanwhile.
+- The progress of an export / import moves inside a large file too.
+
+### Fixed
+- **Messages that stayed English in another interface language**: results and errors of an export / import, a
+  chapter import and Rescan folders, notices about the OCR and memory models, key tests, the data folder, storage, and
+  the refusals of the editor (an area too small, no text found, ...).
+- **Merging bubbles no longer doubles words.** A line that two of them had read (one was read again over its
+  neighbour) went into the merged text twice.
+- **A page with nothing to translate** no longer offers *Translate now* or reports a failed translation.
+- An export or import that runs out of disk space says so.
+- **Editor**: the *Fit to bubble* label no longer sticks out of its button, and *Edit* is no longer cut in a narrow
+  panel.
+- **The page no longer changes its size by itself**: *Original* / *Preview text* keep the zoom, and a page opened in
+  Lettering no longer shows larger at first and then shrinks. *Fit height* goes by the size the window has at that
+  moment.
+
 ## [0.8.0] - 2026-12-17
 
 A security review (API keys, the app's local server) and a round of editor and Settings fixes. The source code now

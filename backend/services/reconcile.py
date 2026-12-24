@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from core.config import WORKSPACE_DIR
 from models.models import Chapter, Page, Project
 from utils.chapter_labels import chapter_sort_key, list_images
+from utils.ui_text import UiText
 
 LAST_REPORT: dict = {"added": [], "removed": [], "warnings": [], "fixed": []}
 
@@ -76,7 +77,7 @@ def reconcile_projects(db: Session) -> dict:
     """
     report = {"added": [], "warnings": []}
     if not os.path.isdir(WORKSPACE_DIR):
-        report["warnings"].append(f"workspace folder not found: {WORKSPACE_DIR}")
+        report["warnings"].append(UiText("workspace folder not found: {path}", path=WORKSPACE_DIR))
         return report
 
     known = {p.name for p in db.query(Project).all()}
@@ -90,7 +91,8 @@ def reconcile_projects(db: Session) -> dict:
 
     for p in db.query(Project).all():
         if not os.path.isdir(p.workspace_path):
-            report["warnings"].append(f"project '{p.name}': folder missing ({p.workspace_path}) - DB rows kept")
+            report["warnings"].append(UiText("project '{name}': its folder is missing ({path}) - kept in the database",
+                                             name=p.name, path=p.workspace_path))
     db.commit()
     normalize_stored_paths(db)
     for w in report["warnings"]:
@@ -109,7 +111,8 @@ def reconcile_chapters(db: Session, project_id: int | None = None) -> dict:
         raw_root = os.path.join(project.workspace_path, "raw")
         processed_root = os.path.join(project.workspace_path, "processed")
         if not os.path.isdir(raw_root):
-            report["warnings"].append(f"{project.name}: raw/ folder not found ({raw_root}) - drive offline / moved?")
+            report["warnings"].append(UiText("{name}: raw/ folder not found ({path}) - drive offline / moved?",
+                                             name=project.name, path=raw_root))
             continue
 
         disk_dirs = {d for d in os.listdir(raw_root) if os.path.isdir(os.path.join(raw_root, d))}
@@ -129,7 +132,7 @@ def reconcile_chapters(db: Session, project_id: int | None = None) -> dict:
             for order, name in enumerate(images, start=1):
                 db.add(Page(chapter_id=chapter.id, file_name=name, order=order,
                             status="processed" if _outputs_exist(processed_root, label, name) else "pending"))
-            report["added"].append(f"{project.name}/{label} ({len(images)} pages)")
+            report["added"].append(UiText("{chapter} (pages: {n})", chapter=f"{project.name}/{label}", n=len(images)))
 
         for number, chapter in known.items():
             if number in disk_dirs:
@@ -145,13 +148,15 @@ def reconcile_chapters(db: Session, project_id: int | None = None) -> dict:
                                 status="processed" if _outputs_exist(processed_root, number, name) else "pending"))
                     next_order += 1
                 if new_files:
-                    report["added"].append(f"{project.name}/{number}: {len(new_files)} new page file(s) ({new_files[0]}...)")
+                    report["added"].append(UiText("{chapter}: new page files: {n} ({file}...)",
+                                                  chapter=f"{project.name}/{number}", n=len(new_files), file=new_files[0]))
 
                 # 3. page files missing inside an existing chapter: report only
                 missing = [p.file_name for p in chapter.pages
                            if p.status != "excluded" and p.file_name not in disk_images]
                 if missing:
-                    report["warnings"].append(f"{project.name}/{number}: {len(missing)} page file(s) missing in raw/ (e.g. {missing[0]})")
+                    report["warnings"].append(UiText("{chapter}: page files missing in raw/: {n} (e.g. {file})",
+                                                     chapter=f"{project.name}/{number}", n=len(missing), file=missing[0]))
 
                 # 4. page status vs. real outputs
                 for p in chapter.pages:
@@ -160,20 +165,25 @@ def reconcile_chapters(db: Session, project_id: int | None = None) -> dict:
                     has = _outputs_exist(processed_root, number, p.file_name)
                     if p.status == "processed" and not has:
                         p.status = "pending"
-                        report["fixed"].append(f"{project.name}/{number}/{p.file_name}: marked processed but output files are gone -> pending")
+                        report["fixed"].append(UiText(
+                            "{page}: marked processed but its output files are gone -> not started",
+                            page=f"{project.name}/{number}/{p.file_name}"))
                     elif p.status in ("pending", "failed") and has:
                         p.status = "processed"
-                        report["fixed"].append(f"{project.name}/{number}/{p.file_name}: output exists -> processed")
+                        report["fixed"].append(UiText("{page}: its output files exist -> processed",
+                                                      page=f"{project.name}/{number}/{p.file_name}"))
                 continue
 
             # DB chapter whose raw folder vanished
             if not disk_dirs:
                 continue  # raw/ is empty: could be anything, don't wipe
             if os.path.isdir(os.path.join(processed_root, number)):
-                report["warnings"].append(
-                    f"{project.name}/{number}: raw/ folder missing but processed/ still exists - DB row kept")
+                report["warnings"].append(UiText(
+                    "{chapter}: raw/ folder missing but processed/ still exists - kept in the database",
+                    chapter=f"{project.name}/{number}"))
                 continue
-            report["removed"].append(f"{project.name}/{number} ({len(chapter.pages)} pages)")
+            report["removed"].append(UiText("{chapter} (pages: {n})", chapter=f"{project.name}/{number}",
+                                            n=len(chapter.pages)))
             db.delete(chapter)  # cascades to pages
 
     db.commit()

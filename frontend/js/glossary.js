@@ -353,7 +353,7 @@ document.getElementById("importGlossaryFile")?.addEventListener("change", async 
     try {
         const payload = JSON.parse(await file.text());
         const result = await api.glossary.import(projectId, payload);
-        notify(result.message);
+        notify(_n(result.added, "{n} term imported.", "{n} terms imported."));
         loadGlossary();
     } catch (err) {
         notify(_("Import failed: {error}", { error: err.message }));

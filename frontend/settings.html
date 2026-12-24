@@ -543,6 +543,10 @@
                     <button id="importAllBtn" data-i18n>Import from backup...</button>
                 </div>
                 <progress id="backupProgress" class="hidden" max="100" value="0" style="width:100%; margin-top:10px;"></progress>
+                <div id="backupControls" class="hidden" style="display:flex; gap:8px; margin-top:8px;">
+                    <button type="button" id="backupPauseBtn"></button>
+                    <button type="button" id="backupCancelBtn"></button>
+                </div>
                 <p class="text-muted" id="backupStatus" style="margin-top:10px; white-space:pre-wrap;"></p>
             </div>
 

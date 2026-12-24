@@ -192,20 +192,22 @@ def health():
     """
     from core.startup_checks import run_checks
     from services.reconcile import LAST_REPORT
+    from utils.ui_text import details
     issues = run_checks(check_network=True)
     from core.ocr_runtime import RUNTIME
     if RUNTIME.get("requested") == "gpu" and RUNTIME.get("device") == "cpu":
-        issues.append({"level": "warn", "code": "ocr_gpu_fallback", "message": f"OCR runs on CPU: {RUNTIME.get('reason')}."})
+        issues.append({"level": "warn", "code": "ocr_gpu_fallback", "reason": RUNTIME.get("reason"), "message": f"OCR runs on CPU: {RUNTIME.get('reason')}."})
     from services.memory_service import EMBEDDER_STATE
     if EMBEDDER_STATE["state"] == "error":
         # the state is live: a later successful load (next translation / correction save / Settings test) clears it
-        issues.append({"level": "warn", "code": "embedder_failed",
+        issues.append({"level": "warn", "code": "embedder_failed", "reason": EMBEDDER_STATE["error"],
                        "message": f"Correction memory model failed to load ({EMBEDDER_STATE['error']}). Translation still works, "
                                   f"but without memory hints, and saving corrections fails until it loads - the app "
                                   f"tries again on the next translation (internet is needed only for the first download)."})
     # things the startup reconcile found but only wrote to the log (missing page files, chapters kept without raw/ ...)
     for i, line in enumerate(LAST_REPORT.get("warnings", [])[:5]):
-        issues.append({"level": "warn", "code": f"reconcile_{i}", "message": f"Disk vs DB: {line} (page list -> Rescan folders)"})
+        issues.append({"level": "warn", "code": f"reconcile_{i}", "line": details([line])[0],
+                       "message": f"Disk vs DB: {line} (page list -> Rescan folders)"})
     return {"issues": issues}
 
 
@@ -376,20 +378,21 @@ async def pick_open_file():
 def export_all(payload: ExportRequest):
     """
     Start exporting everything (DB, settings, projects, optionally the API keys + .env sealed with a password, model
-    caches) into one zip. Poll /system/jobs/{id}.
+    caches) into one zip. Poll /system/jobs/{id}; POST /system/jobs/{id}/pause | resume | cancel.
     """
-    from core.secret_store import MIN_PASSWORD
     from services import backup_service as bs
-    if payload.include_secrets and len(payload.secrets_password or "") < MIN_PASSWORD:
-        raise HTTPException(status_code=400, detail=f"Type a password of at least {MIN_PASSWORD} characters to put "
-                                                    f"the API keys into the backup.")
+    try:
+        if payload.include_secrets:
+            bs.check_password(payload.secrets_password)
+    except bs.BackupError as e:
+        raise HTTPException(status_code=400, detail=e.detail())
     try:
         job_id = bs.start_job("export", bs.create_backup, payload.path, payload.include_secrets,
                               payload.include_models, payload.include_logs, payload.browser_prefs,
                               include_research=payload.include_research,
                               secrets_password=payload.secrets_password if payload.include_secrets else None)
     except bs.BackupError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=e.detail())
     return {"job_id": job_id}
 
 
@@ -485,7 +488,7 @@ def import_inspect(payload: OpenPathRequest):
     try:
         return bs.inspect_backup(payload.path)
     except bs.BackupError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=e.detail())
 
 
 @router.post("/import/unlock")
@@ -500,14 +503,14 @@ def import_unlock(payload: UnlockRequest):
     except bs.BackupPasswordError:
         return {"ok": False}
     except bs.BackupError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=e.detail())
     return {"ok": True, "keys": sum(1 for k in sealed.get("keys", []) if isinstance(k, dict) and k.get("api_key")),
             "env": bool(sealed.get("env_b64"))}
 
 
 @router.post("/import")
 def import_all(payload: ImportRequest):
-    """Start importing a backup (secrets_password: opens its sealed API keys). Poll /system/jobs/{id}."""
+    """Start importing a backup (secrets_password: opens its sealed API keys). Poll /system/jobs/{id}, as for the export."""
     from services import backup_service as bs
     if payload.mode not in ("fresh", "replace"):
         raise HTTPException(status_code=400, detail="mode must be 'fresh' or 'replace'")
@@ -519,10 +522,35 @@ def import_all(payload: ImportRequest):
                               payload.restore_settings, payload.restore_env,
                               secrets_password=payload.secrets_password or None)
     except bs.BackupPasswordError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=e.detail())
     except bs.BackupError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=e.detail())
     return {"job_id": job_id}
+
+
+@router.get("/jobs/latest")
+def latest_backup_job():
+    """
+    {"job": the export / import of all data started last since the app runs | null} - Settings opened again (or
+    reloaded) while one goes on shows it, and a result nobody has seen yet. Declared before /jobs/{job_id}.
+    """
+    from services import backup_service as bs
+    return {"job": bs.latest_job()}
+
+
+@router.post("/jobs/{job_id}/{action}")
+def job_control(job_id: str, action: str):
+    """action = pause | resume | cancel. -> the job; 409 when it can no longer be stopped (js: the buttons go away)."""
+    from services import backup_service as bs
+    if action not in ("pause", "resume", "cancel"):
+        raise HTTPException(status_code=404, detail="action must be pause, resume or cancel")
+    try:
+        job = bs.control_job(job_id, action)
+    except bs.BackupError as e:
+        raise HTTPException(status_code=409, detail=e.detail())
+    if job is None:
+        raise HTTPException(status_code=404, detail="Unknown job")
+    return job
 
 
 @router.get("/jobs/{job_id}")

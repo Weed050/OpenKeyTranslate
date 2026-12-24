@@ -183,6 +183,7 @@
   /* drawn ON the manga image itself (the page is the background, not the UI) */
   --overlay-outline: rgba(0, 0, 0, 0.55);
   --overlay-halo: rgba(255, 255, 255, 0.6);
+  --guide: #e0218a;                          /* Lettering: the line a dragged text has caught (magnet) */
   --overlay-chip-bg: rgba(30, 30, 40, 0.85);
   --overlay-chip-text: #fff;
 

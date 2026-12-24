@@ -460,7 +460,7 @@ document.getElementById("importMemoryFile")?.addEventListener("change", async (e
     try {
         const payload = JSON.parse(await file.text());
         const result = await api.corrections.import(projectId, payload);
-        notify(result.message);
+        notify(_n(result.added, "{n} correction imported.", "{n} corrections imported."));
         loadCorrections();
     } catch (err) {
         notify(_("Import failed: {error}", { error: err.message }));
@@ -475,7 +475,7 @@ document.getElementById("reembedMemoryBtn")?.addEventListener("click", async (ev
     btn.disabled = true;
     try {
         const result = await api.corrections.reembed(projectId);
-        notify(result.message);
+        notify(_n(result.count, "Search vectors recomputed for {n} entry.", "Search vectors recomputed for {n} entries."));
     } catch (e) {
         notify(_("Re-embed failed: {error}", { error: e.message }));
     } finally {

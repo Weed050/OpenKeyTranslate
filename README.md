@@ -2,13 +2,12 @@
 
 A **Human-in-the-Loop (HITL)** manga / webtoon translation tool (English → Polish), built as an engineering thesis
 project. The program does the tedious work (reading the text, cleaning the page, putting the translation back), the
-translator decides, and the AI learns from every correction.
+translator decides, and the corrections go to the model as examples for similar lines on the next pages.
 
-> 🇵🇱 A Polish-language README is available at [`README-pl.md`](./README-pl.md) (older; this file is the current one).
+> 🇵🇱 [Polska wersja](./README-pl.md)
 
-**Status: working prototype, version 0.5.0** (see [`CHANGELOG.md`](./CHANGELOG.md)). The whole first chapter of a test
-series has been translated with it. It is still a thesis project: expect rough edges, and the README will be rewritten
-when the thesis is finished.
+**Status: working prototype, version 0.8.1** (see [`CHANGELOG.md`](./CHANGELOG.md)). More than 240 pages of several
+comics have been translated and reviewed with it. It is still a thesis project: expect rough edges.
 
 ---
 
@@ -18,25 +17,32 @@ when the thesis is finished.
    order. Long webtoon strips are cut along blank bands. A second, careful reading rescues lines the first pass
    rejected (stacked vertical letters, boxes cut too tight, tilted map labels).
 2. **Cleaning (local)** - only the letters are erased (glyph mask), white bubbles are filled with their own colour,
-   text on plain paper with the paper colour, everything else from its surroundings (OpenCV TELEA). Leftover traces
-   can be cleaned by hand ("Clean area").
+   text on plain paper with the paper colour, everything else from its surroundings (OpenCV TELEA). What is left is
+   cleaned by hand on an area you draw (rectangle, ellipse, polygon): *Clean area*, *Erase text* (continues a regular
+   screentone), *Fill with background* and, as an optional add-on, *Redraw (AI)* (big-LaMa, 196 MB, runs on the CPU).
 3. **Translation (cloud, your own key)** - the text of the whole page goes to an LLM in one request (neighbouring
    bubbles are context). One ordered list of keys - Groq, Gemini or any OpenAI-compatible server (OpenRouter,
    Mistral, DeepSeek, or a local Ollama / LM Studio; beta), mixed freely - with automatic rotation on rate limits.
    **Only text leaves the computer - never the page images.**
-4. **Review in the editor** - page + bubble list + bubble panel. Edit, accept, retranslate one bubble, re-read a
-   bubble, draw a missed one, merge (Shift+click) / split / move lines between bubbles, skip page numbers and noise.
-5. **Lettering** - a second editor mode: move, resize and rotate the text box of each bubble, font per bubble (your
-   own fonts or system fonts, bold / italic), alignment, outline. Tilted original text is lettered along its slant.
+4. **Review in the editor** - page + bubble list + bubble panel. Edit (also by a double-click on the page), accept,
+   retranslate one bubble, re-read a bubble, draw a missed one, write your own Polish text or a translator's note,
+   merge (Shift+click) / split / move lines between bubbles, skip page numbers and noise, find & replace in the whole
+   project.
+5. **Lettering** - a second editor mode: move, resize and rotate the texts, one or several at once, line them up, undo.
+   Font per bubble (your own fonts or system fonts, bold / italic), alignment, outline. Tilted original text is
+   lettered along its slant.
 6. **Export** - one page from the editor, or whole chapters from the project page: translated / clean / both,
-   PNG or JPG, loose files or ZIP.
+   PNG or JPG, loose files or ZIP. *Crop page* leaves out a notice glued to the top or bottom of a strip.
 7. **Correction memory + glossary** - every correction is stored and embedded (all-MiniLM-L6-v2). For a similar new
    line, the EN → PL pair goes into the prompt as an example; short repeated lines use an exact lane. Glossary terms
    (names, invented words) are given to the model whenever they appear, and a missing term triggers a short
-   post-editing request. "Find terms with AI" proposes terms from your corrections.
-8. **Measurement** - every memory-assisted translation has a twin request with the identical payload minus the
-   memory (zero-shot), sent through the same key and model. The History page (Research view) shows both, what was injected and how it compares with your final version -
-   the data for the thesis question: *does the correction loop measurably improve the translation?*
+   post-editing request. "Find terms with AI" proposes terms from your corrections. The memory can be switched off.
+8. **Measurement (optional, off by default)** - a memory-assisted translation gets a twin request with the identical
+   payload minus the memory (zero-shot), sent through the same key and model. The History page (Research view) shows
+   both, what was injected and how it compares with your final version - the data for the thesis question: *does the
+   correction loop measurably improve the translation?*
+
+The interface is in English and Polish. Another language can be added with a file (Settings > Appearance).
 
 The memory design follows Moslem (2024), *Language Modelling Approaches to Adaptive Machine Translation*
 (PhD thesis, DCU, [arXiv:2401.14559](https://arxiv.org/abs/2401.14559)): similar approved translations and glossary
@@ -61,7 +67,11 @@ a live correction loop.
 
 **Windows app (CPU):** download the zip from [Releases](https://github.com/Weed050/OpenKeyTranslate/releases), unzip,
 run `OpenKeyTranslate.exe` - the app opens in its own window (Microsoft Edge WebView2, part of Windows; without it the
-browser is used). Every release is built by GitHub Actions from this source
+browser is used). The first start asks for the language and downloads the models (about 120 MB, can be paused);
+*Getting started* on the project list shows the next steps. A guide with pictures, in Polish, is in the zip
+(`INSTRUKCJA (zacznij tutaj).pdf`) and [here](./packaging/guide/OpenKeyTranslate_instrukcja.pdf).
+
+Every release is built by GitHub Actions from this source
 ([`build-windows.yml`](./.github/workflows/build-windows.yml), [`packaging/okt.spec`](./packaging/okt.spec)) and carries
 a signed build provenance record; check a download with
 `gh attestation verify <zip> --repo Weed050/OpenKeyTranslate` or against `SHA256SUMS.txt`. The exe is not
@@ -75,13 +85,21 @@ git clone https://github.com/Weed050/OpenKeyTranslate.git
 cd OpenKeyTranslate/backend
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r ../setup/requirements_cpu_only.txt     # or ../setup/req_gtx_1050ti_OKT.txt for an NVIDIA GPU
-python launcher.py                                     # the app in its own window (--browser: in the browser)
+
+# without an NVIDIA card
+pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu
+pip install -r ../setup/requirements_cpu_only.txt
+
+# or: with an NVIDIA card (CUDA 11.8, tested on a GTX 1050 Ti)
+pip install paddlepaddle-gpu==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cu118/
+pip install -r ../setup/req_gtx_1050ti_OKT.txt
+
+python launcher.py      # the app in its own window (--browser: in the browser)
 ```
 
 `python main.py` starts only the server (pages at `http://127.0.0.1:8000/app/`); a separate web server such as VS
-Code Live Server still works too. See `setup/pip_install_instruction.txt` for the GPU / CPU package details. The first
-run downloads the OCR and embedding models.
+Code Live Server still works too. More about the packages, and what to do when the OCR crashes:
+[`setup/pip_install_instruction.txt`](./setup/pip_install_instruction.txt).
 
 1. **Settings > Translation & API keys**: follow the Quick start box (free key from Groq or Google AI Studio, paste,
    Test).
@@ -98,48 +116,55 @@ There is no separate provider for it: Ollama and LM Studio speak the OpenAI chat
    (`http://localhost:11434/v1`), key empty, model = the name from `ollama list` > **Test**.
 3. From the source with the GPU build of the OCR: Settings > OCR engine > CPU, so the OCR leaves the card to the model.
 
-Measured on a GTX 1050 (4 GB) with that model: a short page (2 bubbles) in about 15 s, but longer pages often fail
+Measured on a GTX 1050 Ti (4 GB) with that model: a short page (2 bubbles) in about 15 s, but longer pages often fail
 (the model gets stuck repeating itself - the app reports it and does not retry) and specialist words come out wrong.
-A card with 8 GB or more runs a 7-12B model and does clearly better; the free cloud keys still translate best. Step by
-step, with the checks (`ollama ps`, context length): in-app Help > **Local model (Ollama)**.
+A card with 8 GB or more has room for a 7-12B model, which should do better (not tested here); the free cloud keys
+translate better. Step by step, with the checks (`ollama ps`, context length): in-app Help > **Local model (Ollama)**.
 
 User data (database, projects, fonts, settings, logs) lives in `%APPDATA%\OpenKeyTranslate`, outside the repository.
-Settings > Backup & moving packs it into one ZIP for another computer; Settings > Storage & uninstall shows every
-folder with its size and what to delete when removing the app.
+Settings > Backup & moving packs it into one ZIP for another computer (API keys only when you seal them with a
+password; an export or import can be paused and cancelled). Settings > Storage & uninstall shows every folder with its
+size and starts the uninstall.
 
 ---
 
 ## Known limitations
 
 - Heuristics are tuned on black-and-white manga with white bubbles; colour webtoons, gradients and text over detailed
-  art need more work (a per-project style profile is an idea).
-- Text on screentone or artwork is filled with TELEA - smooth, without re-creating the texture. A learned inpainting
-  model (e.g. LaMa) as an optional engine is under consideration.
+  art need more work by hand.
+- Text over artwork is filled from its surroundings, without re-creating the drawing. *Redraw (AI)* does better there,
+  but only on an area you mark: in white boxes and on plain paper it invents texture.
 - The OCR model reads English only; Korean / Japanese raws would need another recognition model, source language and
   multilingual memory embeddings.
 - The speaker's gender (Polish verb endings) is not inferred from the image.
-- One series, one translator and one model so far: the evaluation sample is small.
-- The Windows app is CPU-only (GPU: from the source).
+- The evaluation sample is small: one translator and a few comics.
+- The Windows app is CPU-only, about 20 s per page (GPU: from the source).
 - A local model is limited by the graphics card: what fits in 4 GB (a ~4B model in Q4) translates short pages only and
   misses specialist vocabulary. That is a hardware limit, not something the app can fix.
+
+What caused the most trouble while building it (PaddleOCR, erasing text, translation models, the exe), what helped and
+what suits what: [`docs/LESSONS_LEARNED.md`](./docs/LESSONS_LEARNED.md).
 
 ---
 
 ## Documentation & repository
 
 - [`CHANGELOG.md`](./CHANGELOG.md) - what changed in each version.
-- [`docs/ARCHITECTURE_API.md`](./docs/ARCHITECTURE_API.md) - backend architecture and API.
+- [`docs/LESSONS_LEARNED.md`](./docs/LESSONS_LEARNED.md) - problems met on the way, their causes and what helped.
+- [Start guide with pictures](./packaging/guide/OpenKeyTranslate_instrukcja.pdf) (PDF, in Polish).
 - **[API & code documentation (GitHub Pages)](https://weed050.github.io/OpenKeyTranslate/)** - generated with pdoc
   through `backend/scripts/build_docs.py` (never plain `pdoc`: the script scans for secrets first).
+- [`tests/README.md`](./tests/README.md) - the automatic tests and how to run them.
 - `.githooks/pre-commit` blocks secrets and forbidden files - enable it with `git config core.hooksPath .githooks`.
 
 ## Tech stack
 
 - **Backend:** Python 3.12, FastAPI, SQLite (SQLAlchemy)
-- **Vision:** PaddleOCR 3 (PP-OCRv5), OpenCV, Pillow
+- **Vision:** PaddleOCR 3 (PP-OCRv5), OpenCV, Pillow; optional big-LaMa (PyTorch)
 - **Memory:** sentence-transformers (all-MiniLM-L6-v2)
 - **Translation:** Groq / Gemini / OpenAI-compatible APIs (BYOK, httpx)
 - **Frontend:** HTML, CSS, vanilla JavaScript modules (no build step)
+- **Windows app:** pywebview (WebView2), PyInstaller
 
 ## License
 

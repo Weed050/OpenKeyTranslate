@@ -163,7 +163,9 @@ def page_one() -> Image.Image:
                                  stroke_width=7, stroke_fill=(16, 16, 26))
         sfx = sfx.rotate(13, resample=Image.BICUBIC, expand=True)
         img.paste(sfx, (60, 96), sfx)
-        bubble(img, (190, 52), ["THAT NIGHT..."], None, size=24, box=True)
+        # dots wide apart: the lighter OCR model (a computer without a graphics card) reads only the first one with the
+        # text, so the cleaning leaves the other two - the leftover of the guide's "Clean area" step
+        bubble(img, (190, 52), ["THAT NIGHT. . ."], None, size=24, box=True)
 
     panel(page, (24, 24, W - 24, 440), sky)
     panel(page, (24, 464, 440, 880), room)

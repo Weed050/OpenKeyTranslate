@@ -33,6 +33,7 @@ import os
 from importlib import metadata
 
 from core.config import get_setting, APP_ROOT_DIR
+from utils.ui_text import UiText
 
 # Filled by resolve_runtime(); shown by GET /system/health and in the startup log.
 RUNTIME: dict = {"requested": None, "device": None, "reason": "", "mkldnn": False, "threads": 0, "det_model": None}
@@ -128,13 +129,13 @@ def resolve_runtime() -> dict:
         requested = "auto"
 
     if requested == "cpu":
-        device, reason = "cpu", "forced by ocr_device=cpu"
+        device, reason = "cpu", UiText("CPU chosen in the settings")
     elif _cuda_available():
-        device, reason = "gpu", "CUDA available" if requested == "auto" else "ocr_device=gpu"
+        device, reason = "gpu", UiText("CUDA available") if requested == "auto" else UiText("GPU chosen in the settings")
     elif requested == "gpu":
-        device, reason = "cpu", "ocr_device=gpu but this machine / Paddle build has no CUDA - using CPU"
+        device, reason = "cpu", UiText("GPU chosen in the settings, but this computer / Paddle build has no CUDA")
     else:
-        device, reason = "cpu", "no CUDA available"
+        device, reason = "cpu", UiText("no CUDA available")
 
     threads = int(get_setting("ocr_cpu_threads", 0) or 0)
     det = (get_setting("ocr_det_model", "auto") or "auto").lower()

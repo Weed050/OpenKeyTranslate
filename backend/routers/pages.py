@@ -176,9 +176,9 @@ async def get_page(page_id: int, db: Session = Depends(get_db)):
         "page_folder": paths["out_dir"],   # editor.js reads data.page_folder ("Open folder" button was a silent no-op)
         "raw_path": paths["raw"],          # More > "Show original file" (selected in Explorer)
         "has_lines": ocr_data.get("lines") is not None,                # False for pages processed before line data was saved
-        "pending_translation": bool(ocr_data.get("pending_translation")),  # prefetched page: translate when opened (fresh memory)
+        "pending_translation": _waits_for_translation(ocr_data),           # prefetched page: translate when opened (fresh memory)
         # the last translation of the waiting page failed or was stopped ({at, kind}): the editor asks before trying again
-        "pending_failed": ocr_data.get("pending_failed") if ocr_data.get("pending_translation") else None,
+        "pending_failed": ocr_data.get("pending_failed") if _waits_for_translation(ocr_data) else None,
         "retranslate_undo": len((RETRANSLATE_UNDO.get(page_id) or {}).get("bubbles") or {}),
         # whole-page orientation step: the page's own choice (Re-OCR dialog) or, when it never made one, the setting
         "detect_rotation": bool(ocr_data["detect_rotation"]) if "detect_rotation" in ocr_data
@@ -276,7 +276,8 @@ def _rendered_page(page_id: int, db: Session):
 def page_text_layout(page_id: int, db: Session = Depends(get_db)):
     """
     Lettering mode: where every drawn bubble's text sits now (automatic area or the user's box), with the font size in
-    use and whether it overflows - [{bubble_id, box, manual_box, manual_size, font_size, angle, align, stroke, overflow}].
+    use and whether it overflows - [{bubble_id, box, manual_box, manual_size, font_size, angle, align, stroke, overflow}]
+    - and the text itself as a transparent picture (text_image at text_at), shown over the clean page.
     """
     from services.render_service import page_layout
     _, paths = _rendered_page(page_id, db)
@@ -288,12 +289,73 @@ def page_text_layout(page_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=422, detail=str(e))
 
 
+def _layout_items(payload: dict | None) -> list[tuple[str, dict]]:
+    """[(bubble id, changes)] of {"items": [{"bubble_id": ..., <changes as in set_bubble_layout>}]}."""
+    items = (payload or {}).get("items")
+    if (not isinstance(items, list) or not items or len(items) > 2000
+            or not all(isinstance(i, dict) and isinstance(i.get("bubble_id"), str) for i in items)):
+        raise HTTPException(status_code=400, detail="items must be a list of {bubble_id, ...changes}")
+    return [(i["bubble_id"], {k: v for k, v in i.items() if k != "bubble_id"}) for i in items]
+
+
+@router.patch("/{page_id}/layout")
+def set_page_layout(page_id: int, payload: dict = Body(...), db: Session = Depends(get_db)):
+    """
+    Lettering mode, several bubbles in ONE step (texts selected together: moved, lined up, one font size for all...):
+    {"items": [{"bubble_id": ..., <changes as in PATCH .../bubbles/{id}/layout>}], "how": "align_left"}.
+    All or nothing: one refused change leaves the page as it was. One entry in manual_ops ("layout_bulk" with `how`),
+    as one click of the user - it used to take one request per bubble.
+    Returns {"layouts": {bubble id: layout}, "bubbles": the placements of the whole page, as GET /layout}.
+    """
+    from services.render_service import page_layout
+    items = _layout_items(payload)
+    _, paths = _rendered_page(page_id, db)
+    base = project_prefs.lettering_style(paths["project_dir"])
+    with page_json_lock(paths["json"]):
+        ocr_data = load_page_json(paths["json"])
+        try:
+            layouts = {bid: bubble_edit.set_layout(ocr_data, bid, changes, base=base)["layout"] for bid, changes in items}
+        except bubble_edit.BubbleEditError as e:
+            raise HTTPException(status_code=e.status, detail=str(e))
+        record_manual_op(ocr_data, "layout_bulk", how=str(payload.get("how") or "several")[:30])
+        write_page_json(paths["json"], ocr_data)
+    try:
+        placed = page_layout(paths, ocr_data)
+    except (FileNotFoundError, ImageLoadError):
+        placed = None
+    return {"layouts": layouts, "bubbles": placed}
+
+
+@router.post("/{page_id}/layout/preview")
+def preview_page_layout(page_id: int, payload: dict = Body(...), db: Session = Depends(get_db)):
+    """
+    How bubbles would look with these changes ({"items": [...]} as in PATCH /layout) - NOTHING is saved or logged:
+    the text while a corner of its box is being dragged. Returns {"bubbles": placements of these bubbles only}.
+    """
+    from services.render_service import page_layout
+    items = _layout_items(payload)
+    _, paths = _rendered_page(page_id, db)
+    ocr_data = load_page_json(paths["json"])           # a fresh copy of the file: changing it here changes nothing
+    base = project_prefs.lettering_style(paths["project_dir"])
+    try:
+        for bid, changes in items:
+            bubble_edit.set_layout(ocr_data, bid, changes, base=base)
+        return {"bubbles": page_layout(paths, ocr_data, only={bid for bid, _ in items})}
+    except bubble_edit.BubbleEditError as e:
+        raise HTTPException(status_code=e.status, detail=str(e))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Inpainted image not found - run the pipeline first")
+    except ImageLoadError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
 @router.patch("/{page_id}/bubbles/{bubble_id}/layout")
 def set_bubble_layout(page_id: int, bubble_id: str, payload: dict, db: Session = Depends(get_db)):
     """
     Lettering mode: {"box": [x1, y1, x2, y2] | null, "font_size": n | null, "angle": deg, "align": ..., "stroke": ...,
     "reset": true} - see bubble_edit.set_layout. Only the rendering changes (no OCR, no translation, no cleaning).
-    Returns the bubble's layout and its new placement (as GET /layout).
+    Returns the bubble's layout, its new placement (as GET /layout) and those of the whole page ("bubbles": two bubbles
+    in one outline share it, so a change here can move the automatic area of the other one).
     """
     from services.render_service import page_layout
     _, paths = _rendered_page(page_id, db)
@@ -310,10 +372,10 @@ def set_bubble_layout(page_id: int, bubble_id: str, payload: dict, db: Session =
             record_manual_op(ocr_data, "layout_reset" if (payload or {}).get("reset") else "layout", bubble_id)
         write_page_json(paths["json"], ocr_data)
     try:
-        placed = next((p for p in page_layout(paths, ocr_data) if p["bubble_id"] == bubble_id), None)
+        placed = page_layout(paths, ocr_data)
     except (FileNotFoundError, ImageLoadError):
         placed = None
-    return {**result, "placement": placed}
+    return {**result, "placement": next((p for p in placed or [] if p["bubble_id"] == bubble_id), None), "bubbles": placed}
 
 
 @router.post("/{page_id}/export")
@@ -558,6 +620,29 @@ def _pending_ids(ocr_data: dict) -> set | None:
     return {str(i) for i in flag} if isinstance(flag, list) else None
 
 
+def _translation_work(ocr_data: dict, overwrite_edited: bool = False, pending: bool = False) -> tuple[list[dict], set]:
+    """What a retranslation of the page sends: ([{bubble_id, text}], ids of the bubbles that keep their text because
+    they are skipped, the user's own text or edited). pending: only what a waiting page still needs."""
+    bubbles = ocr_data.get("bubbles", [])
+    # own text (translator's note): no English original - never translated, also not with "overwrite edited"
+    keep_ids = {b["bubble_id"] for b in bubbles
+                if b.get("skip") or b.get("own_text") or (not overwrite_edited and _bubble_edited(b))}
+    waiting = _pending_ids(ocr_data) if pending else None
+    # a waiting page after a Re-OCR: the carried-over bubbles keep their draft (neither sent nor counted as "kept")
+    carried = {b["bubble_id"] for b in bubbles if waiting is not None and str(b["bubble_id"]) not in waiting
+               and ((b.get("translation") or "").strip() or (b.get("ai_translation") or "").strip())} - keep_ids
+    return [{"bubble_id": b["bubble_id"], "text": b["text"]} for b in bubbles
+            if b["bubble_id"] not in keep_ids and b["bubble_id"] not in carried], keep_ids
+
+
+def _waits_for_translation(ocr_data: dict) -> bool:
+    """The page is marked as waiting AND has a bubble to translate. Older pages carry the mark without one (a splash page
+    with no text, everything skipped since): opening them asked for a translation, got "No bubbles found" and showed
+    it as a failure with "Translate now" (user 23.12.2026)."""
+    return bool(ocr_data.get("pending_translation")) and any(
+        (b.get("text") or "").strip() for b in _translation_work(ocr_data, pending=True)[0])
+
+
 def _note_pending_failed(json_path: str, e: Exception) -> None:
     """A waiting page's translation failed or was stopped: remember it in the page, so opening the page again does not
     start the same request by itself (the editor asks instead). Never fails the answer."""
@@ -612,16 +697,8 @@ def retranslate_page(page_id: int, overwrite_edited: bool = False, pending: bool
 
     ocr_data = load_page_json(paths["json"])
     all_bubbles = ocr_data.get("bubbles", [])
-    # own text (translator's note): no English original - never translated, also not with "overwrite edited"
-    keep = [b for b in all_bubbles if b.get("skip") or b.get("own_text") or (not overwrite_edited and _bubble_edited(b))]
-    keep_ids = {b["bubble_id"] for b in keep}
-    waiting = _pending_ids(ocr_data) if pending else None
-    # a waiting page after a Re-OCR: the carried-over bubbles keep their draft (neither sent nor counted as "kept")
-    carried = {b["bubble_id"] for b in all_bubbles if waiting is not None and str(b["bubble_id"]) not in waiting
-               and ((b.get("translation") or "").strip() or (b.get("ai_translation") or "").strip())} - keep_ids
-    work = [{"bubble_id": b["bubble_id"], "text": b["text"]} for b in all_bubbles
-            if b["bubble_id"] not in keep_ids and b["bubble_id"] not in carried]
-    if not all_bubbles:
+    work, keep_ids = _translation_work(ocr_data, overwrite_edited, pending)
+    if not all_bubbles and not pending:
         raise HTTPException(status_code=422, detail="No bubbles found on this page to translate")
     if not work:
         with page_json_lock(paths["json"]):
@@ -753,7 +830,7 @@ def retranslate_bubble(page_id: int, bubble_id: str, db: Session = Depends(get_d
         raise HTTPException(status_code=404, detail="Bubble not found on this page")
     target = bubbles[idx]
     if target.get("skip"):
-        raise HTTPException(status_code=400, detail="This bubble is skipped - click 'Translate this' first")
+        raise HTTPException(status_code=400, detail="This bubble is skipped - press Unskip first")
     if not (target.get("text") or "").strip():
         raise HTTPException(status_code=422, detail="Bubble has no source text")
 

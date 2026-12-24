@@ -311,6 +311,54 @@ class Frontend(unittest.TestCase):
         self.assertEqual(r.returncode, 0, "check_lang.py --check failed:\n" + (r.stdout + r.stderr)[-3000:])
 
 
+def string_constants(path: str) -> set[str]:
+    return {n.value for n in ast.walk(ast.parse(read(path))) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
+class BackendTextsInThePages(unittest.TestCase):
+    """
+    The pages show some English sentences of the backend in the interface language by looking them up letter for
+    letter. A text changed on one side only would quietly come back in English - or as a bare code.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.settings_js = read(os.path.join(env.FRONTEND, "js", "settings.js"))
+        cls.backup = ast.parse(read(os.path.join(env.BACKEND, "services", "backup_service.py")))
+
+    def test_refusals_the_pages_translate_exist(self):
+        """js/api.js KNOWN_DETAILS / SHOWN_DETAILS: every text is still one of the backend's."""
+        src = read(os.path.join(env.FRONTEND, "js", "api.js"))
+        literal = r'"((?:[^"\\\n]|\\.)*)"'
+        known = re.search(r"const KNOWN_DETAILS = \{(.*?)\n\};", src, re.S)
+        self.assertIsNotNone(known, "KNOWN_DETAILS not found - js/api.js changed shape?")
+        texts = re.findall(r"^\s*" + literal + r":", known.group(1), re.M) + re.findall(r"^N_\(" + literal + r"\);", src, re.M)
+        self.assertGreater(len(texts), 40, "too few texts found - js/api.js changed shape?")
+        backend = set()
+        for folder in ("core", "routers", "services", "utils"):
+            for p in files(os.path.join(env.BACKEND, folder), (".py",)):
+                backend |= string_constants(p)
+        gone = [t for t in (ast.literal_eval(f'"{t}"') for t in texts) if t not in backend]
+        self.assertEqual(gone, [], "texts of js/api.js that the backend no longer sends")
+
+    def test_every_note_of_an_import_has_its_text(self):
+        """backup_service.NOTES -> backupNote() of js/settings.js."""
+        notes = next(n.value for n in self.backup.body if isinstance(n, ast.Assign) and n.targets[0].id == "NOTES")
+        codes = {k.value for k in notes.keys}
+        body = re.search(r"function backupNote\(.*?\n\}", self.settings_js, re.S).group(0)
+        self.assertEqual(set(re.findall(r'case "(\w+)"', body)), codes)
+
+    def test_every_step_of_an_export_or_import_has_its_text(self):
+        """job["step"] = "..." -> BACKUP_STEPS of js/settings.js."""
+        steps = {"starting"}
+        for n in ast.walk(self.backup):
+            if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Subscript) \
+                    and getattr(n.targets[0].slice, "value", None) == "step":
+                steps.add(n.value.value)
+        body = re.search(r"const BACKUP_STEPS = \{(.*?)\n\};", self.settings_js, re.S).group(1)
+        self.assertEqual(set(re.findall(r'^\s*"([^"]+)":', body, re.M)), steps)
+
+
 class RepositoryFiles(unittest.TestCase):
 
     def _tracked(self) -> list[str]:

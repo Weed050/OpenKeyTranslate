@@ -351,7 +351,7 @@ def export_pages(project_id: int, payload: dict, db: Session = Depends(get_db)):
                               bool(payload.get("include_untranslated", False)), content, fmt, quality, bool(payload.get("zip", False)),
                               bool(payload.get("only_reviewed", False)))
     except bs.BackupError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=e.detail())
     return {"job_id": job_id}
 
 
@@ -376,12 +376,14 @@ def rescan_project(project_id: int, db: Session = Depends(get_db)):
     files, wrong statuses, new/removed chapter folders) and return exactly what changed or looks wrong.
     """
     from services.reconcile import reconcile_chapters
+    from utils.ui_text import details
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     report = reconcile_chapters(db, project_id)
     changed = sum(len(report[k]) for k in ("added", "removed", "fixed"))
-    return {"message": f"Rescan done: {changed} change(s), {len(report['warnings'])} warning(s).", **report}
+    return {"message": f"Rescan done: {changed} change(s), {len(report['warnings'])} warning(s).", **report,
+            "changed": changed, "details": {k: details(lines) for k, lines in report.items()}}
 
 
 # plain def (not async): the same as delete_project

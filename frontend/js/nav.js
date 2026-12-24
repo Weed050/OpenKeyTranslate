@@ -11,7 +11,7 @@
 import { api } from "./api.js";
 import { openProjectMenu, PROJECTS_CHANGED } from "./project-menu.js";
 import { watchOcrLoad } from "./ocr-status.js";
-import { _, _n, _h } from "./lang.js";
+import { _, _n, _h, tr, trDetail } from "./lang.js";
 
 /**
  * Keep the place in the page over a reload (F5) and Back / Forward. The pages scroll inside <main class="main-content">,
@@ -140,8 +140,12 @@ function healthText(i) {
             return _("OpenKeyTranslate opened in the browser because the Microsoft Edge WebView2 Runtime is not installed (it gives the app its own window; Windows 11 has it, Windows 10 gets it with Edge). Everything works in the browser too. To get the window: install the free runtime and start the app again.");
         case "webview2_failed":
             return i.reason ? _("The app window did not start ({reason}), so the browser is used. Installing the Microsoft Edge WebView2 Runtime again usually fixes it; start the app with --browser to skip the window.", { reason: i.reason }) : i.message;
-        default:
-            return i.message;
+        case "ocr_gpu_fallback":
+            return i.reason ? _("The OCR runs on the processor (CPU): {reason}.", { reason: tr(i.reason) }) : i.message;
+        case "embedder_failed":
+            return i.reason ? _("The memory model did not load ({error}). Translation still works, but without memory hints, and saving corrections fails until it loads - the program tries again at the next translation (the internet is needed only for the first download).", { error: i.reason }) : i.message;
+        default:        // reconcile_0, _1...: what the start-up check of the folders found
+            return i.line ? _("Files on disk and the database do not match: {line} (page list > Rescan folders)", { line: trDetail(i.line) }) : i.message;
     }
 }
 

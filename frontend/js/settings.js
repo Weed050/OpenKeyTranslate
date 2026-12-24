@@ -9,7 +9,7 @@ import { api, API_BASE, backendDownHint } from "./api.js";
 import { renderSidebar, SIDEBAR_ORDER_KEY, sidebarOrder } from "./nav.js";
 import { askOk, notify, choose, askPassword } from "./dialogs.js";
 import { attachCombo } from "./combo.js";
-import { ready, _, _n, _h, _el, tr, locale } from "./lang.js";
+import { ready, _, _n, _h, _el, tr, trDetail, locale } from "./lang.js";
 import { ACTIONS, SCOPES, currentBindings, loadOverrides, saveOverrides, validateBinding, comboFromEvent,
          formatCombo, normalizeCombo } from "./shortcuts.js";
  
@@ -1061,7 +1061,7 @@ document.getElementById("changeWorkspaceBtn").addEventListener("click", async ()
  
     try {
         const result = await api.settings.update(payload);
-        flashStatus(result.message);
+        flashStatus(workspaceResult(result));
         loadSettings();
     } catch (e) {
         flashStatus(_("Failed: {error}", { error: e.message }));
@@ -1073,13 +1073,29 @@ document.getElementById("resetWorkspaceBtn").addEventListener("click", async () 
 
     try {
         const result = await api.settings.resetToDefault();
-        flashStatus(result.message);
+        flashStatus(workspaceResult(result));
         loadSettings();
     } catch (e) {
         flashStatus(_("Failed: {error}", { error: e.message }));
     }
 });
  
+/** What changing the data folder did (routers/settings.py update_settings: code). */
+function workspaceResult(r) {
+    switch (r.code) {
+        case "too_large":
+            return _("Nothing was changed: the data takes {size} MB, too much to move from here. To move it by hand: choose the new folder with Only switch, close the program, copy everything from {path} there, start the program.", { size: r.size_mb, path: r.path });
+        case "moved":
+            return _("The data was moved. Restart the program - it then works with the new folder.");
+        case "copied":
+            return _("The data was copied. Restart the program - it then works with the new folder; what is left in the old one can be deleted by hand after that: {path}", { path: r.path });
+        case "saved":
+            return _("Saved. Restart the program - it then works with the new folder.");
+        default:
+            return r.message;
+    }
+}
+
 function flashStatus(message) {
     document.getElementById("settingsStatus").textContent = message;
 }
@@ -1546,7 +1562,7 @@ async function saveTranslation() {
                 if (row._keyInput && document.activeElement !== row._keyInput) row._keyInput.value = stored.api_key;
             }
         });
-        const notes = (result.notes || []).join(" ");          // per key, from the backend (English)
+        const notes = (result.note_details || []).map((n) => trDetail(n)).join(" ");          // per key
         markClean("translation", `${savedNow()} - ${_("translation settings saved and applied.")}${notes ? ` ${notes}` : ""}`);
         if (!document.activeElement || !document.getElementById("keyList").contains(document.activeElement)) renderKeyRows();
         loadKeyUsage();          // a changed model has its own counts (the line showed the old model's until a reload)
@@ -1599,7 +1615,8 @@ function showKeyResult(box, r) {
         return;
     }
     const [title, hint] = RESULT_KIND[r.kind] || RESULT_KIND.error;
-    box.innerHTML = `<b>✗ ${escapeHtml(title)}</b> - ${escapeHtml(r.message)}` + (hint ? `<div class="key-hint">${escapeHtml(hint)}</div>` : "");
+    // r.detail: a fixed message of the backend, translated here; without it r.message is the provider's own answer
+    box.innerHTML = `<b>✗ ${escapeHtml(title)}</b> - ${escapeHtml(trDetail(r.detail, r.message))}` + (hint ? `<div class="key-hint">${escapeHtml(hint)}</div>` : "");
 }
 
 async function testOneKey(row) {
@@ -1754,7 +1771,7 @@ document.getElementById("testTranslationBtn")?.addEventListener("click", async (
         showKeyResult(box, result.ok
             ? { ok: true, sample: result.sample, message: _("key \"{name}\" ({model}) answered in {s} s",
                 { name: result.key, model: result.model, s: (result.ms / 1000).toFixed(1) }) }
-            : { ok: false, kind: "error", message: result.message });
+            : { ok: false, kind: "error", message: result.message, detail: result.detail });
     } catch (e) {
         showKeyResult(box, { ok: false, kind: "error", message: e.message });
     } finally {
@@ -1789,21 +1806,159 @@ async function saveOcrOptions() {
 
 const backupStatus = () => document.getElementById("backupStatus");
 
-/** Poll a background job, driving the progress bar. Resolves with the finished job (state "done" or "error"). */
-async function followJob(jobId) {
+/*
+ * An export / import of all data runs in the backend (services/backup_service.py) and goes on when this page is left
+ * or reloaded; attachBackupJob picks it up again when Settings opens. Pause / Resume / Cancel act on it while
+ * job.can_stop is true: the whole export, and an import until it starts putting the data in place.
+ */
+
+/** What the backend's step names (job.step) are called here. */
+const BACKUP_STEPS = {
+    "starting": _("starting"),
+    "database snapshot": _("copying the database"),
+    "scanning files": _("listing the files"),
+    "encrypting the API keys": _("encrypting the API keys"),
+    "writing archive": _("writing the zip"),
+    "unpacking": _("unpacking the zip"),
+    "checking the database": _("checking the database"),
+    "installing": _("putting the data in place (a moment, this part cannot be cancelled)"),
+    "reconciling": _("comparing the database with the folders"),
+};
+
+let backupJob = null;            // the job shown now, as last seen
+
+function renderBackupJob(job) {
+    // an answer that took longer than the next one (poll + button) must not bring an old state back
+    if (backupJob && backupJob.id === job.id && backupJob.cancelling && !job.cancelling) return;
+    backupJob = job;
+    const running = job.state === "running";
+    const isExport = job.kind === "export";
+    const pct = job.total_bytes ? Math.min(100, Math.floor((100 * job.done_bytes) / job.total_bytes)) : 0;
     const bar = document.getElementById("backupProgress");
-    bar.classList.remove("hidden");
-    for (;;) {
-        const job = await api.system.job(jobId);
-        const pct = job.total_bytes ? Math.round((100 * job.done_bytes) / job.total_bytes) : 0;
-        bar.value = pct;
-        // job.step comes from the backend (English)
-        backupStatus().textContent = (job.kind === "export" ? _("Exporting: {step}", { step: job.step }) : _("Importing: {step}", { step: job.step }))
-            + (job.total_bytes ? ` (${pct}%)` : "");
-        if (job.state !== "running") { bar.classList.add("hidden"); return job; }
-        await new Promise((r) => setTimeout(r, 700));
+    bar.classList.toggle("hidden", !running);
+    bar.value = pct;
+    document.getElementById("backupControls").classList.toggle("hidden", !running || !job.can_stop || job.cancelling);
+    document.getElementById("backupPauseBtn").textContent = job.paused ? _("Resume") : _("Pause");
+    document.getElementById("backupCancelBtn").textContent = isExport ? _("Cancel the export") : _("Cancel the import");
+    if (!running) return;
+    const step = BACKUP_STEPS[job.step] || job.step;
+    if (job.cancelling) backupStatus().textContent = _("Cancelling...");
+    else if (job.paused) {
+        backupStatus().textContent = isExport
+            ? _("Export paused at {pct}%. Resume goes on from here - keep the program open. Changes made to pages in the meantime may be missing in the zip.", { pct })
+            : _("Import paused at {pct}%. Nothing on this computer has been changed yet. Resume goes on from here - keep the program open.", { pct });
+    } else {
+        backupStatus().textContent = (isExport ? _("Exporting: {step}", { step }) : _("Importing: {step}", { step }))
+            + (job.total_bytes ? ` - ${pct}% (${formatBytes(job.done_bytes)} / ${formatBytes(job.total_bytes)})` : "");
     }
 }
+
+/** Follow a job until it ends, then say how it ended. */
+async function followBackupJob(jobId) {
+    setBackupButtons(true);
+    try {
+        for (;;) {
+            const job = await api.system.job(jobId);
+            renderBackupJob(job);
+            if (job.state !== "running") {
+                finishBackupJob(job);
+                return;
+            }
+            await new Promise((r) => setTimeout(r, 500));
+        }
+    } finally {
+        backupJob = null;
+        document.getElementById("backupProgress").classList.add("hidden");
+        document.getElementById("backupControls").classList.add("hidden");
+        setBackupButtons(false);
+    }
+}
+
+async function controlBackupJob(action) {
+    if (!backupJob) return;
+    try {
+        renderBackupJob(await api.system.jobControl(backupJob.id, action));
+    } catch { /* it ended or passed the last stop meanwhile - the next poll shows that */ }
+}
+document.getElementById("backupPauseBtn")?.addEventListener("click", () => controlBackupJob(backupJob?.paused ? "resume" : "pause"));
+document.getElementById("backupCancelBtn")?.addEventListener("click", () => controlBackupJob("cancel"));
+
+/** One line per thing an import did besides the projects: the codes of backup_service.NOTES in the page's words. */
+function backupNote({ code, n, names }) {
+    const list = (names || []).join(", ");
+    switch (code) {
+        case "fonts": return _n(n, "{n} font file added to the program's fonts", "{n} font files added to the program's fonts");
+        case "lang": return _n(n, "{n} language file added", "{n} language files added");
+        case "research_added": return _("study results restored: {names}", { names: list });
+        case "research_beside": return _("study results already on this computer were kept; the imported copies are next to them: {names}", { names: list });
+        case "keys_unreadable": return _("API keys the other computer could not read - paste them again: {names}", { names: list });
+        case "keys_dropped": return _("API keys left out, because they were encrypted inside the backup - paste them again: {names}", { names: list });
+        case "keys_locked": return _("the API keys of the backup were not imported (no password given) - the keys of this computer were kept");
+        case "keys_absent": return _("the backup has no API keys - the keys of this computer were kept");
+        case "env": return _("the .env file was restored - it works after the program is restarted");
+        case "prefs_unreadable": return _("the browser preferences in the backup could not be read - left out");
+        default: return code;
+    }
+}
+
+function exportResult(r) {
+    const lines = [`\u2713 ${_n(r.projects, "Exported {n} project", "Exported {n} projects")} (${_n(r.files, "{n} file", "{n} files")}, ${formatBytes(r.size)}): ${r.path}`];
+    if (r.keys !== null) lines.push(`- ${_n(r.keys, "{n} API key, protected with the password", "{n} API keys, protected with the password")}`);
+    if (r.unreadable_keys.length) lines.push(`- ${_("API keys not in the zip, because this Windows account cannot read them - paste them on the other computer: {names}", { names: r.unreadable_keys.join(", ") })}`);
+    return lines.join("\n");
+}
+
+function importResult(r) {
+    const restored = restoreBrowserPrefs(r.browser_prefs);
+    const lines = [`\u2713 ${_n(r.projects, "Imported {n} project.", "Imported {n} projects.")}`
+        + (r.aside ? ` ${_("The previous data was moved to {path}.", { path: r.aside })}` : "")];
+    lines.push(...r.note_details.map((note) => `- ${backupNote(note)}`));
+    if (restored) {
+        lines.push(`- ${_n(restored, "{n} browser preference restored (shortcuts, appearance, editor switches)",
+            "{n} browser preferences restored (shortcuts, appearance, editor switches)")}`);
+    }
+    lines.push(r.note_details.some((note) => note.code === "env")
+        ? _("Close the program and start it again.") : _("Reload the page (F5) to see the imported settings."));
+    return lines.join("\n");
+}
+
+// Not "okt-...": such keys travel in the backup (browserPrefs), and this one is about this computer's program only.
+const BACKUP_SHOWN_KEY = "oktBackupJobShown";
+
+function finishBackupJob(job) {
+    try { localStorage.setItem(BACKUP_SHOWN_KEY, job.id); } catch { /* shown again after a reload, no harm */ }
+    const isExport = job.kind === "export";
+    let text;
+    if (job.state === "done") text = isExport ? exportResult(job.result) : importResult(job.result);
+    else if (job.state === "cancelled") {
+        text = isExport ? _("Export cancelled - no zip was written.") : _("Import cancelled - nothing was changed.");
+    } else {
+        const error = trDetail(job.error, job.message);
+        text = `\u2717 ${isExport ? _("Export failed: {error}", { error }) : _("Import failed: {error}", { error })}`
+            + (isExport ? "" : `\n${_("(Nothing was lost - the previous data is back in place.)")}`);
+    }
+    backupStatus().textContent = text;
+}
+
+/**
+ * Settings opened (or reloaded) while an export / import goes on: follow it; one that ended while the page was away:
+ * say how (once) - an import also hands the browser preferences over with its result.
+ */
+async function attachBackupJob() {
+    let job = null;
+    let shown = null;
+    try {
+        ({ job } = await api.system.latestJob());
+        shown = localStorage.getItem(BACKUP_SHOWN_KEY);
+    } catch { /* no answer, or storage blocked */ }
+    if (!job || (job.state !== "running" && job.id === shown)) return;
+    try {
+        await followBackupJob(job.id);
+    } catch (e) {
+        backupStatus().textContent = `\u2717 ${e.message}`;
+    }
+}
+attachBackupJob();
 
 /*
  * This browser's own preferences (localStorage "okt-*": shortcuts, appearance, editor switches, History columns...).
@@ -1866,8 +2021,7 @@ document.getElementById("exportAllBtn")?.addEventListener("click", async () => {
             include_research: document.getElementById("backupResearchCheckbox")?.checked ?? false,
             browser_prefs: document.getElementById("backupBrowserCheckbox")?.checked ? browserPrefs() : null,
         });
-        const job = await followJob(job_id);
-        backupStatus().textContent = job.state === "done" ? `\u2713 ${job.message}` : `\u2717 ${_("Export failed: {error}", { error: job.message })}`;
+        await followBackupJob(job_id);
     } catch (e) {
         backupStatus().textContent = `\u2717 ${e.message}`;
     } finally {
@@ -1923,17 +2077,7 @@ document.getElementById("importAllBtn")?.addEventListener("click", async () => {
 
         setBackupButtons(true);
         const { job_id } = await api.system.importBackup({ path, mode, secrets_password: secretsPassword || null });
-        const job = await followJob(job_id);
-        if (job.state === "done") {
-            const restored = restoreBrowserPrefs(job.result.browser_prefs);
-            const notes = [...(job.result.notes || []),
-                ...(restored ? [_n(restored, "{n} browser preference restored (shortcuts, appearance, editor switches)",
-                    "{n} browser preferences restored (shortcuts, appearance, editor switches)")] : [])]
-                .map((n) => `\n- ${n}`).join("");
-            backupStatus().textContent = `\u2713 ${job.message}${notes}\n${_("Reload the page (and restart the backend if a .env was restored).")}`;
-        } else {
-            backupStatus().textContent = `\u2717 ${_("Import failed: {error}", { error: job.message })}\n${_("(Nothing was lost - the previous data is back in place.)")}`;
-        }
+        await followBackupJob(job_id);
     } catch (e) {
         backupStatus().textContent = `\u2717 ${e.message}`;
     } finally {
@@ -2103,10 +2247,9 @@ async function loadOcrRuntime() {
         return;
     }
     const rt = info.runtime;
-    // rt.reason and the self-test's advice come from the backend (English)
     now.innerHTML = rt
         ? _h("Now: {device} ({reason}), detection {model}, oneDNN {onednn}, threads {threads} - {paddle}", {
-            device: `<b>${escapeHtml(rt.device.toUpperCase())}</b>`, reason: escapeHtml(rt.reason),
+            device: `<b>${escapeHtml(rt.device.toUpperCase())}</b>`, reason: escapeHtml(tr(rt.reason)),
             model: `<b>${escapeHtml(rt.det_model)}</b>`, onednn: rt.mkldnn ? _h("on") : _h("off"),
             threads: rt.threads || _h("automatic"), paddle: escapeHtml(info.paddle) })
         : _h("The OCR is not loaded in this run yet - {paddle}", { paddle: escapeHtml(info.paddle) });
@@ -2115,9 +2258,19 @@ async function loadOcrRuntime() {
     const mark = (s) => (s.ok ? _h("OK") : s.crash ? _h("CRASH") : _h("FAILED"));
     const advice = (a) => escapeHtml(selftestAdvice(a));
     box.innerHTML = `${escapeHtml(r.time || "")} - ${escapeHtml(r.cpu || "")}, RAM ${r.ram_total_gb ?? "?"} GB<br>`
-        + (r.steps || []).map((s) => `${escapeHtml(s.step)}: <b>${mark(s)}</b> (${s.seconds}s${s.peak_mb ? `, ${s.peak_mb} MB` : ""})`).join(" &middot; ")
+        + (r.steps || []).map((s) => `${escapeHtml(SELFTEST_STEPS[s.step] || s.step)}: <b>${mark(s)}</b> (${s.seconds}s${s.peak_mb ? `, ${s.peak_mb} MB` : ""})`).join(" &middot; ")
         + ((r.advice || []).length ? `<ul style="margin:6px 0 0 18px; padding:0;">${r.advice.map((a) => `<li>${advice(a)}</li>`).join("")}</ul>` : "");
 }
+
+/** The self-test's steps (backend/scripts/ocr_selftest.py STEPS) - the report names them in English. */
+const SELFTEST_STEPS = {
+    "opencv": "OpenCV + numpy",
+    "paddle": _("Paddle tensor maths (CPU)"),
+    "torch_paddle": _("torch + Paddle in one process"),
+    "ocr_mobile": _("OCR model, mobile detection, small image"),
+    "ocr_server": _("OCR model, server detection, small image"),
+    "ocr_page": _("OCR on a page-sized image, the model the app uses"),
+};
 
 /**
  * The self-test's advice (backend/scripts/ocr_selftest.py _advice - English, also in reports written before) in the
@@ -2214,7 +2367,8 @@ async function testEmbedder() {
             if (banner && !banner.children.length) banner.remove();
         } else {
             const step = { load: _("Model doesn't load"), embed: _("Model loaded, but can't embed text"), compare: _("Model gives wrong results") }[r.step] || _("Failed");
-            box.innerHTML = `<b>✗ ${escapeHtml(step)}</b> - ${escapeHtml(r.message)}`
+            // "compare" = the title says it all; the other steps end with the library's own error
+            box.innerHTML = `<b>✗ ${escapeHtml(step)}</b>${r.step === "compare" ? "" : ` - ${escapeHtml(r.message)}`}`
                 + `<div class="key-hint">${r.step === "load"
                     ? _h("Without the model on disk it has to be downloaded once (huggingface.co) - check the internet / VPN / firewall and press Test again.")
                     : _h("Delete the model cache in Storage & uninstall and restart the backend.")}</div>`;
@@ -2302,7 +2456,7 @@ document.getElementById("lamaRemoveBtn")?.addEventListener("click", async () => 
     try {
         const res = await api.system.storageDelete("models_lama");
         await loadLama();
-        document.getElementById("lamaState").textContent = `${res.message} ${_("Not installed now.")}`;
+        document.getElementById("lamaState").textContent = `${freedText(res)} ${_("Not installed now.")}`;
     } catch (e) {
         document.getElementById("lamaState").textContent = _("Not removed: {error}", { error: e.message });
     }
@@ -2333,6 +2487,13 @@ const STORAGE_GROUPS = [
     ["cache", _("Caches, logs and spare copies"), _("safe to delete - they come back by themselves")],
     ["program", _("The program"), ""],
 ];
+
+/** What a deletion freed (services/storage_service.py delete_item: freed, kept). */
+function freedText(r) {
+    return _("Freed {size}.", { size: formatBytes(r.freed) })
+        + (r.kept ? ` ${_n(r.kept, "{n} file in use was kept - delete again after restarting the program.",
+            "{n} files in use were kept - delete again after restarting the program.")}` : "");
+}
 
 function formatBytes(n) {
     if (!n) return "0 B";
@@ -2452,7 +2613,7 @@ function storageRow(item) {
             del.disabled = true;
             try {
                 const res = await api.system.storageDelete(item.id);
-                document.getElementById("storageStatus").textContent = `${tr(item.title)}: ${res.message}`;
+                document.getElementById("storageStatus").textContent = `${tr(item.title)}: ${freedText(res)}`;
             } catch (e) {
                 document.getElementById("storageStatus").textContent = _("Not deleted: {error}", { error: e.message });
             }

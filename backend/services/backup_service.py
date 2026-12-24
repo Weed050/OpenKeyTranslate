@@ -44,9 +44,26 @@ absolute paths), so nothing is hand-edited. Safety rules:
   - imports are refused while pages are being processed
   - a failure after the swap started puts the old data back
 Long operations run as background jobs; the UI polls get_job().
+
+PAUSE / CANCEL (since 23.12.2026, control_job): a copy of a few GB took minutes with nothing to press. The jobs of this
+module stop between two files and every megabyte of a file (_checkpoint):
+  - export: any time; cancelling deletes the unfinished <name>.zip.part, a backup of that name from before stays
+  - import: while it unpacks and checks the zip - all of that happens in the staging folder. From "installing" on
+    (the old data is moved aside, the new one put in its place - seconds, folders are moved and not copied) it can only
+    be finished: `can_stop` turns false under the same lock that takes the cancel request, so a cancel is either
+    carried out completely or refused.
+A paused job is still "running" for everything else (one job at a time) and lives in this process only: closing the
+app ends it, and the next export / import starts from the beginning. The user can go on working while it is paused,
+so the import asks again right before it installs whether pages are being processed / projects appeared here.
+
+TEXTS (since 23.12.2026): the pages show results in the interface language. A BackupError carries its English template
+and the values apart (`detail()`; check_lang.py collects the templates, the page calls tr(text, args)), a result
+carries numbers and codes (`note_details`, "projects", "files") that js/settings.js says in its own words. The English
+`message` / `notes` stay for the log, the API and tests.
 """
 
 import base64
+import errno
 import json
 import os
 import platform
@@ -65,6 +82,7 @@ from core.config import APP_ROOT_DIR, APP_VERSION, DATABASE_PATH, WORKSPACE_DIR,
 from core.ocr_runtime import cache_dirs
 from utils.chapter_labels import IMG_EXTENSIONS
 from utils.paths import is_inside
+from utils.ui_text import UiText
 from services.research_service import research_dir
 from services.lang_service import user_dir as lang_dir
 
@@ -106,53 +124,135 @@ def _app_models_dir() -> str:
     return os.path.join(APP_ROOT_DIR, "models")
 
 _STORE_EXT = IMG_EXTENSIONS + (".zip", ".gz", ".pdf")      # already compressed -> stored, deflating only burns CPU
+_CHUNK = 1024 * 1024                                       # files are copied in pieces; a pause / cancel acts between two
 
 
 class BackupError(Exception):
-    """User-facing problem (message is shown as is)."""
+    """
+    User-facing problem: BackupError("Unsafe path in archive: {name}", name=...). The text must be a plain string
+    literal - the page shows it translated (utils/ui_text.py; module doc, TEXTS).
+    """
+
+    def __init__(self, text: str, **values):
+        self.ui_text = UiText(text, **values)
+        super().__init__(str(self.ui_text))
+
+    def detail(self) -> dict:
+        """For HTTPException(detail=...) and job["error"]: the English message + what the page translates it from."""
+        return self.ui_text.detail()
 
 
 class BackupPasswordError(BackupError):
     """The password does not open the API keys sealed in the backup."""
 
 
+class JobCancelled(Exception):
+    """The user cancelled the job (control_job) - raised by _checkpoint, so the job's own clean-up code runs."""
+
+
 # ------------------------------------------------------------------ background jobs
 
 JOBS: dict[str, dict] = {}
 _jobs_lock = threading.Lock()
+BACKUP_KINDS = ("export", "import")
+"""Jobs of this module (Settings > Backup); render_service runs its page export through start_job too."""
+JOB_RUNNING = "An export or import is running or paused - finish or cancel it first."
+"""Refusal of what would pull the files from under a job: moving the data folder, deleting an import's leftovers."""
 
 
 def get_job(job_id: str) -> dict | None:
-    return JOBS.get(job_id)
+    """A copy - the job's thread goes on changing the original while the answer is being written."""
+    with _jobs_lock:
+        job = JOBS.get(job_id)
+        return dict(job) if job else None
 
 
-def _running_job() -> dict | None:
-    return next((j for j in JOBS.values() if j["state"] == "running"), None)
+def latest_job() -> dict | None:
+    """The export / import of all data started last (running, or finished since the app started) - Settings opened or
+    reloaded meanwhile goes on showing it."""
+    with _jobs_lock:
+        return next((dict(j) for j in reversed(JOBS.values()) if j["kind"] in BACKUP_KINDS), None)
+
+
+def running_job() -> dict | None:
+    """The job going on now (a paused one too)."""
+    return next((j for j in list(JOBS.values()) if j["state"] == "running"), None)
 
 
 def start_job(kind: str, fn, *args, **kwargs) -> str:
-    """Run fn(job, *args) in a thread. Only one backup job at a time."""
+    """
+    Run fn(job, *args) in a thread. Only one job at a time. job["can_stop"] stays false unless fn allows pausing and
+    cancelling (_allow_stop). A finished job has state "done", "error" or "cancelled".
+    """
     with _jobs_lock:
-        if _running_job():
-            raise BackupError("Another export/import is still running.")
+        if running_job():
+            raise BackupError("Another export or import is still running or paused.")
         job_id = uuid.uuid4().hex[:10]
         job = {"id": job_id, "kind": kind, "state": "running", "done_bytes": 0, "total_bytes": 0,
-               "step": "starting", "message": "", "result": None, "started": time.time()}
+               "step": "starting", "message": "", "result": None, "error": None, "started": time.time(),
+               "finished": None, "can_stop": False, "paused": False, "cancelling": False}
         JOBS[job_id] = job
 
     def _run():
         try:
-            job["result"] = fn(job, *args, **kwargs)
-            job["state"], job["message"] = "done", job["result"].get("message", "Done")
+            result = fn(job, *args, **kwargs)
+            end = {"state": "done", "message": result.get("message", "Done"), "result": result}
+        except JobCancelled:
+            end = {"state": "cancelled", "message": "Cancelled - nothing was changed."}
         except BackupError as e:
-            job["state"], job["message"] = "error", str(e)
+            end = {"state": "error", "message": str(e), "error": e.detail()}
         except Exception as e:                                   # never leave a job "running" forever
-            job["state"], job["message"] = "error", f"{type(e).__name__}: {e}"
+            end = {"state": "error", "message": f"{type(e).__name__}: {e}"}
+            if isinstance(e, OSError) and e.errno == errno.ENOSPC:     # Windows "disk full" codes come as this one too
+                full = BackupError("There is not enough free space on the disk.")
+                end.update(message=str(full), error=full.detail())
             print(f"[BACKUP] job {kind} failed: {type(e).__name__}: {e}")
-        job["finished"] = time.time()
+        with _jobs_lock:                                         # one step: the page never sees "done" without a result
+            job.update(end, can_stop=False, paused=False, finished=time.time())
 
     threading.Thread(target=_run, name=f"backup-{kind}", daemon=True).start()
     return job_id
+
+
+def _allow_stop(job: dict) -> None:
+    """From here on the job can be paused and cancelled - it calls _checkpoint often enough."""
+    with _jobs_lock:
+        job["can_stop"] = True
+
+
+def _checkpoint(job: dict, last: bool = False) -> None:
+    """
+    Called between two pieces of work: waits here while the job is paused, raises JobCancelled when it was cancelled.
+    last=True: the last one of the job - no pause and no cancel is accepted after it.
+    """
+    while True:
+        with _jobs_lock:
+            if job.get("cancelling"):
+                raise JobCancelled()
+            if not job.get("paused"):
+                if last:
+                    job["can_stop"] = False
+                return
+        time.sleep(0.1)
+
+
+def control_job(job_id: str, action: str) -> dict | None:
+    """
+    "pause" / "resume" / "cancel" of a running job (the Settings buttons). It takes effect at the job's next
+    checkpoint. -> the job, None for an unknown one. BackupError when it cannot be stopped any more (finished, or the
+    import is already putting the data in place).
+    """
+    with _jobs_lock:
+        job = JOBS.get(job_id)
+        if job is None:
+            return None
+        if job["state"] != "running" or not job["can_stop"]:
+            raise BackupError("This can no longer be paused or cancelled - it is finishing or has already ended.")
+        if action == "cancel":
+            job["cancelling"] = True
+        elif not job["cancelling"]:
+            job["paused"] = action == "pause"
+        return dict(job)
 
 
 # ------------------------------------------------------------------ helpers
@@ -184,6 +284,14 @@ def _walk_files(root: str):
             if name.endswith((".tmp", ".part")) or ".__tmp_" in name:
                 continue
             yield os.path.join(dirpath, name)
+
+
+def _size(path: str) -> int:
+    """File size, 0 for one that vanished meanwhile (a temp file of a page being processed)."""
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
 
 
 def _db_summary(db_path: str) -> list[dict]:
@@ -261,7 +369,7 @@ def open_sealed(path: str, password: str) -> dict:
     except secret_store.WrongPassword:
         raise BackupPasswordError("Wrong password for the API keys in this backup.") from None
     except ValueError as e:
-        raise BackupError(f"The API keys in this backup cannot be read ({e}).") from None
+        raise BackupError("The API keys in this backup cannot be read ({error}).", error=e) from None
     if not isinstance(sealed, dict) or not isinstance(sealed.get("keys", []), list):
         raise BackupError("The API keys in this backup cannot be read (unexpected content).")
     if sealed.get("env_b64") is not None:
@@ -321,6 +429,12 @@ def _current_has_data() -> bool:
 
 
 def _busy_pages() -> int:
+    """Pages being worked on: queued / processing in the database, or being translated right now (run_progress)."""
+    from services import run_progress
+    return max(_pages_in_process(), len(run_progress.active()))
+
+
+def _pages_in_process() -> int:
     if not os.path.exists(DATABASE_PATH):
         return 0
     try:
@@ -333,7 +447,35 @@ def _busy_pages() -> int:
         return 0
 
 
+def check_password(password: str | None) -> None:
+    """BackupError when the password for the API keys of a new backup is too short."""
+    if len(password or "") < secret_store.MIN_PASSWORD:
+        raise BackupError("Type a password of at least {n} characters to put the API keys into the backup.",
+                          n=secret_store.MIN_PASSWORD)
+
+
+def _refuse_import(busy_pages: int, target_has_data: bool, mode: str) -> None:
+    """BackupError when importing now would hit pages being worked on, or projects nobody agreed to replace."""
+    if busy_pages:
+        raise BackupError("Pages are being processed or translated right now ({n}). Wait until they are finished, then "
+                          "import - nothing was changed.", n=busy_pages)
+    if target_has_data and mode != "replace":
+        raise BackupError("This installation already contains projects. Choose 'replace' to import (the current data "
+                          "is moved aside, not deleted).")
+
+
 # ------------------------------------------------------------------ export
+
+def _write_member(z: zipfile.ZipFile, source: str, arcname: str, job: dict) -> None:
+    """ZipFile.write in pieces: progress inside a big file (a model of 200 MB), and a pause / cancel is noticed there."""
+    info = zipfile.ZipInfo.from_file(source, arcname, strict_timestamps=False)
+    info.compress_type = zipfile.ZIP_STORED if arcname.lower().endswith(_STORE_EXT) else zipfile.ZIP_DEFLATED
+    with open(source, "rb") as src, z.open(info, "w") as out:
+        while chunk := src.read(_CHUNK):
+            _checkpoint(job)
+            out.write(chunk)
+            job["done_bytes"] += len(chunk)
+
 
 def create_backup(job: dict, dest_path: str, include_secrets: bool = False, include_models: bool = False,
                   include_logs: bool = False, browser_prefs: dict | None = None,
@@ -347,13 +489,13 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
         dest_path += ".zip"
     folder = os.path.dirname(dest_path)
     if not os.path.isdir(folder):
-        raise BackupError(f"Destination folder does not exist: {folder}")
+        raise BackupError("Destination folder does not exist: {folder}", folder=folder)
     if is_inside(dest_path, WORKSPACE_DIR):                     # another drive = fine (commonpath used to raise)
         raise BackupError("Choose a destination OUTSIDE the workspace folder (the backup would contain itself).")
-    if include_secrets and len(secrets_password or "") < secret_store.MIN_PASSWORD:
-        raise BackupError(f"Type a password of at least {secret_store.MIN_PASSWORD} characters to put the API keys "
-                          f"into the backup.")
+    if include_secrets:
+        check_password(secrets_password)
 
+    _allow_stop(job)
     tmpdir = tempfile.mkdtemp(prefix="okt_export_")
     part = dest_path + ".part"
     try:
@@ -368,6 +510,7 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
             dst.close()
             src.close()
         projects = _db_summary(snap)
+        _checkpoint(job)
 
         # 2. file plan
         job["step"] = "scanning files"
@@ -409,13 +552,14 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
         if has_research:
             plan += [(p, P_RESEARCH + os.path.relpath(p, research_dir()).replace(os.sep, "/"))
                      for p in _walk_files(research_dir())]
-        prefs =_clean_browser_prefs(browser_prefs) if browser_prefs is not None else {}
+        _checkpoint(job)
+        prefs = _clean_browser_prefs(browser_prefs) if browser_prefs is not None else {}
         if prefs:
             prefs_path = os.path.join(tmpdir, "browser_prefs.json")
             with open(prefs_path, "w", encoding="utf-8") as f:
                 json.dump(prefs, f, indent=2, ensure_ascii=False)
             plan.append((prefs_path, M_BROWSER))
-        job["total_bytes"] = sum(os.path.getsize(p) for p, _ in plan)
+        job["total_bytes"] = sum(_size(p) for p, _ in plan)
 
         manifest = {
             "format_version": FORMAT_VERSION, "app_version": APP_VERSION,
@@ -430,15 +574,17 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
 
         # 3. write
         job["step"] = "writing archive"
+        written = 0
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
             z.writestr(M_MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False))
             for source, arcname in plan:
-                ctype = zipfile.ZIP_STORED if arcname.lower().endswith(_STORE_EXT) else zipfile.ZIP_DEFLATED
+                _checkpoint(job)
                 try:
-                    z.write(source, arcname, compress_type=ctype)
+                    _write_member(z, source, arcname, job)
                 except FileNotFoundError:                      # a temp file vanished mid-scan (OCR running): skip it
                     continue
-                job["done_bytes"] += os.path.getsize(source) if os.path.exists(source) else 0
+                written += 1
+        _checkpoint(job, last=True)
         os.replace(part, dest_path)
     except Exception:
         if os.path.exists(part):
@@ -447,14 +593,15 @@ def create_backup(job: dict, dest_path: str, include_secrets: bool = False, incl
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
-    size_mb = os.path.getsize(dest_path) / (1024 * 1024)
-    message = f"Exported {len(projects)} project(s), {manifest['file_count']} file(s), {size_mb:.1f} MB to {dest_path}"
+    size = os.path.getsize(dest_path)
+    message = f"Exported {len(projects)} project(s), {written} file(s), {size / (1024 * 1024):.1f} MB to {dest_path}"
     if sealed_info is not None:
         message += f". API keys: {sealed_info['keys']}, protected with the password"
     if unreadable:
         message += (f". Not in the backup (they cannot be read on this Windows account - paste them again there): "
                     f"{', '.join(unreadable)}")
-    return {"message": message, "path": dest_path, "manifest": manifest}
+    return {"message": message, "path": dest_path, "manifest": manifest, "projects": len(projects), "files": written,
+            "size": size, "keys": sealed_info["keys"] if sealed_info is not None else None, "unreadable_keys": unreadable}
 
 
 # ------------------------------------------------------------------ import
@@ -481,8 +628,8 @@ def _read_json(path: str, what: str):
         with open(path, "r", encoding="utf-8-sig") as f:
             return json.load(f)
     except (OSError, UnicodeDecodeError, ValueError) as e:
-        raise BackupError(f"{what} in this backup cannot be read ({type(e).__name__}: {e}) - was it changed by hand? "
-                          f"Nothing was imported.") from None
+        raise BackupError("{file} in this backup cannot be read ({error}) - was it changed by hand? "
+                          "Nothing was imported.", file=what, error=f"{type(e).__name__}: {e}") from None
 
 
 def _read_manifest(zf: zipfile.ZipFile) -> dict:
@@ -492,9 +639,9 @@ def _read_manifest(zf: zipfile.ZipFile) -> dict:
         # unpacked, changed, and the FOLDER zipped again: everything is one level down ("backup_x/manifest.json")
         nested = [n for n in zf.namelist() if n.count("/") == 1 and n.endswith("/" + M_MANIFEST)]
         if nested:
-            raise BackupError(f"The backup's files are inside the folder \"{nested[0].split('/')[0]}\" of this zip. "
+            raise BackupError("The backup's files are inside the folder \"{folder}\" of this zip. "
                               "Zip the files themselves: open that folder, select everything in it, then Send to > "
-                              "Compressed (zipped) folder.") from None
+                              "Compressed (zipped) folder.", folder=nested[0].split("/")[0]) from None
         raise BackupError("This is not an OpenKeyTranslate backup (manifest.json is missing).") from None
     try:
         manifest = json.loads(raw.decode("utf-8-sig"))
@@ -503,7 +650,8 @@ def _read_manifest(zf: zipfile.ZipFile) -> dict:
     if not isinstance(manifest, dict) or not isinstance(manifest.get("format_version", 0), int):
         raise BackupError("manifest.json in this backup is damaged (not the JSON the app wrote) - was it changed by hand?")
     if manifest.get("format_version", 0) > FORMAT_VERSION:
-        raise BackupError(f"Backup format {manifest['format_version']} is newer than this app understands ({FORMAT_VERSION}). Update the app first.")
+        raise BackupError("Backup format {found} is newer than this app understands ({known}). Update the app first.",
+                          found=manifest["format_version"], known=FORMAT_VERSION)
     return manifest
 
 
@@ -525,11 +673,14 @@ def _safe_extract(zf: zipfile.ZipFile, staging: str, job: dict) -> None:
     for m in members:
         target = os.path.realpath(os.path.join(staging, m.filename))
         if not is_inside(target, root):                         # zip-slip: "../../x" or absolute names (any drive)
-            raise BackupError(f"Unsafe path in archive: {m.filename}")
+            raise BackupError("Unsafe path in archive: {name}", name=m.filename)
+        _checkpoint(job)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with zf.open(m) as src, open(target, "wb") as out:
-            shutil.copyfileobj(src, out, 1024 * 1024)
-        job["done_bytes"] += m.file_size
+            while chunk := src.read(_CHUNK):
+                _checkpoint(job)
+                out.write(chunk)
+                job["done_bytes"] += len(chunk)
 
 
 def _free_stamp() -> str:
@@ -555,17 +706,14 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
     """
     info = inspect_backup(path)
     manifest = info["manifest"]
-    if info["busy_pages"]:
-        raise BackupError(f"{info['busy_pages']} page(s) are being processed. Wait for them to finish, then import.")
-    if info["target_has_data"] and mode != "replace":
-        raise BackupError("This installation already contains projects. Choose 'replace' to import (the current data "
-                          "is moved aside, not deleted).")
+    _refuse_import(info["busy_pages"], info["target_has_data"], mode)
     sealed = open_sealed(path, secrets_password) if manifest.get("sealed_secrets") and secrets_password else None
 
     stamp = _free_stamp()
     staging = os.path.join(APP_ROOT_DIR, f"_import_staging_{stamp}")
     aside = os.path.join(APP_ROOT_DIR, f"pre_import_backup_{stamp}")
     moved: list[tuple[str, str]] = []                            # (original, where it went) for rollback
+    _allow_stop(job)
     try:
         job["step"] = "unpacking"
         os.makedirs(staging)
@@ -583,7 +731,8 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
             if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'projects'").fetchone():
                 raise BackupError("The database inside the backup has no 'projects' table.")
         except sqlite3.DatabaseError as e:                       # replaced by another file: "file is not a database"
-            raise BackupError(f"The database inside the backup cannot be opened ({e}) - nothing was imported.") from None
+            raise BackupError("The database inside the backup cannot be opened ({error}) - nothing was imported.",
+                              error=e) from None
         finally:
             con.close()
 
@@ -597,6 +746,10 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
         staged_ws = os.path.join(staging, "workspace")
         staged_names = os.listdir(staged_ws) if os.path.isdir(staged_ws) else []
 
+        # nothing of the user's data was touched up to here; from here on the import can only be finished. The checks
+        # are made again: unpacking takes minutes (paused: as long as the user likes) and the app works meanwhile
+        _checkpoint(job, last=True)
+        _refuse_import(_busy_pages(), _current_has_data(), mode)
         job["step"] = "installing"
         from core.database import engine
         engine.dispose()                                         # release the live DB file before replacing it
@@ -615,7 +768,7 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
         else:
             conflicts = [n for n in staged_names if os.path.exists(os.path.join(WORKSPACE_DIR, n))]
             if conflicts:
-                raise BackupError(f"Folders already exist in the workspace: {', '.join(conflicts[:5])}")
+                raise BackupError("Folders already exist in the workspace: {names}", names=", ".join(conflicts[:5]))
             for suffix in ("-wal", "-shm"):
                 if os.path.exists(DATABASE_PATH + suffix):
                     os.remove(DATABASE_PATH + suffix)
@@ -633,10 +786,9 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
             if os.path.isdir(src):
                 shutil.copytree(src, target, dirs_exist_ok=True)
 
-        notes = []
+        notes: list[dict] = []                                   # {"code": a key of NOTES, "n"?, "names"?}
         # fonts and language files: added next to those already here; a file with the same name stays as it is
-        for part, target, what in (("fonts", _fonts_dir(), "font file(s) added to the app's font folder"),
-                                   ("lang", lang_dir(), "language file(s) added to the app's lang folder")):
+        for part, target in (("fonts", _fonts_dir()), ("lang", lang_dir())):
             staged_part = os.path.join(staging, part)
             if not os.path.isdir(staged_part):
                 continue
@@ -648,7 +800,7 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
                     shutil.copy2(src, dest)
                     added += 1
             if added:
-                notes.append(f"{added} {what}")
+                notes.append({"code": part, "n": added})
 
         notes += _restore_research(os.path.join(staging, "research"), stamp)
 
@@ -659,23 +811,19 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
             if sealed is not None:
                 again = _apply_sealed_keys(imported, sealed)
                 if again:
-                    notes.append("keys without their secret (the computer that made the backup could not read them) - "
-                                 "paste them again: " + ", ".join(again))
+                    notes.append({"code": "keys_unreadable", "names": again})
             keep_keys = not manifest.get("has_secrets") and sealed is None
             if not keep_keys:
                 dropped = _drop_encrypted_keys(imported)
                 if dropped:
-                    notes.append("keys saved encrypted inside the backup were left out (a backup carries keys as typed "
-                                 "or sealed with its password) - paste them again: " + ", ".join(dropped))
+                    notes.append({"code": "keys_dropped", "names": dropped})
             for key, value in imported.items():
                 # without keys in the bundle the current key pool stays whole: its keys, order and pool switch
                 if key in ("app_root_dir",) or (key in ("providers", "key_order", "active_provider") and keep_keys):
                     continue
                 current[key] = value
             if keep_keys:
-                notes.append("API keys of the backup were not imported (no password given) - your current keys were kept"
-                             if manifest.get("sealed_secrets") else
-                             "API keys were not in the backup - your current keys were kept")
+                notes.append({"code": "keys_locked" if manifest.get("sealed_secrets") else "keys_absent"})
             save_settings(current)                               # encrypts the imported keys for this Windows account
         staged_env = os.path.join(staging, *M_ENV.split("/"))
         sealed_env = (sealed or {}).get("env_b64")
@@ -688,7 +836,7 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
                     f.write(base64.b64decode(sealed_env))
             else:
                 shutil.copy2(staged_env, env_target)
-            notes.append(".env restored (restart the backend for it to take effect)")
+            notes.append({"code": "env"})
 
         # browser preferences: handed back to the page (it writes them into this browser's localStorage)
         browser_prefs = {}
@@ -698,7 +846,7 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
                 with open(staged_prefs, "r", encoding="utf-8-sig") as f:
                     browser_prefs = _clean_browser_prefs(json.load(f))
             except (OSError, ValueError):
-                notes.append("the browser preferences in the backup could not be read - skipped")
+                notes.append({"code": "prefs_unreadable"})
 
         job["step"] = "reconciling"
         report = _post_import_reconcile()
@@ -723,14 +871,37 @@ def restore_backup(job: dict, path: str, mode: str = "fresh", restore_settings: 
         if os.path.isdir(aside) and not os.listdir(aside):
             os.rmdir(aside)
 
-    msg = f"Imported {len(manifest.get('projects', []))} project(s)."
+    projects = len(manifest.get("projects") or [])
+    msg = f"Imported {projects} project(s)."
     if moved:
         msg += f" The previous data was moved to {aside}."
-    return {"message": msg, "notes": notes, "reconcile": report, "aside": aside if moved else None,
-            "browser_prefs": browser_prefs}
+    return {"message": msg, "projects": projects, "notes": [_note_text(n) for n in notes], "note_details": notes,
+            "reconcile": report, "aside": aside if moved else None, "browser_prefs": browser_prefs}
 
 
-def _restore_research(staged: str, stamp: str) -> list[str]:
+NOTES = {
+    "fonts": "{n} font file(s) added to the app's font folder",
+    "lang": "{n} language file(s) added to the app's lang folder",
+    "research_added": "research results restored: {names}",
+    "research_beside": "research results already here were kept; the imported copies are next to them: {names}",
+    "keys_unreadable": "keys without their secret (the computer that made the backup could not read them) - paste them "
+                       "again: {names}",
+    "keys_dropped": "keys saved encrypted inside the backup were left out (a backup carries keys as typed or sealed "
+                    "with its password) - paste them again: {names}",
+    "keys_locked": "API keys of the backup were not imported (no password given) - your current keys were kept",
+    "keys_absent": "API keys were not in the backup - your current keys were kept",
+    "env": ".env restored (restart the backend for it to take effect)",
+    "prefs_unreadable": "the browser preferences in the backup could not be read - skipped",
+}
+"""What an import did besides the projects (English). The page says each code in its own words: backupNote() of
+js/settings.js - a new code needs its text there (tests/test_project_rules.py checks it)."""
+
+
+def _note_text(note: dict) -> str:
+    return NOTES[note["code"]].format(n=note.get("n"), names=", ".join(note.get("names") or []))
+
+
+def _restore_research(staged: str, stamp: str) -> list[dict]:
     """
     Research run folders of the bundle -> <app root>/research. A folder that is not here yet is moved in; one that is
     (the same run, maybe further along on this computer) stays untouched and the imported copy goes next to it as
@@ -753,9 +924,9 @@ def _restore_research(staged: str, stamp: str) -> list[str]:
         shutil.move(src, dest)
     notes = []
     if added:
-        notes.append(f"research results restored: {', '.join(added)}")
+        notes.append({"code": "research_added", "names": added})
     if beside:
-        notes.append(f"research results already here were kept; the imported copies are next to them: {', '.join(beside)}")
+        notes.append({"code": "research_beside", "names": beside})
     return notes
 
 

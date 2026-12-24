@@ -25,6 +25,7 @@ import numpy as np
 import os
 from core.config import TYPESETTING_PADDING_RATIO, get_setting
 from utils.log_once import print_once      # the same line not on every Lettering redraw
+from utils.small_cache import SmallCache
 from utils.bubble_interior import find_interior   # one shared flood-fill implementation (also used by inpainting)
 import pyphen
 
@@ -135,6 +136,24 @@ def _split_word_to_fit(
 
 
 _FONT_CANDIDATES = ("arial.ttf", "Arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Helvetica.ttc")
+_FONT_FILE: dict[str, str] = {}      # font name / path -> the file Pillow opened for it
+
+
+def _open_font(name: str, size: int):
+    """
+    ImageFont.truetype that remembers which file a bare name ("arial.ttf") is: for such a name Pillow walks through the
+    whole Windows font folder on EVERY call, and fitting one text tries up to 16 sizes. Raises OSError like Pillow.
+    """
+    known = _FONT_FILE.get(name)
+    if known:
+        try:
+            return ImageFont.truetype(known, size)
+        except OSError:                              # the file is gone: look again
+            _FONT_FILE.pop(name, None)
+    font = ImageFont.truetype(name, size)
+    if isinstance(getattr(font, "path", None), str):
+        _FONT_FILE[name] = font.path
+    return font
 
 
 def resolve_font_path() -> str:
@@ -156,7 +175,7 @@ def resolve_font_path() -> str:
             print(f"[FONT] {configured!r}: {type(e).__name__}: {e} - using a system default")
     for name in _FONT_CANDIDATES:
         try:
-            ImageFont.truetype(name, 12)
+            _open_font(name, 12)
             return name
         except OSError:
             continue
@@ -183,7 +202,15 @@ def _shape_rows(interior, margin_px: int):
     the middle: the text can be as wide as the bubble where the bubble is wide.
     """
     hull = interior.hull
+    ox, oy = interior.origin
     if margin_px > 0:
+        # only the bubble itself (+ the margin): the search window around it is up to 10x larger, and shrinking all of
+        # it was most of the time of a page's layout (1.6 s on a tall strip)
+        bx1, by1, bx2, by2 = interior.bbox
+        room = margin_px + 2
+        cx1, cy1 = max(0, bx1 - ox - room), max(0, by1 - oy - room)
+        hull = hull[cy1:by2 - oy + room, cx1:bx2 - ox + room]
+        ox, oy = ox + cx1, oy + cy1
         k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * margin_px + 1, 2 * margin_px + 1))
         hull = cv2.erode(hull, k)
     inside = hull > 0
@@ -202,7 +229,6 @@ def _shape_rows(interior, margin_px: int):
         i = int(np.argmax(ends - starts))
         lefts.append(int(starts[i]))
         rights.append(int(ends[i]))
-    ox, oy = interior.origin
     return oy + int(rows[0]), np.array(lefts) + ox, np.array(rights) + ox
 
 
@@ -255,6 +281,13 @@ def fit_text_shape(text: str, font_path: str, shape) -> dict | None:
     None when nothing fits down to SHAPE_MIN_SIZE (the caller keeps the rectangle). Extra keys: "box" (the shape's
     bounding box), "slots" [(dx, width)] per line and "top" (dy of the first line), both relative to "box".
     """
+    y0, lefts, rights = shape
+    return _remembered_fit("shape", font_path, (text, y0, lefts.tobytes(), rights.tobytes()),
+                           lambda: _fit_text_shape(text, font_path, shape))
+
+
+def _fit_text_shape(text: str, font_path: str, shape) -> dict | None:
+    """The work of fit_text_shape()."""
     if "\n" in text:
         return None                  # the user's own line breaks (layout "lines"): the rectangle keeps them
     words = text.split()
@@ -299,9 +332,31 @@ def fit_text_shape(text: str, font_path: str, shape) -> dict | None:
 
 def _load_font(font_path: str, size: int):
     try:
-        return ImageFont.truetype(font_path, size)
+        return _open_font(font_path, size)
     except IOError:
         return ImageFont.load_default()
+
+
+_FITS = SmallCache(800)
+
+
+def _remembered_fit(kind: str, font_path: str, key: tuple, make) -> dict | None:
+    """
+    The fit of the same text in the same font and area is always the same, and Lettering asks for every bubble of the
+    page after each change. Kept WITHOUT the opened font: on Windows an open font keeps its file locked (a font could
+    not be removed in Settings while a page remembered it).
+    """
+    try:
+        stamp = os.path.getmtime(_FONT_FILE.get(font_path, font_path))
+    except OSError:
+        stamp = 0
+
+    def plain():
+        fit = make()
+        return None if fit is None else {k: v for k, v in fit.items() if k != "font"}
+
+    fit = _FITS.get_or_make((kind, font_path, stamp, *key), plain)
+    return None if fit is None else {**fit, "lines": list(fit["lines"]), "font": _load_font(font_path, fit["size"])}
 
 
 def _block_metrics(font, font_size: int, n_lines: int, min_gap: int = 0):
@@ -340,6 +395,12 @@ def fit_text(text: str, font_path: str, target_w: int, target_h: int, font_size:
     A "\n" in `text` is a line break the user set in Lettering (layout "lines", see plan_bubble): each such line is
     wrapped on its own and an empty one stays an empty line. Text without "\n" is laid out exactly as before.
     """
+    return _remembered_fit("area", font_path, (text, target_w, target_h, int(font_size or 0)),
+                           lambda: _fit_text(text, font_path, target_w, target_h, font_size))
+
+
+def _fit_text(text: str, font_path: str, target_w: int, target_h: int, font_size: int | None = None) -> dict | None:
+    """The work of fit_text()."""
     forced = [p.split() for p in text.replace("\r", "").split("\n")]
     if not any(forced) or target_w <= 10 or target_h <= 10:
         return None
@@ -532,7 +593,7 @@ def plan_bubble(image_original: np.ndarray, b: dict, img_w: int, img_h: int, fon
             "align": layout.get("align", "center"), "stroke": layout.get("stroke", "none"),
             "valign": layout.get("valign", "middle"), "color": layout.get("color", "black"), "font_name": family, "bold": layout.get("bold", False),
             "italic": layout.get("italic", False), "fake_bold": fake_bold, "fake_italic": fake_italic,
-            "opacity": layout.get("opacity", 100), **fit}
+            "opacity": layout.get("opacity", 100), "font_file": font_path, **fit}
 
 
 def tilted_area(rect, img_w: int, img_h: int):
@@ -546,13 +607,8 @@ def tilted_area(rect, img_w: int, img_h: int):
     return _clamp_bbox(int(cx - w / 2), int(cy - h / 2), int(cx + w / 2), int(cy + h / 2), img_w, img_h, min_size=8)
 
 
-def _draw_lines(draw, plan: dict, x1: int, y1: int, w: int, h: int) -> None:
-    """The plan's lines in the w x h area at (x1, y1): vertically centred, aligned as the plan says."""
-    stroke = stroke_width(plan["stroke"], plan["size"])
-    ink = _RGB[plan.get("color", "black")]
-    edge = _RGB["white" if plan.get("color", "black") == "black" else "black"]
-    # imitated bold: an outline in the text colour (none below 14 px - one pixel there already fills the letters in)
-    bold_w = max(1, round(plan["size"] / 24)) if plan.get("fake_bold") and plan["size"] >= 14 else 0
+def _line_spots(plan: dict, x1: int, y1: int, w: int, h: int) -> list[tuple[int, int, int]]:
+    """[(x, y, width)] of the plan's lines in the w x h area at (x1, y1): vertically centred, aligned as the plan says."""
     # automatic size: as before Lettering (an overflowing block starts at the top); a fixed size the user chose is
     # centred on the area even when it overflows, so the text grows evenly up and down. Top / bottom from Lettering.
     valign = plan.get("valign", "middle")
@@ -565,6 +621,7 @@ def _draw_lines(draw, plan: dict, x1: int, y1: int, w: int, h: int) -> None:
         y = y1 + h - plan["total_h"] if plan["manual_size"] else y1 + max(0, h - plan["total_h"])
     else:
         y = y1 + ((h - plan["total_h"]) // 2 if plan["manual_size"] else max(0, (h - plan["total_h"]) // 2))
+    spots = []
     for i, line in enumerate(plan["lines"]):
         bbox = plan["font"].getbbox(line)
         line_w = bbox[2] - bbox[0]
@@ -575,11 +632,99 @@ def _draw_lines(draw, plan: dict, x1: int, y1: int, w: int, h: int) -> None:
             x = lx + lw - line_w
         else:
             x = lx + max(0, (lw - line_w) // 2)
+        spots.append((x, y, line_w))
+        y += plan["line_h"] + plan["gap"]
+    return spots
+
+
+def _ink_and_edge(plan: dict) -> tuple[tuple, tuple]:
+    """(the letters, the outline) as RGB - the outline is always the other colour."""
+    black = plan.get("color", "black") == "black"
+    return _RGB["black" if black else "white"], _RGB["white" if black else "black"]
+
+
+def _bold_width(plan: dict) -> int:
+    """Imitated bold: an outline in the text colour (none below 14 px - one pixel there already fills the letters in)."""
+    return max(1, round(plan["size"] / 24)) if plan.get("fake_bold") and plan["size"] >= 14 else 0
+
+
+def _draw_lines(draw, plan: dict, x1: int, y1: int, w: int, h: int) -> None:
+    """The plan's lines in the w x h area at (x1, y1)."""
+    stroke, bold_w = stroke_width(plan["stroke"], plan["size"]), _bold_width(plan)
+    ink, edge = _ink_and_edge(plan)
+    for line, (x, y, _w) in zip(plan["lines"], _line_spots(plan, x1, y1, w, h)):
         if stroke and bold_w:                       # the outline first, the thickened letters on top of it
             draw.text((x, y), line, fill=ink, font=plan["font"], stroke_width=stroke + bold_w, stroke_fill=edge)
         draw.text((x, y), line, fill=ink, font=plan["font"],
                   stroke_width=bold_w or stroke, stroke_fill=ink if bold_w else (edge if stroke else None))
-        y += plan["line_h"] + plan["gap"]
+
+
+def text_block(plan: dict) -> tuple[int, int, int, int]:
+    """
+    (x1, y1, x2, y2) on the page of the lines themselves, before any turning: start of the leftmost line to the end of
+    the longest reach, top of the first line to the bottom of the last. The area ("box") is usually larger than the
+    text in it - lining texts up in Lettering means these edges, the ones a reader sees.
+    """
+    x1, y1, x2, y2 = plan["box"]
+    spots = _line_spots(plan, x1, y1, x2 - x1, y2 - y1)
+    seen = [(x, w) for x, _y, w in spots if w > 0] or [(x1, x2 - x1)]
+    top = spots[0][1] if spots else y1
+    return min(x for x, _w in seen), top, max(x + w for x, w in seen), top + plan["total_h"]
+
+
+def _plain(plan: dict) -> bool:
+    return not plan["angle"] and not plan.get("fake_italic") and (plan.get("opacity", 100) or 100) >= 100
+
+
+def _around_the_middle(layer: Image.Image) -> Image.Image:
+    """The layer without its empty edges, the same width off both sides (and off the top and the bottom): it is turned
+    around its middle, so the middle has to stay where it was."""
+    letters = layer.getchannel("A").getbbox()
+    if not letters:
+        return layer
+    x = max(0, min(letters[0], layer.width - letters[2]) - 2)             # 2 px for the smooth edges
+    y = max(0, min(letters[1], layer.height - letters[3]) - 2)
+    return layer.crop((x, y, layer.width - x, layer.height - y))
+
+
+def text_layer(plan: dict) -> tuple[Image.Image, tuple[int, int], tuple[int, int]]:
+    """
+    The bubble's letters alone, on a transparent layer (turned, slanted and see-through as the plan says), cut to the
+    letters: (RGBA image, size of the layer before the cut, corner of the cut) - layer_corner() gives its place on the
+    page. draw_plan() pastes it, and Lettering shows it over the clean page, so a text can be dragged without drawing
+    the page again.
+    The empty pixels have the colour of the letters' edge: half-transparent edge pixels mixed with black made a thin
+    dark line around white letters.
+    """
+    x1, y1, x2, y2 = plan["box"]
+    w, h = x2 - x1, y2 - y1
+    ink, edge = _ink_and_edge(plan)
+    stroke, bold_w, size = stroke_width(plan["stroke"], plan["size"]), _bold_width(plan), plan["size"]
+    widest = max((lw for _x, _y, lw in _line_spots(plan, 0, 0, w, h)), default=0)
+    k = 0.21 if plan.get("fake_italic") else 0          # imitated italic: slanted by 12 degrees around the middle line
+    # room around the area, each way as much as it needs (text that does not fit, the outline, the slant): one room for
+    # both ways made a layer of 35 million pixels for a tall text, and turning it took 3 seconds
+    room = 2 * size + stroke + bold_w
+    pad_y = max(0, plan["total_h"] - h) + room
+    pad_x = max(0, widest - w) + room + int(k * (h + 2 * pad_y) / 2)
+    layer = Image.new("RGBA", (w + 2 * pad_x, h + 2 * pad_y), (*(edge if stroke else ink), 0))
+    _draw_lines(ImageDraw.Draw(layer), plan, pad_x, pad_y, w, h)
+    if k:
+        layer = layer.transform(layer.size, Image.AFFINE, (1, k, -k * layer.height / 2, 0, 1, 0), resample=Image.BICUBIC)
+    if plan["angle"]:
+        layer = _around_the_middle(layer).rotate(-plan["angle"], resample=Image.BICUBIC, expand=True)   # positive angle = clockwise (as CSS)
+    opacity = plan.get("opacity", 100) or 100
+    if opacity < 100:
+        layer.putalpha(layer.getchannel("A").point(lambda a: a * opacity // 100))
+    full = layer.size
+    cut = layer.getchannel("A").getbbox() or (0, 0, 1, 1)
+    return layer.crop(cut), full, (cut[0], cut[1])
+
+
+def layer_corner(box, full: tuple[int, int], cut: tuple[int, int]) -> tuple[int, int]:
+    """Where text_layer()'s image goes on the page: the middle of the layer is the middle of the text area."""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return int(round(cx - full[0] / 2)) + cut[0], int(round(cy - full[1] / 2)) + cut[1]
 
 
 def draw_plan(pil_img: Image.Image, plan: dict) -> None:
@@ -588,23 +733,11 @@ def draw_plan(pil_img: Image.Image, plan: dict) -> None:
     turned and pasted; "opacity" (Lettering, percent) scales that layer's alpha - letters and outline alike.
     """
     x1, y1, x2, y2 = plan["box"]
-    w, h = x2 - x1, y2 - y1
-    opacity = plan.get("opacity", 100) or 100
-    if not plan["angle"] and not plan.get("fake_italic") and opacity >= 100:
-        _draw_lines(ImageDraw.Draw(pil_img), plan, x1, y1, w, h)
+    if _plain(plan):
+        _draw_lines(ImageDraw.Draw(pil_img), plan, x1, y1, x2 - x1, y2 - y1)
         return
-    pad = max(w, h) // 2 + plan["size"]                 # room for overflow and the outline before turning
-    layer = Image.new("RGBA", (w + 2 * pad, h + 2 * pad), (0, 0, 0, 0))
-    _draw_lines(ImageDraw.Draw(layer), plan, pad, pad, w, h)
-    if plan.get("fake_italic"):                         # slant the letters 12 degrees around the middle line
-        k = 0.21
-        layer = layer.transform(layer.size, Image.AFFINE, (1, k, -k * layer.height / 2, 0, 1, 0), resample=Image.BICUBIC)
-    if plan["angle"]:
-        layer = layer.rotate(-plan["angle"], resample=Image.BICUBIC, expand=True)   # positive angle = clockwise (as CSS)
-    if opacity < 100:
-        layer.putalpha(layer.getchannel("A").point(lambda a: a * opacity // 100))
-    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-    pil_img.paste(layer, (int(round(cx - layer.width / 2)), int(round(cy - layer.height / 2))), layer)
+    layer, full, cut = text_layer(plan)
+    pil_img.paste(layer, layer_corner(plan["box"], full, cut), layer)
 
 
 def _overlap_of_smaller(a, b) -> float:
@@ -630,8 +763,13 @@ def _own_part(b: dict, shared, img_w: int, img_h: int, to_original_coords):
     return _clamp_bbox(*part, img_w, img_h)
 
 
-def plan_page(image_clean: np.ndarray, image_original: np.ndarray, bubbles: List[dict], to_original_coords=lambda box: box) -> list:
+def plan_page(image_clean: np.ndarray, image_original: np.ndarray | None, bubbles: List[dict],
+              to_original_coords=lambda box: box, auto_shape=None) -> list:
     """
+    auto_shape(bubble, img_w, img_h): the automatic area + shape of a bubble when the caller remembers them
+    (services/render_service.py) - image_original may then be None, and image_clean a grey image (only the page's size
+    and the darkness of the text areas are read from it).
+
     Plans of every bubble of the page (no drawing) - also what the editor's Lettering mode shows as text areas.
     Two bubbles in ONE outline (connected bubbles: the flood fill finds the same interior for both) used to get the
     same (or a largely overlapping) automatic area, so their texts were drawn on top of each other (Chapter_1/page_034,
@@ -642,7 +780,8 @@ def plan_page(image_clean: np.ndarray, image_original: np.ndarray, bubbles: List
     autos, shapes = {}, {}
     for i, b in enumerate(bubbles):
         if "box" not in _clean_layout(b.get("layout")) and not b.get("text_rect"):
-            autos[i], shapes[i] = auto_text_shape(image_original, b, img_w, img_h, to_original_coords)
+            autos[i], shapes[i] = (auto_shape(b, img_w, img_h) if auto_shape
+                                   else auto_text_shape(image_original, b, img_w, img_h, to_original_coords))
     keys = [i for i in autos if autos[i] is not None]
     shared = {i for i in keys for j in keys if i != j and _overlap_of_smaller(autos[i], autos[j]) >= SHARED_AREA_OVERLAP}
     for i in shared:

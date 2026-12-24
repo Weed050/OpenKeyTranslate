@@ -14,19 +14,27 @@ Export (one page from the editor, many from the project page) writes into <proje
 default - next to raw/ and processed/ - or into a folder the user picks, as loose files or one ZIP:
   content  "translated" (with text) | "clean" (text erased) | "both" (clean copies get a "_clean" suffix)
   fmt      "png" | "jpg" (quality 50-100)
+Lettering in the editor does not wait for whole pages (since 2026-12-23): page_layout() gives every text as a small
+transparent picture of its own, drawn by the same code as the page (utils/typesetting.text_layer), and the editor
+shows them over the clean page - a dragged text follows the mouse and only the changed one is drawn again.
+
 Exported images leave out the rows the user cut off with "Crop page" (page JSON "trim", services/page_trim.py); the
 editor's preview keeps the whole page (its overlays are in image coordinates).
 """
 
+import base64
 import os
 import zipfile
 from datetime import datetime
 
 import cv2
+import numpy as np
 
 from services.page_export import load_page_json, page_paths
 from utils.image_io import load_image_bgr
-from utils.typesetting import draw_translated_text_on_clean_image, plan_page
+from utils.small_cache import SmallCache
+from utils.typesetting import (auto_text_shape, draw_translated_text_on_clean_image, layer_corner, plan_page, text_block,
+                               text_layer)
 
 EXPORT_CONTENT = ("translated", "clean", "both")
 EXPORT_FORMATS = ("png", "jpg")
@@ -73,15 +81,74 @@ def render_page(paths: dict, ocr_data: dict | None = None):
     return draw_translated_text_on_clean_image(clean, original, bubbles, lambda box: box)
 
 
-def page_layout(paths: dict, ocr_data: dict | None = None) -> list[dict]:
+_GREY_PAGES = SmallCache(3)         # the clean page in grey (one byte per pixel: about 18 MB for the tallest strips)
+_SHAPES = SmallCache(3000)          # the inside of a bubble on the original page (a few KB each)
+_TEXTS = SmallCache(600)            # a text as a small PNG (data URL)
+
+
+def _file_key(path: str) -> tuple:
+    """A changed file (page cleaned again, bubble's letters erased) is another key. Raises FileNotFoundError."""
+    st = os.stat(path)
+    return path, st.st_mtime_ns, st.st_size
+
+
+def _grey_clean(paths: dict):
+    """The clean page in grey: plan_page needs its size and how dark each text area is."""
+    return _GREY_PAGES.get_or_make(_file_key(paths["image"]),
+                                   lambda: cv2.cvtColor(load_image_bgr(paths["image"]), cv2.COLOR_BGR2GRAY))
+
+
+def _shape_finder(paths: dict):
+    """auto_shape for plan_page(): the original page is read only when a bubble's inside is not known yet."""
+    source = paths["raw"] if os.path.exists(paths["raw"]) else paths["image"]
+    file_key = _file_key(source)
+    image = []
+
+    def shape_of(b: dict, img_w: int, img_h: int):
+        def find():
+            if not image:
+                image.append(load_image_bgr(source))
+            return auto_text_shape(image[0], b, img_w, img_h)
+        corners = tuple(tuple(p) for p in b["box_coords"])
+        return _SHAPES.get_or_make((file_key, corners, img_w, img_h), find)
+
+    return shape_of
+
+
+# what the picture of a text depends on, besides the size of its area (its place on the page does not matter)
+_LOOK_KEYS = ("size", "angle", "align", "valign", "stroke", "color", "fake_bold", "fake_italic", "opacity", "manual_size",
+              "font_file", "line_h", "gap", "total_h", "top")
+
+
+def _text_picture(p: dict) -> dict:
+    """{"text_image": PNG data URL, "text_at": [x, y, w, h] on the page, "text_block": [x1, y1, x2, y2] of the lines}."""
+    x1, y1, x2, y2 = p["box"]
+
+    def draw():
+        layer, full, cut = text_layer(p)
+        ok, buf = cv2.imencode(".png", cv2.cvtColor(np.asarray(layer), cv2.COLOR_RGBA2BGRA), [cv2.IMWRITE_PNG_COMPRESSION, 3])
+        if not ok:
+            raise ValueError("Could not encode the text of a bubble")
+        return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii"), layer.size, full, cut
+
+    key = (x2 - x1, y2 - y1, tuple(p["lines"]), tuple(p["slots"] or ()), *(p.get(k) for k in _LOOK_KEYS))
+    image, size, full, cut = _TEXTS.get_or_make(key, draw)
+    return {"text_image": image, "text_at": [*layer_corner(p["box"], full, cut), *size],
+            "text_block": [int(v) for v in text_block(p)]}
+
+
+def page_layout(paths: dict, ocr_data: dict | None = None, only: set | None = None) -> list[dict]:
     """
     Where each drawn bubble's text sits right now (Lettering mode draws these areas): [{bubble_id, box, manual_box,
     manual_size, font_size, angle, align, stroke, color, auto_color, overflow, lines}] in image coordinates; font /
-    bold / italic / stroke / color already include the project's lettering style.
+    bold / italic / stroke / color already include the project's lettering style. Each with its text as a picture
+    (_text_picture). `only`: these bubble ids, the rest of the page is still planned (shared outlines).
     """
     if ocr_data is None:
         ocr_data = load_page_json(paths["json"])
-    clean, original = _images(paths)
+    if not os.path.exists(paths["image"]):
+        raise FileNotFoundError(paths["image"])
+    plans = plan_page(_grey_clean(paths), None, _drawable(ocr_data, _style(paths)), auto_shape=_shape_finder(paths))
     return [{"bubble_id": p["bubble_id"], "box": list(p["box"]), "manual_box": p["manual_box"], "manual_size": p["manual_size"],
              "font_size": p["size"], "angle": p["angle"], "manual_angle": p["manual_angle"], "align": p["align"], "stroke": p["stroke"],
              "valign": p["valign"], "font": p["font_name"], "bold": p["bold"], "italic": p["italic"], "color": p["color"],
@@ -91,8 +158,11 @@ def page_layout(paths: dict, ocr_data: dict | None = None) -> list[dict]:
              # the lines as drawn + whether the breaks are the user's own (Lettering "Lines" field)
              "line_texts": list(p["lines"]), "manual_lines": p.get("manual_lines", False),
              # [w, h] the text block needs at its size, outline included - "Box to the text" grows the area to it
-             "text_size": _text_size(p)}
-            for p in plan_page(clean, original, _drawable(ocr_data, _style(paths)))]
+             "text_size": _text_size(p),
+             # an oval bubble's text: every line in its own width - only an automatic area has that (a text dragged
+             # away keeps its lines and size through "lines" + "font_size", js/editor-lettering.js)
+             "shaped": bool(p.get("slots")), **_text_picture(p)}
+            for p in plans if only is None or p["bubble_id"] in only]
 
 
 def _text_size(p: dict) -> list[int]:
@@ -196,7 +266,7 @@ def export_chapters(job: dict, project_id: int, chapter_ids: list[int] | None, d
             raise BackupError("Project not found.")
         if dest_root:
             if not os.path.isdir(dest_root):
-                raise BackupError(f"Destination folder does not exist: {dest_root}")
+                raise BackupError("Destination folder does not exist: {folder}", folder=dest_root)
             target_root = os.path.join(dest_root, project.name)
         else:
             target_root = default_export_root(project)

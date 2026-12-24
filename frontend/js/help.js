@@ -38,6 +38,7 @@
         `<svg class="help-ex-svg" viewBox="0 0 ${w} ${h}" aria-hidden="true"><rect width="${w}" height="${h}" fill="#fff"/>${body}</svg>`;
     const txt = (x, y, s, size = 8.5) =>
         `<text x="${x}" y="${y}" font-size="${size}" font-family="Arial, sans-serif" font-weight="700" fill="${INK}" text-anchor="middle">${s}</text>`;
+    const txtLeft = (x, y, s, size = 9) => txt(x, y, s, size).replace("middle", "start");
     const oval = (cx = 60, cy = 45, rx = 46, ry = 32, fill = "#fff") =>
         `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${fill}" stroke="${INK}" stroke-width="2"/>`;
     const tone = `<defs><pattern id="hx-tone" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="0.9" fill="#777"/></pattern></defs>
@@ -91,6 +92,11 @@
             { label: "Off", svg: svg(oval(60, 45, 50, 36) + txt(60, 35, "NIE SĄDZIŁEM,", 7) + txt(60, 44, "ŻE JESZCZE", 7) + txt(60, 53, "WRÓCISZ!", 7)) },
             { label: "On", svg: svg(oval(60, 45, 50, 36) + txt(60, 33, "NIE", 9.5) + txt(60, 46, "SĄDZIŁEM, ŻE", 9.5) + txt(60, 59, "WRÓCISZ!", 9.5)) },
         ]),
+        // Lettering > several texts: a table of contents before / after "Left edges on one line" + "Equal gaps"
+        lineUp: example("A table of contents: the texts stand where the original ones did, each a little elsewhere. Click the one that stands right, add the others with Shift+click, then <b>Left edges on one line</b> and <b>Equal gaps</b>. The others go to the text picked first; the top and the bottom text stay at their heights.", [
+            { label: "Before", svg: svg(txtLeft(16, 20, "1. POWRÓT") + txtLeft(24, 38, "2. LATARNIA") + txtLeft(12, 62, "3. SZTORM") + txtLeft(20, 78, "4. ŚWIT")) },
+            { label: "Lined up, equal gaps", svg: svg(`<path d="M10.5 4V86" stroke="#e0218a" stroke-width="1"/>` + txtLeft(12, 20, "1. POWRÓT") + txtLeft(12, 39.3, "2. LATARNIA") + txtLeft(12, 58.7, "3. SZTORM") + txtLeft(12, 78, "4. ŚWIT")) },
+        ], true),
         // How to fix > text not erased well: which clean tool for which background
         whichCleanTool: example("What is under the letters decides the tool. <b>Plain bubble</b>: the automatic erase almost always works; leftovers - <b>Clean area</b>. <b>Screentone</b> (dots) or the <b>edge of a black area</b>: <b>Erase text</b> - it continues the dots / the edge under the letters. <b>Speed lines, a drawing</b>: <b>Redraw (AI)</b> over the whole area (optional add-on).", [
             { label: "Plain bubble &rarr; automatic / Clean area", svg: svg(oval() + txt(60, 42, "HEY, YOU!", 10) + txt(60, 55, "WAIT!", 10)) },
@@ -169,7 +175,7 @@
                     <li>Install <b>Ollama</b> (ollama.com). It runs in the background (an icon in the tray).</li>
                     <li>Download a model in a terminal (cmd / PowerShell): <code>ollama pull &lt;name&gt;</code>. Pick it by the
                         memory of the graphics card (VRAM) - the model file plus about 1 GB must fit there:
-                        <span class="help-if"><b>4 GB</b> (e.g. GTX 1050): a model of about 4B in Q4, e.g. the Polish Bielik 4.5B -
+                        <span class="help-if"><b>4 GB</b> (e.g. GTX 1050 Ti): a model of about 4B in Q4, e.g. the Polish Bielik 4.5B -
                             <code>ollama pull hf.co/second-state/Bielik-4.5B-v3.0-Instruct-GGUF:Q4_K_M</code> (2.9 GB). Short pages only - see the limits below.</span>
                         <span class="help-if"><b>8 GB or more</b>: a 7-12B model in Q4 (a file of about 4.5-7 GB) - clearly better.</span>
                         <span class="help-if"><b>No NVIDIA / AMD card</b>: it runs on the processor - minutes per page.</span></li>
@@ -195,7 +201,7 @@
                     ["LM Studio", `The same way: load a model, start its local server, address <i>LM Studio (local)</i>
                         (<code>http://localhost:1234/v1</code>).`],
                 ])}
-                <h4>Limits - measured on a GTX 1050 (4 GB) with Bielik 4.5B Q4_K_M</h4>
+                <h4>Limits - measured on a GTX 1050 Ti (4 GB) with Bielik 4.5B Q4_K_M</h4>
                 <p>A page with 2 bubbles: about 15 s. A quarter of the model did not fit on the card (about 11 tokens/s). A
                 page with 6 bubbles got stuck on every try: the model wrote apostrophes as <code>\\u0027</code> and then repeated
                 <code>\\u0022</code>. Medical words were often wrong (<i>blood ammonia</i> &rarr; <i>krewna moczan</i>), and the
@@ -293,7 +299,7 @@
                     <li>Still red? Drag the box's corners or sides bigger, or pick a smaller fixed size.
                         <span class="help-if">Box to the text (in the message in the panel) = the box as big as the text needs.</span></li>
                     <li>Lines break badly? Put your own breaks in <b>Lines</b> (Enter where a new line should start).</li>
-                    <li>Nothing helps: go back to <b>Translate</b> and shorten the Polish text - a bubble is not a book.</li>
+                    <li>Nothing helps: <b>double-click</b> the text and shorten it - a bubble is not a book.</li>
                 </ol>`,
         },
         {
@@ -339,7 +345,7 @@
                         tall page). The editor keeps fitting the width on every page of this project until you choose
                         <b>Fit height</b> or zoom yourself.</li>
                     <li>Mouse wheel = scroll down the page; ${key("Ctrl")}+wheel = zoom at the mouse pointer; hold the
-                        middle button and drag = move the page.</li>
+                        middle button and drag = move the page, also past its edge.</li>
                     <li>Picking a bubble in the list scrolls the page to it.</li>
                     <li>A scanlation notice on the first or last strip of a chapter: <b>More &#9662;</b> &rsaquo;
                         <b>Crop page...</b>, click where the comic starts (or ends) and cut everything above (or below) -
@@ -412,6 +418,7 @@
         {
             id: "bubble", title: "Editor: bubble panel",
             html: items([
+                ["Double-click on the page", `Opens the translation of that bubble in a small field right on the page - in Translate and in Lettering, without going to the panel. ${key("Ctrl")}+${key("Enter")} or a click beside it saves, ${key("Esc")} leaves the text as it was, ${key("Enter")} = a new line. It is the same translation as in the panel: the change counts as your correction and goes to the memory the same way.`],
                 ["Delete", "Removes the bubble from the page (OCR false positives). The clean image is rebuilt without it."],
                 ["Edit (original text)", "Fix an OCR mistake in the English source. Use raw OCR undoes the automatic cleanup. Afterwards a dialog shows the text before and now and asks: <b>Keep the translation</b> (the default, on the right) or <b>Translate again</b> (a yellow note in the panel then reminds you that the text changed; <b>It fits</b> hides it). \"Do this every time\" in the dialog, or Settings &gt; Editor, stops the question. A memory correction of this bubble that was not used yet moves to the fixed English line, so the memory does not keep the misread one."],
                 ["Translate bubble", "Translates only this bubble again; its neighbours are sent as context, memory and glossary apply. Asks first if you edited it."],
@@ -451,7 +458,7 @@
                     <b>Clean area</b> removes the marks inside (letter remains, ghosts) - box borders and drawing crossing its edge stay; <b>Fill with background</b> paints the whole area with the colour around it; <b>Redraw (AI)</b> (only after installing the optional model in Settings &gt; Add-ons) redraws everything under the area - for marks the OCR cannot read on artwork; a few seconds, never used by itself.<br>
                     ${key("Esc")} before you let go of the mouse button cancels the area. Kept by Rebuild image and Re-OCR. Undo clean removes it (dimmed while the page has none); with one, pointing at the button shows its area; with several, a list opens - point at an entry to see its area on the page (the view goes to it and back when you leave the list), click to undo just that one (${key("Shift")}+click: all). An area where nothing changed (no text found, or the letters were erased already) is not added to the list.
                     Which tool for which background, step by step: <b>How to fix... &rsaquo; Text not erased well</b>.`],
-                ["&minus; / +", `Zoom at the middle of the view. ${key("Ctrl")}+scroll zooms at the mouse pointer (the spot under it stays there). Zoomed in: hold the middle mouse button (the wheel) and drag to move the page around - also to its left edge.`],
+                ["&minus; / +", `Zoom at the middle of the view. ${key("Ctrl")}+scroll zooms at the mouse pointer (the spot under it stays there). Zoomed in: hold the middle mouse button (the wheel) and drag to move the page around - also past its edge, so a bubble in the corner of the page can stand in the middle of the view. The wheel stops at the edge of the page first; turn it again to go further.`],
                 ["More &#9662;", "Fit width / Fit height, Reset layout, and the page tools: crop the page, copy the JSON path, open the folder, delete (exclude) the page. Fit width is kept for the next pages of the project (webtoon strips) until you zoom yourself or pick Fit height."],
                 ["Reset layout", "Puts the panel sizes back to default."],
                 ["Messages", "Short messages appear at the top, under this toolbar. They stay while the mouse is over them; &times; closes one."],
@@ -463,27 +470,35 @@
             id: "lettering", title: "Editor: Lettering mode",
             html: items([
                 ["Translate | Lettering", "The switch under the image, on the right (shortcut in Keyboard &amp; mouse). Lettering shows the page with the text, as an export writes it; <b>Preview text</b> in the toolbar hides the text (the boxes stay)."],
-                ["Text boxes", "Every drawn bubble has a box. Click one to select it; drag to move, corners to resize - or a side (the small square in its middle, or anywhere along it) to move only that side (also when turned; hold Alt to grow evenly from the centre), the knob above it to turn it (Shift: free angle, otherwise 5° steps)."],
+                ["Text boxes", `Every drawn bubble has a box. Click one to select it; drag to move - the text goes with the mouse and is saved when you let go (${key("Shift")} while dragging: straight across or straight down only, ${key("Esc")}: back where it was). Corners resize - or a side (the small square in its middle, or anywhere along it) to move only that side (also when turned; hold ${key("Alt")} to grow evenly from the centre), the knob above it turns it (${key("Shift")}: free angle, otherwise 5° steps).`],
+                ["Undo", `${key("Ctrl")}+${key("Z")} or the arrow at the top of the panel takes back the last lettering change, one after another - a change made in several texts at once is one step. The steps are kept until you leave the page.`],
+                ["Several texts at once", `${key("Shift")}+click adds a text (on the page or in the list) or takes it out again; or drag a rectangle over an empty part of the page; ${key("Ctrl")}+${key("A")} = all texts of the page; ${key("Esc")} = back to one. Drag one of them and all move together. Everything in the panel - font size, font, alignment, colour, outline, opacity, rotation, Fit to bubble, Reset - then changes in all of them. A value that differs between them shows as <i>mixed</i>; &minus; / + change each text from its own size.`],
+                ["Line up, Equal gaps", "With two or more texts picked, at the top of the panel: left edges, middles or right edges on one line (texts one under another: a table of contents, a list), or top edges, middles or bottom edges (texts side by side). <b>to the text: picked first</b> = that one stays where it is and the others go to it (it has the thicker frame); <b>outermost</b> = they go to the one that sticks out the most. The choice is remembered. <b>Equal gaps</b>, with three or more: the first and the last stay, the ones between get the same distance. What counts are the letters, not the boxes."],
+                ["Position: middle of the page", "The two buttons next to <b>Position</b> put the text (or all picked ones together, their distances kept) on the middle of the page: left - right, or up - down."],
+                ["Magnet", `The horseshoe next to <b>Position</b>; on at first. A dragged text catches the edges and the middle of the other texts and the middle of the page when it comes close; a pink line shows what it caught. A click switches it off (remembered); ${key("Ctrl")} held while dragging = off just for this move. There is no grid: a comic page has none, texts belong next to other texts.`],
+                ["Auto", "On the right of a row: lit up = the app chooses this value itself (the inside of the bubble, the largest size that fits, the slant of the original, white letters on a dark area). It goes out when you set the value yourself; a click gives it back to the app."],
                 ["Font", "Per bubble: click the font and type a part of its name to search (recently used ones on top; add your own in Settings > Text &amp; fonts), <b>B</b> bold and <i>I</i> italic - imitated when the font has no bold / italic file. Default (Settings) = the default font of the project text."],
-                ["Lines", "The text as it is drawn, line by line. Press Enter where you want a line break of your own - also inside a word (a sound effect one letter per line). With an automatic font size your lines stay whole and the size shrinks to fit. Only the breaks can change here; the words are edited in Translate. The change is applied when you leave the field. <b>Vertical</b> = one letter per line, an empty line between words (a tall narrow bubble, a sound effect written downwards). <b>Reset</b> = automatic wrap again. Breaks that no longer match an edited translation are ignored."],
+                ["Lines", "The text as it is drawn, line by line. Press Enter where you want a line break of your own - also inside a word (a sound effect one letter per line). With an automatic font size your lines stay whole and the size shrinks to fit. Only the breaks can change here; to change the words, double-click the text on the page. The change is applied when you leave the field. <b>Vertical</b> = one letter per line, an empty line between words (a tall narrow bubble, a sound effect written downwards). <b>Auto</b> next to it = automatic wrap again. Breaks that no longer match an edited translation are ignored."],
                 ["Fit to bubble", "Text area = the inside of the bubble again, centred horizontally and vertically, largest size that fits. Font, outline and angle stay. In an oval bubble every line is as wide as the bubble at its height (short lines at the top and bottom) - switch off in Settings > Text &amp; fonts."],
-                ["Panel", "Font size (auto = largest that fits, or a fixed size), horizontal and vertical alignment, rotation. Reset bubble = everything automatic again. Text that was diagonal in the original (map labels) is lettered along the same slant (\"auto\" next to the rotation); turning it to 0° keeps it level."],
-                ["Letters &amp; outline", "Black or white letters; the outline is always the other colour and grows with the text. A white outline in a white bubble is invisible - it is for text over artwork. On a dark text area (white text on black boxes) the letters are white by default (\"auto\")."],
+                ["Font size, Align, Rotation", "Font size: Auto = the largest that fits, or a fixed one. Align: the first three pictures = left, centre, right; the other three = at the top, in the middle, at the bottom of the box (point at a picture for its name). Text that was diagonal in the original (map labels) is lettered along the same slant (Auto next to the rotation); <b>0°</b> keeps it level. <b>Reset bubble</b> = everything automatic again."],
+                ["Letters &amp; outline", "Black or white letters; the outline is always the other colour and grows with the text. A white outline in a white bubble is invisible - it is for text over artwork. On a dark text area (white text on black boxes) the letters are white by themselves (Auto)."],
                 ["Opacity", "How solid the letters (and their outline) are: 100% = as usual, lower = the drawing shows through - for a whisper, a sign on glass, a ghost's voice. 100% puts it back."],
                 ["Use in whole project", "Font, bold / italic, letters and outline of this bubble become the project's style: every bubble without a style of its own uses it - on every page, also pages processed later, the preview and exports. Bubbles you styled yourself keep their style; Reset bubble = the project style. \"remove\" next to <b>Project style</b> goes back to the Settings font. \"Use on whole page\" gives the style to every bubble of this page only."],
                 ["Not reviewed yet", "Lettering opens only when every bubble of the page is reviewed (accepted or edited); otherwise the message says how many are left and \"Show it\" jumps to the first. Typed text is saved first, and the bubble open in the panel counts as accepted when it is the only one left (as when you move on with the arrow)."],
-                ["Red box", "The text does not fit - make the box bigger or the font smaller. <b>Box to the text</b> (in the message in the panel) makes the box as big as the text needs at this size, around the same middle."],
+                ["Red box", "The text does not fit - make the box bigger or the font smaller. <b>Box to the text</b> (next to the red message in the panel) makes the box as big as the text needs at this size, around the same middle."],
                 ["Next page", "In Lettering, a page with bubbles not reviewed yet (no edited / accepted marker) opens in Translate - reviewing comes first. In Translate nothing switches by itself."],
                 ["Export page", "Writes this page into the project folder, sub-folder exported - with the options of the last export on the pages list. The arrow next to it: <b>Another folder...</b> (the system folder dialog; the page goes into &lt;folder&gt; &rsaquo; project &rsaquo; chapter, as Export pages does) - the last folder picked there is offered again. \"Show file\" in the message selects it in Explorer; \"View export\" opens the last exported image, also from that other folder (or says the page has not been exported yet)."],
                 ["Accept page, Layout checked, Next page: ...", "The page review controls in the same bar (both modes) - see <b>Page stages &amp; review</b>."],
-            ]) + `<h4>Example: follow the bubble's shape</h4>${EXAMPLES.bubbleShape}`,
+            ]) + `<h4>Example: a table of contents lined up</h4>${EXAMPLES.lineUp}<h4>Example: follow the bubble's shape</h4>${EXAMPLES.bubbleShape}`,
         },
         {
             id: "keys", title: "Keyboard & mouse",
             html: `<div class="help-shortcuts"><p class="text-muted">Loading your shortcuts...</p></div>
                 <p class="text-muted">Change them in Settings &gt; Keyboard shortcuts. Fixed:</p>` + items([
-                [`${key("Shift")}+click`, "Pick bubbles to merge into the selected one (page or list). Again to un-pick."],
-                [key("Esc"), "Cancel drawing an area / merge picks / split, close a dialog or this help."],
+                ["Double-click", "On a bubble or a text of the page: edit its translation right there."],
+                [`${key("Shift")}+click`, "In Translate: pick bubbles to merge into the selected one (page or list). In Lettering: several texts to change at once. Again to un-pick."],
+                [key("Esc"), "Cancel drawing an area / merge picks / split / several texts in Lettering, close a dialog or this help."],
+                [`${key("Ctrl")}+${key("Z")}, ${key("Ctrl")}+${key("A")}`, "In Lettering: undo the last change of the texts; pick all texts of the page."],
                 [`${key("Ctrl")}+scroll`, "Zoom the page image. Plain scroll pans."],
                 ["Drag the panel edges", "Resize the side panel and the bubble detail (Reset layout undoes it)."],
             ]),
@@ -606,7 +621,7 @@
                 ["A/B experiment and keys", "Both versions of a bubble (with and without memory) always go through the same key and model. If that key is busy at that moment, the pair is skipped instead of comparing two models. What the experiment is: <b>A/B experiment</b>."],
                 ["OCR engine", "CPU or GPU, the text detection model (mobile = about 3x faster on a CPU), CPU threads, oneDNN - after a restart of the backend. If the OCR crashes: python scripts/ocr_selftest.py (its last report is shown there). Explained: <b>Settings: OCR</b>."],
                 ["Add-ons", "Optional downloads that are not needed for translating: <b>Redraw (AI)</b> (big-LaMa, 196 MB). Install shows a progress bar and can be cancelled; Remove deletes it again."],
-                ["Backup &amp; moving", "One zip with the projects, database, settings, your fonts and your language files; ticked: API keys, models, logs, the study results (research folder: replay, work metrics) and this browser's preferences (shortcuts, appearance, editor switches). The API keys (and .env) go in encrypted with a password you type at the export (at least 8 characters, twice); the import asks for it - <i>Import without the keys</i> keeps the keys already there. A forgotten password only loses the keys: the rest imports without it. A study run already on the other computer is kept; the imported copy goes next to it. Import puts everything in place on the other computer. <i>Moving to another computer - what to check</i> (unfold it there): work on one computer at a time (import replaces, nothing is merged), the same app version, GPU setting, Windows fonts."],
+                ["Backup &amp; moving", "One zip with the projects, database, settings, your fonts and your language files; ticked: API keys, models, logs, the study results (research folder: replay, work metrics) and this browser's preferences (shortcuts, appearance, editor switches). The API keys (and .env) go in encrypted with a password you type at the export (at least 8 characters, twice); the import asks for it - <i>Import without the keys</i> keeps the keys already there. A forgotten password only loses the keys: the rest imports without it. A study run already on the other computer is kept; the imported copy goes next to it. Import puts everything in place on the other computer. <i>Pause</i> / <i>Resume</i> and <i>Cancel</i> show under the bar while it runs; the rest of the app works meanwhile, and Settings opened again still shows it. A cancelled export writes no zip, a cancelled import changes nothing; only the last moment of an import, when the data is put in place, cannot be stopped. Closing the program ends a paused one - it then starts from the beginning. <i>Moving to another computer - what to check</i> (unfold it there): work on one computer at a time (import replaces, nothing is merged), the same app version, GPU setting, Windows fonts."],
                 ["Storage &amp; uninstall", "Every folder the app uses with its size: your work (projects, database, settings - only shown, never deleted from the app), model caches, add-ons, logs, old copies of the settings file, data set aside by an import, the program. <b>Check sizes</b> counts them; <b>Folders and sizes</b> folds the whole list, a group title folds one group. Caches and logs can be deleted there (models are downloaded again on the next start). <i>Uninstalling</i> lists the folders to delete by hand after closing the app."],
                 ["Keyboard shortcuts", "Kept in this browser. The full Backup takes them when its box for browser preferences is ticked (the default); <b>Export…</b> / <b>Import…</b> here move only the shortcuts, e.g. to another browser (a key that collides there stays at its default)."],
                 ["Application log", "Settings &gt; About &gt; <b>View recent</b> (then <b>Hide log</b>): the last lines of today's log, newest at the top. Each line has its level: INFO (normal work, also the libraries' notes and the page requests), WARNING (a library warns, nothing failed) and ERROR (something failed) - <i>Errors only</i> shows just those."],
