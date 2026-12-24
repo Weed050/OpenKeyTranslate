@@ -11,8 +11,11 @@ GitHub Pages). This script:
      settings.json;
   2. builds into a temporary folder;
   3. scans every generated file for API-key patterns AND for the real key values from settings.json / .env (so a
-     key of an unknown format is caught too) and STOPS without touching docs/ if anything is found;
-  4. only then copies the result into docs/ (hand-written files such as docs/ARCHITECTURE_API.md are kept).
+     key of an unknown format is caught too; encrypted keys are decrypted for the search) and STOPS without touching
+     docs/ if anything is found;
+  4. replaces the Windows user name in the paths pdoc printed (the docs-mode temp folder, the database URL, the
+     default data folder - all under the home folder of whoever builds the docs) with USER;
+  5. only then copies the result into docs/ (hand-written files such as docs/ARCHITECTURE_API.md are kept).
 
 Usage (from backend/):
     python scripts/build_docs.py                 # default module list (same as the published docs)
@@ -31,7 +34,8 @@ import tempfile
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_DIR = os.path.dirname(BACKEND_DIR)
 DOCS_DIR = os.path.join(PROJECT_DIR, "docs")
-DEFAULT_MODULES = ["main", "launcher", "app_window", "test_main", "core", "models", "routers", "services", "utils"]
+DEFAULT_MODULES = ["main", "launcher", "app_window", "uninstall", "core", "models", "routers", "services",
+                   "utils"]
 
 # Same patterns as .githooks/pre-commit
 KEY_PATTERN = re.compile(
@@ -58,16 +62,25 @@ def _settings_candidates() -> list[str]:
 
 
 def _real_secret_values() -> list[str]:
-    """API keys from settings.json and secret-looking entries of backend/.env - only to search for them, never printed."""
+    """
+    API keys from settings.json and secret-looking entries of backend/.env - only to search for them, never printed.
+    A key stored encrypted (core/secret_store.py, since 15.12.2026) is searched for both as stored and decrypted.
+    """
+    if BACKEND_DIR not in sys.path:
+        sys.path.insert(0, BACKEND_DIR)
+    from core.secret_store import reveal          # stdlib + ctypes only: does not load the app's settings
     values = []
     for settings_path in _settings_candidates():
         try:
             with open(settings_path, encoding="utf-8") as f:
                 data = json.load(f)
             for provider in (data.get("providers") or {}).values():
-                values += [k.get("api_key", "") for k in provider.get("keys", [])]
-                values.append(provider.get("api_key", ""))
-        except (OSError, json.JSONDecodeError):
+                for stored in [k.get("api_key", "") for k in provider.get("keys", [])] + [provider.get("api_key", "")]:
+                    values.append(stored)
+                    plain = reveal(stored) if isinstance(stored, str) else None
+                    if plain and plain != stored:
+                        values.append(plain)
+        except (OSError, json.JSONDecodeError, AttributeError):
             pass
     env_path = os.path.join(BACKEND_DIR, ".env")
     if os.path.exists(env_path):
@@ -94,9 +107,48 @@ def scan(folder: str) -> list[str]:
     return hits
 
 
+# "<function RLock at 0x0000020295218B80>" (a return annotation) - a new address on every run, i.e. a changed page
+# in every rebuild although its module did not change; the span markup is escaped once more inside search.js
+ADDRESS_PATTERN = re.compile(r'(\bat(?:</span>)?\s+(?:<span class=\\?"mh\\?">)?)0x[0-9A-Fa-f]{8,16}\b')
+
+
+def hide_home(folder: str) -> int:
+    """
+    Replace the builder's user name in home-folder paths of the generated files with USER; return how many.
+
+    pdoc prints the value of module variables, and some are paths made at import time (core/config.py APP_ROOT_DIR
+    and the docs-mode temp folder, core/database.py's database URL) - the published pages showed the user name of the
+    computer that built them. The same path comes in several spellings: as typed (C:\\Users\\name), escaped once in a
+    Python repr, escaped again inside the JSON of search.js, with forward slashes in a URL.
+    Object addresses ("at 0x...") become "at 0x0" in the same pass, so an unchanged module gives an unchanged page.
+    """
+    home = os.path.expanduser("~").rstrip("\\/")
+    user = os.path.basename(home)
+    parts = [p for p in re.split(r"[\\/]+", os.path.dirname(home)) if p]   # ["C:", "Users"]
+    pattern = None
+    if user and user.upper() != "USER" and parts:
+        sep = r"(?:\\{1,4}|/)"
+        pattern = re.compile(sep.join(re.escape(p) for p in parts) + sep + re.escape(user) + r"(?![\w.-])", re.I)
+    count = 0
+    for root, _, files in os.walk(folder):
+        for name in files:
+            path = os.path.join(root, name)
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:   # line ends kept
+                text = f.read()
+            new, n = pattern.subn(lambda m: m.group(0)[:-len(user)] + "USER", text) if pattern else (text, 0)
+            new = ADDRESS_PATTERN.sub(r"\g<1>0x0", new)
+            if new != text:
+                with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                    f.write(new)
+                count += n
+    return count
+
+
 def main() -> int:
     modules = sys.argv[1:] or DEFAULT_MODULES
-    env = dict(os.environ, OKT_DOCS_BUILD="1")
+    # PYTHONHASHSEED: sets of words (glossary_service PL_FUNCTION ...) are printed in hash order, which changed with
+    # every run - a fixed seed keeps unchanged modules' pages unchanged
+    env = dict(os.environ, OKT_DOCS_BUILD="1", PYTHONHASHSEED="0")
     with tempfile.TemporaryDirectory(prefix="okt_docs_") as out:
         print(f"[DOCS] pdoc {' '.join(modules)} -> temp folder (settings.json is NOT read)")
         subprocess.run([sys.executable, "-m", "pdoc", "-o", out, *modules], cwd=BACKEND_DIR, env=env, check=True)
@@ -106,7 +158,19 @@ def main() -> int:
             for h in hits:
                 print("   ", h)
             return 1
+        hidden = hide_home(out)
+        if hidden:
+            print(f"[DOCS] user name in {hidden} home-folder paths replaced with USER")
         shutil.copytree(out, DOCS_DIR, dirs_exist_ok=True)
+        if not sys.argv[1:]:
+            # a full build: pages of modules that no longer exist (test_main.html after the move to scripts/) would
+            # stay public and linked from nowhere - only .html, so ARCHITECTURE_API.md and other own files stay
+            for root, _dirs, files in os.walk(DOCS_DIR):
+                for name in files:
+                    path = os.path.join(root, name)
+                    if name.endswith(".html") and not os.path.exists(os.path.join(out, os.path.relpath(path, DOCS_DIR))):
+                        os.remove(path)
+                        print(f"[DOCS] removed stale page {os.path.relpath(path, DOCS_DIR)}")
     print(f"[DOCS] OK - no secrets found, written to {DOCS_DIR}")
     return 0
 

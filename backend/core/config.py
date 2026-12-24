@@ -1,19 +1,22 @@
 
 # backend/core/config.py
 
+"""
+Configuration module for OpenKeyTranslate.
+
+Handles loading, migrating, and exposing application settings,
+system paths, and pipeline constants.
+"""
+
 import os
 import sys
 import json
 import copy
+import glob
 import shutil
 import tempfile
 
-"""
-Configuration module for OpenKeyTranslate.
-
-Handles loading, migrating, and exposing application settings, 
-system paths, and pipeline constants.
-"""
+from core import secret_store
 
 # Define the project directory structure
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +36,7 @@ _DOCS_BUILD = bool(os.environ.get("OKT_DOCS_BUILD"))
 
 # Bump manually on release. Stamped into every log file header (see
 # core/app_logging.py) so a bug report's log always says which version produced it.
-APP_VERSION = "0.7.2"
+APP_VERSION = "0.8.1"
 
 
 def get_default_app_root():
@@ -47,8 +50,9 @@ def get_default_app_root():
     return os.path.join(os.path.expanduser('~'), f".{app_name.lower()}")
 
 
-# settings.json (API keys!) lives in the per-user app data folder, NOT in the project folder: next to the code it was
-# one `git add -f` or one generated file away from a public repository. OKT_SETTINGS_FILE overrides the location.
+# settings.json (API keys! encrypted for the Windows account since 15.12.2026 - core/secret_store.py) lives in the
+# per-user app data folder, NOT in the project folder: next to the code it was one `git add -f` or one generated file
+# away from a public repository. OKT_SETTINGS_FILE overrides the location.
 # Fixed location on purpose - it cannot follow app_root_dir, because that value is stored IN this file.
 SETTINGS_FILE = os.environ.get("OKT_SETTINGS_FILE") or (
     # docs build / tests (OKT_DOCS_BUILD): a throwaway file next to the throwaway data folder. load_settings() returned
@@ -77,12 +81,9 @@ DEFAULT_SETTINGS = {
     "ocr_text_threshold": 0.85,
     "ocr_soft_tolerance" : 0.15,
     "ocr_scale": 1.0,
-    "ocr_slice_h_ratio": 0.1,      # unused (old slicing heuristics) - see ocr_slice_max_h
-    "ocr_overlap_ratio": 0.15,     # unused
     # Images up to this height (px, after ocr_scale) are OCR'd in ONE pass; taller ones (webtoons) are sliced, cut in blank
     # bands between panels (services/ocr_pipeline.get_overlap_size). PaddleOCR 3 shrinks only images over 4000 px.
     "ocr_slice_max_h": 2000,
-    "ocr_iou_thresh": 0.5,
 
     # Deduplication Settings
     "ocr_dedup_word_thresh": 0.1,
@@ -318,20 +319,78 @@ def save_settings(data: dict) -> None:
     """
     Atomic write: temp file -> fsync -> os.replace, after copying the previous file to settings.json.bak.
     A crash mid-write can no longer leave a half-written settings.json (= lost API keys).
+    Every API key is encrypted first (core/secret_store.protect_keys, IN PLACE - the caller's dict then holds what the
+    file holds), so no code path can write a plain key; the .bak copy gets the same (_keep_copy).
     In a docs build / test run (OKT_DOCS_BUILD) the user's real file is never written - see SETTINGS_FILE.
     """
     if _DOCS_BUILD and os.path.normcase(os.path.abspath(SETTINGS_FILE)) == os.path.normcase(os.path.abspath(_REAL_SETTINGS_FILE)):
         raise RuntimeError("OKT_DOCS_BUILD: refusing to write the user's real settings.json")
+    secret_store.protect_keys(data)
     os.makedirs(os.path.dirname(SETTINGS_FILE), exist_ok=True)     # app data folder may not exist yet (fresh install)
     tmp_path = SETTINGS_FILE + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as file:
+    _write_json(tmp_path, data)
+    if os.path.exists(SETTINGS_FILE):
+        _keep_copy(SETTINGS_FILE, SETTINGS_FILE + ".bak")
+    os.replace(tmp_path, SETTINGS_FILE)
+    _invalidate_live_cache()
+
+
+def _write_json(path: str, data) -> None:
+    with open(path, "w", encoding="utf-8") as file:
         json.dump(data, file, indent=4, ensure_ascii=False)
         file.flush()
         os.fsync(file.fileno())
-    if os.path.exists(SETTINGS_FILE):
-        shutil.copy2(SETTINGS_FILE, SETTINGS_FILE + ".bak")
-    os.replace(tmp_path, SETTINGS_FILE)
-    _invalidate_live_cache()
+
+
+def _keep_copy(src: str, dest: str) -> None:
+    """dest = a copy of src (settings.json -> .bak), with any plain API key in it encrypted - a file written by a
+    version before 15.12.2026 still had them. A file that is no readable JSON is copied as it is."""
+    try:
+        data = _read_json(src)
+    except (ValueError, OSError):
+        shutil.copy2(src, dest)
+        return
+    if not secret_store.protect_keys(data):
+        shutil.copy2(src, dest)
+        return
+    _write_json(dest + ".tmp", data)
+    os.replace(dest + ".tmp", dest)
+
+
+_old_copies_checked = False
+
+
+def _protect_old_copies() -> None:
+    """
+    Once per run: plain API keys in the copies next to settings.json - settings.json.bak and the legacy_settings.json*.bak
+    of the move out of the project folder, written before 15.12.2026 - are encrypted in place (core/secret_store).
+    Only the settings folder: the project folder is never written to from here. A copy that is no readable JSON stays
+    as it is; when it mentions api_key the log says to delete it.
+    """
+    global _old_copies_checked
+    if _old_copies_checked:
+        return
+    _old_copies_checked = True
+    folder = os.path.dirname(SETTINGS_FILE)
+    for path in [SETTINGS_FILE + ".bak"] + sorted(glob.glob(os.path.join(glob.escape(folder), "legacy_settings.json*.bak"))):
+        if not os.path.isfile(path):
+            continue
+        try:
+            data = _read_json(path)
+        except (ValueError, OSError):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as file:
+                    mentions_keys = '"api_key"' in file.read()
+            except OSError:
+                mentions_keys = False
+            if mentions_keys:
+                print(f"[CONFIG] {os.path.basename(path)} is no readable JSON but may hold API keys as plain text - "
+                      f"delete it if it is not needed ({folder})")
+            continue
+        if secret_store.protect_keys(data):
+            _write_json(path + ".tmp", data)
+            os.replace(path + ".tmp", path)
+            print(f"[CONFIG] API keys in {os.path.basename(path)} are encrypted now")
 
 
 def _read_json(path: str) -> dict:
@@ -385,6 +444,9 @@ def load_settings():
       (it does NOT silently replace your keys with an empty template).
     - Docs build (OKT_DOCS_BUILD): defaults only, data folder in a throwaway temp directory, nothing read or written.
     - Old location (project folder): moved once to the user app data folder first (_move_legacy_settings).
+    - API keys stored as plain text by an older version: encrypted and saved (core/secret_store), the copies next to
+      the file too (_protect_old_copies, once per run). The returned dict holds them encrypted -
+      services.providers.pool_entries decrypts a key where it is used.
     """
     if _DOCS_BUILD:
         docs_settings = copy.deepcopy(DEFAULT_SETTINGS)
@@ -412,9 +474,12 @@ def load_settings():
     updated = _migrate_provider_keys(current_settings)
     if _deep_fill(current_settings, DEFAULT_SETTINGS):
         updated = True
+    if secret_store.protect_keys(current_settings):         # plain keys of a version before 15.12.2026
+        updated = True
 
     if updated:
         save_settings(current_settings)
+    _protect_old_copies()
 
     return current_settings
 
@@ -439,9 +504,6 @@ WHITE_SPACE_PAD_WIDTH = settings.get("ocr_white_space_pad_width")
 TEXT_THRESHOLD = settings.get("ocr_text_threshold")
 SOFT_TOLERANCE = settings.get("ocr_soft_tolerance")
 SCALE = settings.get("ocr_scale")
-SLICE_H_RATIO = settings.get("ocr_slice_h_ratio")
-OVERLAP_RATIO = settings.get("ocr_overlap_ratio")
-IOU_THRESH = settings.get("ocr_iou_thresh")
 
 # Deduplication
 DEDUP_WORD_THRESH = settings.get("ocr_dedup_word_thresh")
@@ -465,8 +527,6 @@ ACTIVE_PROVIDER = settings.get("active_provider", "groq")
 PROVIDERS = settings.get("providers", {})
 """@private Provider configs incl. API keys - hidden from pdoc (see `settings`)."""
 ACTIVE_MODEL_NAME = PROVIDERS.get(ACTIVE_PROVIDER, {}).get("model", ACTIVE_PROVIDER)
-TRANSLATION_TEMPERATURE = settings.get("translation_temperature", 0.4)
-TRANSLATION_MAX_TOKENS = settings.get("translation_max_tokens", 4096)
 
 # Correction Memory
 MEMORY_SIMILARITY_THRESHOLD = settings.get("memory_similarity_threshold", 0.67)

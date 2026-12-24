@@ -18,6 +18,8 @@ Where texts are found (the same rules as frontend/js/i18n.js):
     they cannot be looked up)
   - BACKEND_TEXTS: fixed texts a backend module sends to a page that shows them translated (tr() of js/lang.js) -
     the string values of the named dict keys (e.g. the folder list of Settings > Storage & uninstall)
+  - BACKEND_CALLS: sentences with values in them, UiText("Folder not found: {path}", path=…) and the exceptions built
+    on it (backend/utils/ui_text.py) - their first argument, in every file of backend/core, routers and services
 
 en.json: {"language": "English", "locale": "en-GB", "strings": {text: text, plural: {"one": …, "other": …}}} in the
 order the texts appear (HTML first, then the scripts), so a translator reads them in context.
@@ -46,6 +48,10 @@ BACKEND_TEXTS = {
     os.path.join("backend", "services", "storage_service.py"):
         ("title", "what", "keep", "extra_label", "missing", "note", "shared_note"),
 }
+
+# calls whose first argument is such a text (a plain string literal; the page fills the {values} in)
+BACKEND_CALLS = ("UiText", "BackupError", "BackupPasswordError")
+BACKEND_CALL_DIRS = ("core", "routers", "services")
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
@@ -276,6 +282,25 @@ def backend_texts(rel: str, keys: tuple[str, ...]) -> tuple[list[tuple[str, obje
     return [(text, text, f"{name}:{line}") for line, _, text in hits], problems
 
 
+def backend_calls(rel: str) -> tuple[list[tuple[str, object, str]], list[str]]:
+    """The first argument of every BACKEND_CALLS call in a backend file, in source order."""
+    name = os.path.basename(rel)
+    with open(os.path.join(REPO, rel), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    hits, problems = [], []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and node.args
+                and getattr(node.func, "id", getattr(node.func, "attr", "")) in BACKEND_CALLS):
+            continue
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            hits.append((node.lineno, node.col_offset, first.value))
+        elif not isinstance(first, ast.Name):                   # a name = the class itself passing its text on
+            problems.append(f"{name}:{node.lineno}: the text is not a plain string - the page cannot translate it")
+    hits.sort()
+    return [(text, text, f"{name}:{line}") for line, _, text in hits], problems
+
+
 # ------------------------------------------------------------------ checks
 
 def tag_signature(text: str) -> list[str]:
@@ -370,6 +395,13 @@ def collect() -> tuple[dict, list[str]]:
         found, probs = backend_texts(rel, keys)
         texts += found
         problems += probs
+    for part in BACKEND_CALL_DIRS:
+        for folder, dirs, names in os.walk(os.path.join(REPO, "backend", part)):
+            dirs.sort()
+            for name in sorted(n for n in names if n.endswith(".py")):
+                found, probs = backend_calls(os.path.relpath(os.path.join(folder, name), REPO))
+                texts += found
+                problems += probs
     strings: dict = {}
     for key, value, where in texts:
         if key in strings and strings[key] != value:
@@ -379,6 +411,10 @@ def collect() -> tuple[dict, list[str]]:
 
 
 def main() -> int:
+    # A Polish Windows console is cp1250: printing a text with "→" crashed the report half-way (UnicodeEncodeError).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="change nothing; exit 1 when something is out of date")
     ap.add_argument("--file", action="append", default=[], help="also check this language file")

@@ -23,12 +23,17 @@ device='gpu' in the source (and a machine without a GPU crashed on import). Now:
                    (portable, included by "Export all data").
 
 apply_env() MUST run before `import paddle` / `import paddleocr`; services/ocr_pipeline.py calls it first.
+
+backend/.env (python-dotenv, main.py) is no longer needed for the OCR: what it held (FLAGS_use_mkldnn / _onednn = 0,
+PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK) is set here as a default. A variable that is already set - from .env or the
+shell - still wins (setdefault); FLAGS_enable_pir_api stays a per-machine choice (ocr_env_flags or .env).
 """
 
 import os
 from importlib import metadata
 
 from core.config import get_setting, APP_ROOT_DIR
+from utils.ui_text import UiText
 
 # Filled by resolve_runtime(); shown by GET /system/health and in the startup log.
 RUNTIME: dict = {"requested": None, "device": None, "reason": "", "mkldnn": False, "threads": 0, "det_model": None}
@@ -85,6 +90,14 @@ def apply_env() -> None:
 
     mkldnn = bool(get_setting("ocr_mkldnn", False))
     os.environ.setdefault("FLAGS_use_mkldnn", "1" if mkldnn else "0")
+    os.environ.setdefault("FLAGS_use_onednn", "1" if mkldnn else "0")    # the same switch under its newer Paddle name
+
+    # PaddleX pings every model hoster (Hugging Face, BOS, ...) when the OCR loads: seconds of waiting, longer offline.
+    # The models are downloaded beforehand (services/model_setup.py) and read from the local cache, so the check only
+    # costs time. These defaults used to live in the developer's backend/.env only (the exe never had them). The value
+    # is "True" on purpose: PaddleX 3.0 reads this variable as a plain string, so even the .env's "False" switched the
+    # check OFF (any non-empty text counts) - "True" means off both there and in versions that parse it properly.
+    os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
     threads = int(get_setting("ocr_cpu_threads", 0) or 0)
     if threads > 0:
@@ -116,13 +129,13 @@ def resolve_runtime() -> dict:
         requested = "auto"
 
     if requested == "cpu":
-        device, reason = "cpu", "forced by ocr_device=cpu"
+        device, reason = "cpu", UiText("CPU chosen in the settings")
     elif _cuda_available():
-        device, reason = "gpu", "CUDA available" if requested == "auto" else "ocr_device=gpu"
+        device, reason = "gpu", UiText("CUDA available") if requested == "auto" else UiText("GPU chosen in the settings")
     elif requested == "gpu":
-        device, reason = "cpu", "ocr_device=gpu but this machine / Paddle build has no CUDA - using CPU"
+        device, reason = "cpu", UiText("GPU chosen in the settings, but this computer / Paddle build has no CUDA")
     else:
-        device, reason = "cpu", "no CUDA available"
+        device, reason = "cpu", UiText("no CUDA available")
 
     threads = int(get_setting("ocr_cpu_threads", 0) or 0)
     det = (get_setting("ocr_det_model", "auto") or "auto").lower()

@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from services import font_service
+from utils.paths import is_inside
 
 router = APIRouter(prefix="/fonts", tags=["Fonts"])
 
@@ -49,10 +50,13 @@ def upload_font(payload: dict):
 
 @router.get("/user/{file_name:path}/data")
 def font_data(file_name: str):
-    """The font file itself - Settings shows a sample line in each of the user's fonts (browser FontFace)."""
-    folder = os.path.normpath(font_service.FONTS_DIR)
-    target = os.path.normpath(os.path.join(folder, file_name))
-    if not target.startswith(folder + os.sep) or not os.path.isfile(target):
+    """
+    The font file itself - Settings shows a sample line in each of the user's fonts (browser FontFace). Font files
+    only: anything else in that folder (a backup zip exported into it, with the API keys ...) is never served.
+    """
+    target = os.path.join(font_service.FONTS_DIR, file_name)
+    if (not is_inside(target, font_service.FONTS_DIR, real=True) or not target.lower().endswith(font_service.FONT_EXTS)
+            or not os.path.isfile(target)):
         raise HTTPException(status_code=404, detail="Font file not found")
     return FileResponse(target, media_type="font/ttf" if target.lower().endswith(".ttf") else "application/octet-stream")
 

@@ -47,7 +47,7 @@ function defaultLayers() {
     return Object.fromEntries(LAYERS.map((l) => [l.id, true]));
 }
 
-export function ocrDebugAvailable() {
+function ocrDebugAvailable() {
     return localStorage.getItem(SETTING_KEY) === "1";
 }
 

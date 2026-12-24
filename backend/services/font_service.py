@@ -26,6 +26,7 @@ import sys
 from PIL import Image, ImageChops, ImageFont
 
 from core.config import APP_ROOT_DIR
+from utils.paths import is_inside
 
 FONTS_DIR = os.path.join(APP_ROOT_DIR, "fonts")
 """@private user font folder (under the user's app data)"""
@@ -210,7 +211,9 @@ def user_fonts() -> list[dict]:
 
 def delete_user_font(file_name: str) -> None:
     target = os.path.normpath(os.path.join(FONTS_DIR, file_name))
-    if not target.startswith(os.path.normpath(FONTS_DIR) + os.sep) or not os.path.isfile(target):
+    # utils/paths.is_inside like every other "inside this folder?" check: case-insensitive, and real=True follows a
+    # junction / link out of the folder (the old startswith compared the spelling only)
+    if not is_inside(target, FONTS_DIR, real=True) or not os.path.isfile(target):
         raise ValueError("Font file not found in the user font folder.")
     os.remove(target)
     list_families(refresh=True)

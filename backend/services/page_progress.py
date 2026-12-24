@@ -131,6 +131,26 @@ def page_progress(page, chapter, project, export_log: dict) -> dict:
     return info
 
 
+def project_last_activity(project) -> float | None:
+    """
+    The last activity of project_progress (mtime of the newest page JSON: last OCR / edit / Lettering change; None
+    before the first page is read) WITHOUT reading the pages - one stat per processed page. For the order of the
+    sidebar (GET /projects, js/nav.js), which is drawn on every page of the app.
+    """
+    last = None
+    for chapter in project.chapters:
+        for page in chapter.pages:
+            if page.status != "processed":
+                continue
+            try:
+                mtime = os.path.getmtime(page_paths(page)["json"])
+            except OSError:
+                continue
+            if last is None or mtime > last:
+                last = mtime
+    return last
+
+
 def project_progress(project) -> dict:
     """
     Stage counts of the project's pages (excluded ones left out) + the last activity:

@@ -9,7 +9,7 @@ import { api } from "./api.js";
 import { state, showToast, escapeHtml } from "./editor-shared.js";
 
 import { notify } from "./dialogs.js";
-import { _, _n, _h } from "./lang.js";
+import { _, _n, _h, trDetail } from "./lang.js";
 
 export async function openImportDialog(onImported) {
     const data = await api.projects.selectFolder();
@@ -169,10 +169,12 @@ function showImportDialog(preview, sourcePath, orderMode = "auto", onImported = 
                 chapters, allow_duplicates: allowDup.checked, order_mode: orderMode,
             });
             dlg.close();
-            showToast(result.message, 3000);
+            showToast(`${_n(result.chapters_added, "Added {n} chapter", "Added {n} chapters")} (${_n(result.pages_added, "{n} page", "{n} pages")})`, 3000);
             await onImported();
         } catch (e) {
-            error.textContent = e.message; // 409 lists every conflict - fix labels / selection and retry
+            // 409 lists every conflict - fix labels / selection and retry
+            error.textContent = e.info?.errors
+                ? `${_("Nothing was imported:")}\n- ${e.info.errors.map((x) => trDetail(x)).join("\n- ")}` : e.message;
             error.classList.remove("hidden");
             refresh();
         }

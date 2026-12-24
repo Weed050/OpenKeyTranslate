@@ -10,7 +10,7 @@
  */
 
 import { api, backendDownHint } from "./api.js";
-import { renderSidebar } from "./nav.js";
+import { renderSidebar, lastWorkedOn } from "./nav.js";
 import { countGroups, doneScore, exportedDraftNote, stageBarHtml, stageLegendHtml } from "./stages.js";
 import { notify } from "./dialogs.js";
 import { renameProject, setArchived, deleteProject, PROJECTS_CHANGED } from "./project-menu.js";
@@ -22,7 +22,8 @@ const SORT_KEY = "okt-project-sort";          // {"field", "dir"} (older version
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
 /** Sort fields: ascending comparator + the natural direction picked when the field changes. */
 const SORT_FIELDS = {
-    updated: { dir: "desc", cmp: (a, b) => (a.progress?.last_activity || 0) - (b.progress?.last_activity || 0) },
+    // a project with no page read yet counts from its creation (it used to sink below every older project)
+    updated: { dir: "desc", cmp: (a, b) => lastWorkedOn(a) - lastWorkedOn(b) },
     name: { dir: "asc", cmp: byName },
     progress: { dir: "desc", cmp: (a, b) => a.score - b.score },
     created: { dir: "desc", cmp: (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0) },
@@ -283,7 +284,11 @@ document.getElementById("importBtn").addEventListener("click", async () => {
 
     try {
         const result = await api.projects.import(selectedPath, projectName);
-        statusMsg.textContent = result.message;
+        // the page's own words (result.message is the backend's English); the name differs when the folder name
+        // had to be changed (characters Windows does not allow, a name already taken)
+        statusMsg.textContent = result.name && result.name !== projectName.trim()
+            ? _("Project created - its folder is called \"{name}\". Open it in the list above.", { name: result.name })
+            : _("Project created - open it in the list above.");
         document.getElementById("projectName").value = "";
         selectedPath = "";
         nameSuggestions = [];

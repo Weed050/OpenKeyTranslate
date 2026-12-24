@@ -1,6 +1,10 @@
 OpenKeyTranslate for Windows (CPU build)
 ========================================
 
+**INSTRUKCJA KROK PO KROKU, Z OBRAZKAMI: plik "INSTRUKCJA (zacznij tutaj).pdf" w folderze programu (w zipie).**
+**STEP-BY-STEP GUIDE WITH PICTURES (in Polish): "INSTRUKCJA (zacznij tutaj).pdf" in the program folder (in the zip).**
+Ten plik (README.txt) to tylko krótkie notatki techniczne po angielsku - do pracy z programem wystarczy instrukcja PDF.
+
 A Human-in-the-Loop manga / webtoon translator (English -> Polish). Source code, documentation and the build recipe:
 https://github.com/Weed050/OpenKeyTranslate
 
@@ -55,9 +59,16 @@ Privacy and your data
 Page images never leave your computer: OCR, cleaning and lettering run locally. Only the extracted text goes to the
 translation service whose key you entered. Your projects, settings (with your keys), database and logs are in
 %APPDATA%\OpenKeyTranslate - not in this folder, so a new version can replace this folder without losing anything.
+The API keys are saved encrypted for your Windows account: a copied settings.json does not work on another computer
+or account. To move them, tick "Include API keys and .env" in Settings > Backup (they are sealed with a password you
+choose, and the import asks for it), or paste the keys again on the new computer.
 
-Uninstall: delete this folder. Settings > Storage & uninstall lists every other folder the app uses (data, model
-caches, the app window's data in %LOCALAPPDATA%\OpenKeyTranslate) with its size.
+Uninstall: Settings > Storage & uninstall > Start the uninstall, then close the app - or close the app and
+double-click "Uninstall OpenKeyTranslate.bat" in this folder. A window lists everything
+the app keeps on this computer (data, settings with your keys, model caches, the app window's data, the desktop
+shortcut, this folder) with sizes. Your projects and the database are listed but not marked. What stays marked is moved
+to the Recycle Bin after you confirm (Restore there brings it back); this folder goes last, after that window closes.
+Settings > Storage & uninstall shows the same list.
 
 License: Apache License 2.0 (LICENSE). The bundled libraries keep their own licenses (in _internal, next to each
 package's metadata).

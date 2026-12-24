@@ -1,5 +1,5 @@
 
-# marker.py
+# backend/utils/marker.py
 
 """
 Provides robust utilities for injecting, tracking, and recovering OCR alignment markers.
@@ -203,19 +203,6 @@ def remove_marker(items: list, slice_id: int) -> list:
     ]
 
 
-def order_box(box: list) -> list:
-    """
-    Reorder a quadrilateral box to canonical [top-left, top-right, bottom-right, bottom-left].
-
-    :param box: List of four [x, y] points in any order.
-    :return: Reordered list of four [x, y] points.
-    """
-    box = sorted(box, key=lambda p: (p[1], p[0]))
-    top = sorted(box[:2], key=lambda p: p[0])
-    bottom = sorted(box[2:], key=lambda p: p[0])
-    return [top[0], top[1], bottom[1], bottom[0]]
-
-
 def detect_rotation(marker_item: dict, marker_pos: tuple, slice_shape, content_width: int = None) -> int:
     """
     Infer slice rotation from where OCR found the marker vs where it was originally injected.
@@ -299,25 +286,6 @@ def correct_boxes_by_angle(items: list, angle: int, slice_shape) -> list:
                 new_box.append([w - y, x])
         item["box"] = new_box
     return items
-
-
-def slice_has_meaningful_text(slice_items: list, slice_id: int, threshold: float) -> bool:
-    """
-    Check whether a slice contains at least one high-confidence OCR result.
-
-    Excludes the marker item from the check to avoid false positives.
-
-    :param slice_items: OCR result items for the current slice.
-    :param slice_id: Index of the current slice (used to identify marker).
-    :param threshold: Minimum score to consider text meaningful.
-    :return: True if at least one non-marker item meets the threshold.
-    """
-    pattern = _marker_pattern(slice_id)
-    return any(
-        item["score"] >= threshold
-        for item in slice_items
-        if not pattern.search(_normalize_ocr_text(item["text"]))
-    )
 
 
 def boxes_overlap(box1, box2):

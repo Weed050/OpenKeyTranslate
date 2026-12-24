@@ -29,12 +29,16 @@ router = APIRouter(
     tags=["Projects"]
 )
 
+# plain def (threadpool): one stat per processed page for last_activity - not on the event loop
 @router.get("/", response_model=List[ProjectSchema])
-async def get_projects(db: Session = Depends(get_db)):
-    """Retrieve a list of all projects currently in the database."""
-
-    projects = db.query(Project).all()
-    return projects
+def get_projects(db: Session = Depends(get_db)):
+    """
+    Every project in the database, each with last_activity (its newest page change, None before the first page is
+    read) - the sidebar orders by it (Settings > Appearance; js/nav.js).
+    """
+    from services.page_progress import project_last_activity
+    return [ProjectSchema.model_validate(p).model_copy(update={"last_activity": project_last_activity(p)})
+            for p in db.query(Project).all()]
 
 @router.get("/{project_id}/progress")
 def project_progress(project_id: int, db: Session = Depends(get_db)):
@@ -252,8 +256,9 @@ async def select_folder(db: Session = Depends(get_db)):
                    for s in suggest_project_names(folder_path, is_chapter)]
     return {"path": folder_path, "chapters": len(chapters), "is_chapter": is_chapter, "suggestions": suggestions}
 
+# plain def (not async): copying a whole series takes seconds to minutes - in a worker thread the other requests go on
 @router.post("/import")
-async def import_folder(data: dict, db: Session = Depends(get_db)):
+def import_folder(data: dict, db: Session = Depends(get_db)):
     """
     Import a folder from the local filesystem to create a new project.
 
@@ -305,8 +310,9 @@ async def import_folder(data: dict, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# plain def (not async): deleting the folder of a big project takes seconds - in a worker thread, not on the server loop
 @router.delete("/{project_id}")
-async def delete_project(project_id: int, db: Session = Depends(get_db)):
+def delete_project(project_id: int, db: Session = Depends(get_db)):
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -345,7 +351,7 @@ def export_pages(project_id: int, payload: dict, db: Session = Depends(get_db)):
                               bool(payload.get("include_untranslated", False)), content, fmt, quality, bool(payload.get("zip", False)),
                               bool(payload.get("only_reviewed", False)))
     except bs.BackupError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=e.detail())
     return {"job_id": job_id}
 
 
@@ -370,16 +376,19 @@ def rescan_project(project_id: int, db: Session = Depends(get_db)):
     files, wrong statuses, new/removed chapter folders) and return exactly what changed or looks wrong.
     """
     from services.reconcile import reconcile_chapters
+    from utils.ui_text import details
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     report = reconcile_chapters(db, project_id)
     changed = sum(len(report[k]) for k in ("added", "removed", "fixed"))
-    return {"message": f"Rescan done: {changed} change(s), {len(report['warnings'])} warning(s).", **report}
+    return {"message": f"Rescan done: {changed} change(s), {len(report['warnings'])} warning(s).", **report,
+            "changed": changed, "details": {k: details(lines) for k, lines in report.items()}}
 
 
+# plain def (not async): the same as delete_project
 @router.delete("/chapters/{chapter_id}")
-async def delete_chapter(chapter_id: int, db: Session = Depends(get_db)):
+def delete_chapter(chapter_id: int, db: Session = Depends(get_db)):
     """Delete one chapter: DB rows + its raw/ and processed/ folders. (Bulk variant: routers/chapters.py.)"""
     chapter = db.query(Chapter).filter(Chapter.id == chapter_id).first()
     if not chapter:

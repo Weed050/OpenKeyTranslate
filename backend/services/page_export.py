@@ -4,8 +4,8 @@
 """
 Shared page-export helper.
 
-Extracted out of test_main.py so both the manual CLI entrypoint
-(test_main.py) and the "process this page" API endpoint
+Extracted out of the old test_main.py so both the terminal OCR tool
+(scripts/ocr_cli.py) and the "process this page" API endpoint
 (routers/pages.py) write the exact same JSON shape - the frontend editor
 and the correction-memory system both depend on this format, so there must
 be exactly one place that defines it.
@@ -41,7 +41,7 @@ def page_json_lock(json_path: str) -> threading.RLock:
         return lock
 
 
-def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_translation: bool = False,
+def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_translation: bool | list = False,
                   detect_rotation: bool | None = None, cleanups: list | None = None,
                   bubble_order: str | None = None, manual_ops: list | None = None, trim: dict | None = None) -> str:
     """
@@ -123,7 +123,10 @@ def save_ocr_json(out_dir: str, file_base_name: str, ocr_result: dict, pending_t
         ],
     }
     if pending_translation:
-        payload["pending_translation"] = True   # prefetched: the editor translates when the page is opened
+        # prefetched / translation left to the editor: it translates when the page is opened. A list = only those
+        # bubble ids (a Re-OCR's new / changed bubbles, since 04.12.2026); True = every bubble (older pages)
+        payload["pending_translation"] = (list(pending_translation) if isinstance(pending_translation, (list, tuple))
+                                          else True)
     if detect_rotation is not None:
         payload["detect_rotation"] = bool(detect_rotation)   # the page's own choice (Re-OCR dialog), see ocr_pipeline.PageOCR
     if cleanups:
@@ -161,31 +164,6 @@ def bubble_reviewed(b: dict) -> bool:
     if not text:
         return False
     return text != (b.get("ai_translation") or "").strip() or b.get("confirmed_translation") == b.get("translation")
-
-
-_REVIEW_CACHE: dict[str, tuple[float, bool]] = {}
-
-
-def page_reviewed(json_path: str) -> bool:
-    """
-    Every bubble to translate on the page has been reviewed by the user (same rule as the editor's list markers and the
-    Lettering switch). A page without such bubbles (no text, only skipped numbers) counts as reviewed - nothing to check.
-    Cached by file mtime: the project list asks for hundreds of pages.
-    """
-    try:
-        mtime = os.path.getmtime(json_path)
-    except OSError:
-        return False
-    hit = _REVIEW_CACHE.get(json_path)
-    if hit and hit[0] == mtime:
-        return hit[1]
-    try:
-        data = load_page_json(json_path)
-        done = all(bubble_reviewed(b) for b in data.get("bubbles", []) if not b.get("skip"))
-    except Exception:
-        done = False
-    _REVIEW_CACHE[json_path] = (mtime, done)
-    return done
 
 
 _STAGE_CACHE: dict[str, tuple[float, dict]] = {}

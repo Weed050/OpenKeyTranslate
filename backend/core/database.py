@@ -1,18 +1,18 @@
 
 # backend/core/database.py
 
+"""
+Database configuration and session management module.
+
+Sets up the SQLAlchemy engine, configures the session factory,
+and provides a dependency for database session lifecycles.
+"""
+
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
 from models.models import Base
 from core.config import DATABASE_PATH
-
-"""
-Database configuration and session management module.
-
-Sets up the SQLAlchemy engine, configures the session factory, 
-and provides a dependency for database session lifecycles.
-"""
 
 # URL.create() builds a correct sqlite URL for any absolute path. The old f"sqlite:///./{path}" only worked on
 # Windows by accident (ntpath.normpath drops the "./"); on Linux/macOS it became a RELATIVE path under the current

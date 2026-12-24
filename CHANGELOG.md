@@ -2,6 +2,198 @@
 
 All notable changes to OpenKeyTranslate. Versions follow `APP_VERSION` in `backend/core/config.py`.
 
+## [0.8.1] - 2026-12-24
+
+Lettering rebuilt (a panel that stays still, several texts at once, line up, magnet, undo), a text edited right on the
+page, and exports / imports of all data that can be paused or cancelled.
+
+### Added
+- **Double-click a text on the page to edit it right there**, in Translate and in Lettering. Ctrl+Enter or a click
+  beside it saves, Esc leaves it as it was. It is the same translation as in the side panel, so the change is a
+  correction like any other.
+- **Pause, resume and cancel for the export / import of all data** (Settings > Backup). The buttons show under the
+  progress bar, and Settings opened again still follows a running one. A cancelled export writes no zip and leaves
+  an older one of that name as it was; a cancelled import changes nothing. Only the last moment of an import, when
+  the data is put in place, cannot be stopped. A paused one ends when the program is closed.
+- **Several texts at once in Lettering**: Shift+click them on the page or in the list, draw a rectangle around them,
+  or press Ctrl+A. Size, font, colour, outline, alignment, rotation and opacity then change for all of them, and
+  dragging one moves them all.
+- **Line up, Equal gaps, Middle of the page** for the selected texts (a table of contents, credits). The texts go to
+  the one selected first, which stays where it is, or to the one that sticks out the most - your choice is remembered.
+  Text size and line breaks stay as they are.
+- **Magnet**: a dragged text catches on the edges and the middle of the other texts and on the middle of the page, and
+  a line shows what it caught on. A button switches it off for good, holding Ctrl for a moment.
+- **Undo in Lettering** (Ctrl+Z, or the button in the panel), also for a change of several texts or of the whole page.
+- **Auto** next to a setting of Lettering brings back only that one (size, colour, rotation, ...).
+- **What was hard and what suits what**: `docs/LESSONS_LEARNED.md` in the repository collects the problems met while
+  building the app (PaddleOCR, erasing text, translation models, the exe), their causes and what helped. The Polish
+  README is written anew.
+
+### Changed
+- **The page can be moved past its edge** (drag with the middle mouse button), so a bubble in a corner can stand in the
+  middle of the view. The mouse wheel stops at the edge of the page first.
+- **Messages no longer cover an open menu.** In the editor they show at the bottom of the page view, and move away from
+  menus, windows and the panel's buttons. A hint about what to draw or click on the page goes at the first click there.
+- **Dragging a text in Lettering follows the cursor.** The page used to be drawn again for every step. Now only the
+  text moves and it is saved when you let go; Esc puts it back. Resizing, turning and opacity show at once too.
+- **The Lettering panel stays still.** Its rows no longer jump when the size, the text or a message changes, at any
+  width of the panel. Align and Vertical are icons in one row, with their names in the tooltips.
+- While an export or import runs or is paused, the data folder cannot be moved and what an import unpacks cannot be
+  deleted in Storage.
+- An import looks once more right before it replaces the data whether pages are being processed, or projects were
+  added meanwhile.
+- The progress of an export / import moves inside a large file too.
+
+### Fixed
+- **Messages that stayed English in another interface language**: results and errors of an export / import, a
+  chapter import and Rescan folders, notices about the OCR and memory models, key tests, the data folder, storage, and
+  the refusals of the editor (an area too small, no text found, ...).
+- **Merging bubbles no longer doubles words.** A line that two of them had read (one was read again over its
+  neighbour) went into the merged text twice.
+- **A page with nothing to translate** no longer offers *Translate now* or reports a failed translation.
+- An export or import that runs out of disk space says so.
+- **Editor**: the *Fit to bubble* label no longer sticks out of its button, and *Edit* is no longer cut in a narrow
+  panel.
+- **The page no longer changes its size by itself**: *Original* / *Preview text* keep the zoom, and a page opened in
+  Lettering no longer shows larger at first and then shrinks. *Fit height* goes by the size the window has at that
+  moment.
+
+## [0.8.0] - 2026-12-17
+
+A security review (API keys, the app's local server) and a round of editor and Settings fixes. The source code now
+has automatic tests.
+
+### Changed
+- **API keys are saved encrypted for your Windows account** (Windows DPAPI). A copy of settings.json (a .bak, a
+  synced folder, a file sent along with a question) no longer holds a usable key. A key saved on another computer or
+  Windows account is never sent: its row says *cannot be read on this Windows account - paste it again*. Keys of an
+  older version are encrypted at the first start, the copies next to settings.json too.
+- **A backup holds the API keys and .env only sealed with a password** you choose. It is typed twice at export and
+  asked at import, and a wrong password changes nothing. Without *Include API keys and .env* the zip has no keys and
+  the import keeps this computer's own. Older backups with plain keys still import.
+- **The app's server answers only the app's own pages.** Before, any website open in a browser could send it requests
+  (reset the settings, start a retranslation, open a folder dialog on the screen), and a DNS rebinding trick could
+  even read its answers. The user-font address serves font files only.
+- **Translate bubble on several bubbles in a row**: each waits for its turn instead of the second being refused (the
+  server translates one request of a page at a time).
+- **Language files (Settings > Appearance)**: *Add N new texts to the file* shows only when the file has no line for
+  some texts. It used to show for texts not translated yet and then found nothing missing. A chosen language whose
+  file was deleted falls back to English instead of *no such file any more*. Edits of a file show after F5.
+- **Moving to another computer - what to check** in Settings > Backup (it was about a PC and a laptop only).
+- **backend/.env is no longer needed**: the OCR's settings are defaults in the code, and the file only overrides
+  them. The exe also no longer checks the model servers every time the OCR loads. The source version skipped that
+  check only by accident: PaddleX read the "False" in .env as a yes.
+- **The app stays responsive** while a project is imported or a project / chapter deleted, and while the health check
+  waits for a slow DNS. They used to stop every other request until they finished.
+
+### Added
+- **Back** - the first button of the editor's page toolbar. It saves the open bubble and opens the page list with
+  this page's chapter unfolded.
+- **An emptied original becomes a translator's note or Polish text.** Saving an empty original asks which. The
+  bubble is then drawn as typed, never translated or put into the correction memory, and Re-OCR keeps it. *Use raw
+  OCR* makes it a bubble with an original again.
+- **Order of the projects in the sidebar** (Settings > Appearance): last worked on first (the default), by name,
+  newest or oldest first. The sidebar used to list the projects in the order they were added, so the project you
+  work on could be the last of a long list.
+- **The next page in the background can be switched off** (Settings > Editor). When a page opens, the next page is
+  read and cleaned in the background (not translated - that waits until you open it); off = nothing runs until you
+  open it. Lighter for a slow laptop, and Re-OCR on the open page no longer waits for the page in the background.
+- **Delete file** for an interface language file (Settings > Appearance; to the Recycle Bin).
+- **Start the uninstall** in Settings > Storage & uninstall: the uninstall window opens, waits until the app is
+  closed and then shows its usual list. Nothing moves before that list is confirmed.
+- **OCR from the terminal**: `backend/scripts/ocr_cli.py` reads an image, a page or a chapter (`--page`,
+  `--chapter`). It only reads the database and writes into its own folder. The old `test_main.py` wrote into the
+  project's folder (a page's corrections lost) and logged translations into the study tables.
+- **Automatic tests** of the source code (`tests/`, ~30 s): rules of the code, security, the API, backups and
+  properties of the text and layout functions. They run on temporary data and never touch the user's files.
+
+### Fixed
+- **A backup that was unpacked, changed and zipped again imports**:
+  - Polish letters in folder names are read right after Windows *Send to > Compressed folder* or 7-Zip
+    ("Rozdział" became "Rozdzia│" and the folders no longer matched the database);
+  - a zipped folder instead of its files gets a message saying how to zip it;
+  - files saved by Notepad (with a BOM) are read;
+  - a broken settings.json or a file that is not a database is refused BEFORE the current data is moved aside.
+- **The Study results page** no longer stretches the window: hidden screen-reader texts caused a second scrollbar,
+  an empty area and a sidebar that moved up.
+- **The backup password fields**: a browser no longer offers to generate and remember a password, which is needed
+  on the other computer.
+- **Quotes in texts** (a glossary suggestion, a memory entry) no longer cut the text in an edit field.
+- **Long project / chapter names** no longer end in a dot or a space. Windows drops it from the folder name, so the
+  name no longer matched the folder.
+- **Two imports in the same second** each keep the previous data in their own folder. The second used to overwrite
+  the first's copy of the database.
+- **A new project on the Projects page** (Sort: Last worked on) no longer sinks below every older one before its
+  first page is read: it counts from its creation.
+- **The exe's `--smoke-test`** no longer crashes after all its checks passed.
+- Code that nothing used is removed (three OCR settings with no effect among it).
+
+## [0.7.3] - 2026-12-04
+
+Polish after a tester's first run.
+
+### Changed
+- **No direct link to Google AI Studio any more.** For a Gemini key the app now says: type *Google AI Studio API
+  key* into a search engine, sign in, *Get API key* - the link sent people whose Google account is not confirmed as
+  an adult's (a school / work account, or no age set) to a page about the age requirement, and they did not know why.
+  Settings (quick start + a note about that page), Getting started, the start guide PDF and the "key rejected"
+  message say so.
+- **The first start asks the language** (Polski / English, the system's language first) before anything else; it
+  can be changed later in Settings > Appearance.
+- **Run OCR + translation explains its steps** (what reading, erasing and saving do; only the text goes to the AI
+  service), and the page opens as soon as it is read and cleaned: **the translation runs after that, with the page
+  usable** - the clean tools are no longer blocked while it waits. Re-OCR does the same; drafts it carried over are
+  not translated again.
+- **A failed or stopped translation is not started again by itself.** Back + Forward after an overloaded server or a
+  Stop used to send the same request again; the page now says when the last try failed and why, with *Translate
+  now*.
+- **The corner notice of the model download / loading can be made small** (the – button): a small pill with the
+  percentage stays for the session, a click opens it again. It no longer covers the sidebar.
+- **Getting started can be found again**: a *Getting started 4/6* link in the sidebar of every page while the guide
+  is on, and a *← Back to Getting started* bar on the page a step's button opened - on the key step it notices when
+  a key works and says the next step.
+- **Undo clean list: pointing at an entry brings its area into view** (the view glides there and back when the
+  pointer leaves the list); before, an area off screen was outlined where nobody could see it.
+- **Bubble list: the arrow keys keep the selected bubble in view**, with the next one visible below it.
+- Export (a page in the editor, pages from the page list): the message says the folder, with *Copy path* and *Show
+  file* / *Open folder*.
+- **The start guide is a step-by-step guide with pictures** (20 pages, Polish): first start, a key (a made-up one in
+  the pictures), a project, the first page from OCR to export, the AI clean add-on (install, what Redraw (AI) does,
+  remove), keyboard shortcuts, uninstall. The pictures are the real app on a made-up comic page
+  (`packaging/guide/make_screens.py`). In the zip it is called **"INSTRUKCJA (zacznij tutaj).pdf"**, and README.txt
+  starts by pointing to it - testers read README.txt (short English notes) instead of the guide.
+- **The window's title bar follows the app's theme** (dark app = dark title bar, also on a light Windows; on
+  Windows 11 in the page's own colours). The last theme is remembered, so the bar is right from the start.
+- **History in Polish** (and any interface language): filters, columns, the summary, the Research view.
+- The notices at the top of the pages (no usable key, server not reachable, WebView2 missing / not starting) are in
+  the interface language. On a fresh install "No usable translation key" no longer comes twice (once more as an
+  empty key row).
+- The progress card of a page run says all its steps in the interface language (two were still English).
+
+### Added
+- **Uninstall OpenKeyTranslate.bat** in the program folder (from the source code: `python launcher.py
+  --uninstall`): lists everything the app keeps on the computer with sizes - projects and the database listed but not
+  marked - and moves what stays marked to the **Recycle Bin** (Restore there brings it back), the program folder last.
+  Settings > Storage & uninstall says the same.
+- **Bring back the previous translations** after *Retranslate page* (in its message, and later in More ▾): a
+  retranslation clicked by mistake can be taken back; bubbles changed since keep the change. Until Re-OCR of the page
+  or a restart of the app.
+- **Polygon clean areas show their keys** in a bar at the bottom of the page: corners so far, Enter / double-click /
+  first corner closes, Backspace takes a corner back, Esc cancels.
+- **A one-time keyboard tip in the editor** (arrows = previous / next bubble, Ctrl+arrows = page, …) with a link to
+  Settings > Keyboard shortcuts.
+- Settings: an **"Advanced"** note on Correction memory, OCR engine and OCR: bubble handling - the defaults suit most
+  comics.
+
+### Fixed
+- **A clean area that changes nothing is not added to Undo clean** (Erase text over letters erased already, Fill
+  with background on a plain colour); the message says so. Erase text where no text is found says what to use
+  instead.
+- Settings > keys: the "Not usable yet" line under a key disappears as soon as the key is pasted (it stayed until the
+  page was opened again), and it says "no API key" (in Polish it said "no keyboard key" - the same English text as in
+  the shortcut list).
+- New project: the message after *Create project* is in the interface language.
+
 ## [0.7.2] - 2026-11-29
 
 ### Changed

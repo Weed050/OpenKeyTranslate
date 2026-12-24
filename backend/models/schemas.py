@@ -12,13 +12,6 @@ from pydantic import BaseModel
 from typing import List, Optional
 from datetime import datetime
 
-class OcrText(BaseModel):
-    """Schema representing a single block of text extracted via OCR."""
-
-    text:str
-    confidence: float
-    box: List[List[float]] # Coordinates representing the bounding box polygon
-
 class ProjectSchema(BaseModel):
     """Schema for serialization and representation of Project entity data."""
 
@@ -27,17 +20,12 @@ class ProjectSchema(BaseModel):
     workspace_path: str
     created_at: datetime
     status: str = "active"
+    # GET /projects only: mtime of the newest page JSON (services/page_progress.project_last_activity), None before
+    # the first page is read - the "last worked on" order of the sidebar
+    last_activity: Optional[float] = None
 
     class Config:
         from_attributes = True
-
-class UploadResponse(BaseModel):
-    """Standardized API response structure for file upload and processing endpoints."""
-
-    message: str
-    id: Optional[int] = None
-    filename: Optional[str] = ""
-    extracted_texts: List[OcrText] = []
 
 class SettingsSchema(BaseModel):
     """Schema for validating configuration payloads and migration flags."""

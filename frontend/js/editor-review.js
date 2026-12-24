@@ -24,7 +24,7 @@ import { _, _n, _h, escHtml } from "./lang.js";
 const MODE_KEY = "okt-review-mode";
 const UNDO_KEY = "okt-review-undo";        // sessionStorage: what "Next page" accepted on the page before
 
-export const REVIEW_MODES = {
+const REVIEW_MODES = {
     bubble: { label: _("Next page: just go"), tip: _("Next page accepts nothing - every bubble is reviewed on its own (Save, or moving on from it)") },
     text: { label: _("Next page: accept text"), tip: _("Next page first accepts every bubble that is not reviewed yet (their AI text stays as it is), then goes on") },
     all: { label: _("Next page: accept text + layout"), tip: _("Next page accepts every unreviewed bubble AND marks the bubbles / lettering of the page as checked, then goes on") },

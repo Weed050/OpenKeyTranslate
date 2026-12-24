@@ -103,7 +103,9 @@ jobs:
         run: |
           Copy-Item packaging/RELEASE_NOTES.md dist/OpenKeyTranslate/README.txt
           Copy-Item "packaging/Create desktop shortcut.bat" dist/OpenKeyTranslate/
-          Copy-Item packaging/guide/OpenKeyTranslate_instrukcja.pdf dist/OpenKeyTranslate/
+          Copy-Item "packaging/Uninstall OpenKeyTranslate.bat" dist/OpenKeyTranslate/
+          # a name that says "start here": testers read README.txt instead of the guide (04.12.2026)
+          Copy-Item packaging/guide/OpenKeyTranslate_instrukcja.pdf "dist/OpenKeyTranslate/INSTRUKCJA (zacznij tutaj).pdf"
           7z a -tzip -mx=7 $env:ZIP ./dist/OpenKeyTranslate
           $hash = (Get-FileHash $env:ZIP -Algorithm SHA256).Hash.ToLower()
           "$hash  $env:ZIP" | Out-File SHA256SUMS.txt -Encoding ascii

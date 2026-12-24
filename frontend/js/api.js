@@ -5,12 +5,12 @@
  * endpoint path ever changes, this is the one file to edit.
  */
 
-import { _, _h } from "./lang.js";
+import { _, _h, tr, trDetail } from "./lang.js";
 
 // Pages served by the backend itself (/app/... - the packaged app, or http://127.0.0.1:8000/app/ from the source) call
 // the API on their own origin, whatever port the launcher picked. Opened from another local server (VS Code Live
 // Server :5500): the backend's usual address.
-export const SERVED_BY_APP = location.protocol.startsWith("http") && location.pathname.startsWith("/app/");
+const SERVED_BY_APP = location.protocol.startsWith("http") && location.pathname.startsWith("/app/");
 export const API_BASE = SERVED_BY_APP ? location.origin : "http://127.0.0.1:8000";
 
 /**
@@ -49,6 +49,71 @@ const KNOWN_DETAILS = {
     "A page of this project is being processed or translated - wait for it to finish, then rename.":
         _("A page of this project is being processed or translated - wait until it ends, then rename."),
 };
+
+/**
+ * Other fixed refusals of the backend that people can meet, shown in the same words: request() translates a detail that
+ * is on this list. What only a wrong program could send ("order must be a list of bubble ids") stays English. The texts
+ * are the backend's, letter for letter - tests/test_project_rules.py finds one that changed there.
+ */
+const SHOWN_DETAILS = new Set();
+const N_ = (text) => { SHOWN_DETAILS.add(text); };
+// pages and the editor
+N_("This page was processed before line data was saved - use Re-OCR once.");
+N_("Page has not been OCR-processed yet");
+N_("Page not found");
+N_("Raw image not found");
+N_("Bubble not found on this page");
+N_("Bubble has no source text");
+N_("No bubbles found on this page to translate");
+N_("This bubble is skipped - press Unskip first");
+N_("That bubble is skipped - press Unskip on it first.");
+N_("The AI returned no translation for this bubble (asked twice). The text it had was kept - press Retranslate again or type your own.");
+N_("There is no retranslation of this page to take back (only the last one, until the page is read again or the program restarts).");
+N_("Nothing to undo: only the last re-read of a bubble can be undone, right after it (before any other change of the page).");
+N_("That bubble is not on the page any more - nothing to undo.");
+N_("The selected area is too small.");
+N_("The text area is too small.");
+N_("No text was found in this bubble's area.");
+N_("No text was found in the selected area.");
+N_("No text was found in that area - draw it over the letters, or use Redraw (AI) / Clean area for marks the OCR cannot read.");
+N_("Type the text of the note.");
+N_("Type the text of the new bubble.");
+N_("Choose at least two different bubbles.");
+N_("This bubble has only one text line - nothing to split.");
+N_("Some of the chosen lines do not belong to this bubble.");
+N_("Pick some, but not all, lines of the bubble for the new bubble.");
+N_("Pick another bubble to move the lines to.");
+N_("Only the line breaks can be changed here - edit the words in Translate.");
+N_("Source text cannot be empty (use Delete or Skip instead)");
+N_("The AI redraw model is not installed - Settings > Add-ons.");
+N_("This page has no cleaned areas");
+N_("No such cleaned area (the page changed - reload it)");
+// projects and chapters
+N_("Project not found");
+N_("Chapter not found");
+N_("Type a name for the project.");
+N_("This name cannot be used for a folder.");
+N_("Project already exists in workspace");
+N_("Source folder not found");
+N_("Missing or invalid source path");
+N_("Nothing selected");
+N_("This page has not been exported yet");
+// Memory, Glossary, search
+N_("Correction not found");
+N_("Term not found");
+N_("The translation must not be empty - delete the entry instead");
+N_("Search text must have at least 2 characters");
+// Settings
+N_("New folder can't be inside the current workspace (or contain it).");
+N_("Source directory doesn't exist.");
+N_("An export or import is running or paused - finish or cancel it first.");
+N_("Only .ttf, .otf or .ttc font files.");
+N_("The font file is empty or larger than 30 MB.");
+N_("This file is not a font Pillow can open.");
+N_("A language code is 2-3 small letters, optionally with a region: pl, cs, pt-BR, zh-Hant.");
+N_("English is the language of the app itself - pick another code.");
+N_("Give the language's name, as its speakers write it (e.g. Čeština), up to 60 characters.");
+N_("The uninstall is made for Windows.");
 
 /**
  * No answer at all (fetch threw - the program is closed or crashed): the error says so in plain words (the browser's
@@ -109,8 +174,10 @@ async function request(path, options = {}) {
             else if (err.detail && typeof err.detail === "object") detail = JSON.stringify(err.detail);
             else if (err.detail) detail = err.detail;
         } catch {}
-        const error = new Error(KNOWN_DETAILS[detail] || detail);
+        const shown = KNOWN_DETAILS[detail] || (SHOWN_DETAILS.has(detail) ? tr(detail) : trDetail(info, detail));
+        const error = new Error(shown);
         error.status = response.status;
+        error.detail = detail;                  // the backend's own words: what the code compares (message is translated)
         if (info) { error.kind = info.kind; error.info = info; }
         throw error;
     }
@@ -183,11 +250,12 @@ export const api = {
         originalUrl: (pageId) => `${API_BASE}/pages/${pageId}/original`,
         // the page with the translation typeset into the bubbles (rendered on every request)
         renderUrl: (pageId, download = false) => `${API_BASE}/pages/${pageId}/render${download ? "?download=true" : ""}`,
-        process: (pageId) => request(`/pages/${pageId}/process`, { method: "POST" }),
+        // translateLater: OCR + cleaning only - the editor translates the page right after it opens (pending_translation)
+        process: (pageId, translateLater = false) => request(`/pages/${pageId}/process?translate_later=${translateLater}`, { method: "POST" }),
         // translate=false: prefetch OCR + inpainting only; the page is translated when opened (fresh memory/glossary)
         processAsync: (pageId, translate = true) => request(`/pages/${pageId}/process-async?translate=${translate}`, { method: "POST" }),
         // detectRotation: true / false = the page's own whole-page-rotation choice; null = keep the stored one
-        reocr: (pageId, detectRotation = null) => request(`/pages/${pageId}/reocr`, {
+        reocr: (pageId, detectRotation = null, translateLater = false) => request(`/pages/${pageId}/reocr?translate_later=${translateLater}`, {
             method: "POST", body: detectRotation === null ? undefined : JSON.stringify({ detect_rotation: detectRotation }),
         }),
         reinpaint: (pageId) => request(`/pages/${pageId}/reinpaint`, { method: "POST" }),
@@ -230,6 +298,12 @@ export const api = {
         layout: (pageId) => request(`/pages/${pageId}/layout`),
         setLayout: (pageId, bubbleId, changes) =>
             request(`/pages/${pageId}/bubbles/${bubbleId}/layout`, { method: "PATCH", body: JSON.stringify(changes) }),
+        // several texts at once ([{bubble_id, ...changes}]) = one step; how: its name in the page's log of manual work
+        setLayouts: (pageId, items, how) =>
+            request(`/pages/${pageId}/layout`, { method: "PATCH", body: JSON.stringify({ items, how }) }),
+        // how the texts would look with these changes (nothing is saved)
+        previewLayout: (pageId, items) =>
+            request(`/pages/${pageId}/layout/preview`, { method: "POST", body: JSON.stringify({ items }) }),
         exportPage: (pageId, options) => request(`/pages/${pageId}/export`, { method: "POST", body: JSON.stringify(options) }),
         // target: an existing bubble id = MOVE the picked lines there (with their part of the translation)
         // translations: [first part, second part] in reading order = the user's own cut of the translation
@@ -244,8 +318,11 @@ export const api = {
         status: (pageId) => request(`/pages/${pageId}/status`),
         // stop waiting for the translation of the run going on (page run / page retranslation): {cancelled: bool}
         cancelRun: (pageId) => request(`/pages/${pageId}/run/cancel`, { method: "POST" }),
-        retranslate: (pageId, overwriteEdited = false) =>
-            request(`/pages/${pageId}/retranslate?overwrite_edited=${overwriteEdited}`, { method: "POST" }),
+        // pending: the waiting page's own translation (only the bubbles its page run left; a failure is noted in the page)
+        retranslate: (pageId, overwriteEdited = false, pending = false) =>
+            request(`/pages/${pageId}/retranslate?overwrite_edited=${overwriteEdited}&pending=${pending}`, { method: "POST" }),
+        // the last "Retranslate page": the translations it replaced come back -> {restored, kept}
+        undoRetranslate: (pageId) => request(`/pages/${pageId}/retranslate/undo`, { method: "POST" }),
         deleteBubble: (pageId, bubbleId) =>
             request(`/pages/${pageId}/bubbles/${bubbleId}`, { method: "DELETE" }),
         // page-level review: {layout: true|false, accept: true, unaccept: [bubble ids]} (js/editor-review.js)
@@ -273,6 +350,7 @@ export const api = {
         // Settings > Storage & uninstall: places + sizes; delete only caches / logs / spare copies (by item id)
         storage: () => request("/system/storage"),
         storageDelete: (id) => request("/system/storage/delete", { method: "POST", body: JSON.stringify({ id }) }),
+        uninstallStart: (lang) => request("/system/uninstall/start", { method: "POST", body: JSON.stringify({ lang }) }),
         // Study results page (research.html): run folders of <app root>/research; files at /system/research/{run}/{file}
         researchRuns: () => request("/system/research"),
         // interface languages (Settings > Appearance > Language; the pages load one through js/i18n.js)
@@ -280,6 +358,7 @@ export const api = {
         languageCreate: (code, language, locale) =>
             request("/system/lang", { method: "POST", body: JSON.stringify({ code, language, locale }) }),
         languageFill: (code) => request(`/system/lang/${encodeURIComponent(code)}/fill`, { method: "POST" }),
+        languageDelete: (code) => request(`/system/lang/${encodeURIComponent(code)}/delete`, { method: "POST" }),
         languageFolder: () => request("/system/lang/open-folder", { method: "POST" }),
         // optional AI redraw model (Settings > Add-ons): state / start the one-time download / stop it
         lama: () => request("/system/lama"),
@@ -294,8 +373,11 @@ export const api = {
         pickOpenFile: () => request("/system/pick-open-file"),
         exportAll: (payload) => request("/system/export", { method: "POST", body: JSON.stringify(payload) }),
         inspectBackup: (path) => request("/system/import/inspect", { method: "POST", body: JSON.stringify({ path }) }),
+        unlockBackup: (path, password) => request("/system/import/unlock", { method: "POST", body: JSON.stringify({ path, password }) }),
         importBackup: (payload) => request("/system/import", { method: "POST", body: JSON.stringify(payload) }),
         job: (jobId) => request(`/system/jobs/${jobId}`),
+        jobControl: (jobId, action) => request(`/system/jobs/${jobId}/${action}`, { method: "POST" }),   // pause | resume | cancel
+        latestJob: () => request("/system/jobs/latest"),                      // {job}: the last export / import of all data, or null
     },
  
     corrections: {

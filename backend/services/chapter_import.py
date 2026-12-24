@@ -29,10 +29,11 @@ from utils.chapter_labels import (
     chapter_fingerprint, derive_chapter_label, list_images, sanitize_label,
     scan_source, unique_label,
 )
+from utils.ui_text import UiText
 
 
 class ChapterImportError(Exception):
-    """Validation failed before anything was copied. `.errors` = list of human-readable strings."""
+    """Validation failed before anything was copied. `.errors` = list of human-readable strings (UiText)."""
 
     def __init__(self, errors: list[str]):
         super().__init__("; ".join(errors))
@@ -115,17 +116,19 @@ def import_selected(db: Session, project: Project, selections: list[dict], allow
         label = sanitize_label(sel.get("label") or derive_chapter_label(os.path.basename(os.path.normpath(folder))))
         images = list_images(folder, by_mtime=True, mode=order_mode)  # same page order as scan_source
         if not os.path.isdir(folder) or not images:
-            errors.append(f"'{folder}': folder missing or has no supported images")
+            errors.append(UiText("{folder}: folder missing or has no supported images", folder=folder))
             continue
         if label.lower() in taken:
-            errors.append(f"label '{label}' already used - rename it or skip this folder")
+            errors.append(UiText("label '{label}' already used - rename it or skip this folder", label=label))
             continue
         if os.path.exists(_raw_dir(project, label)):
-            errors.append(f"label '{label}': folder already exists on disk (orphan?) - rename it")
+            errors.append(UiText("label '{label}': a folder of this name already exists on disk - rename it",
+                                 label=label))
             continue
         fp = chapter_fingerprint(folder)
         if not allow_duplicates and fp in fp_seen:
-            errors.append(f"'{label}' has the same content as {fp_seen[fp]} - skip it (or import with allow_duplicates)")
+            errors.append(UiText("'{label}' has the same content as {other} - skip it (or allow duplicates)",
+                                 label=label, other=fp_seen[fp]))
             continue
         taken.add(label.lower())
         fp_seen.setdefault(fp, label)

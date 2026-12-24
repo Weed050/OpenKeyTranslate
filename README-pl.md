@@ -1,106 +1,149 @@
 # OpenKeyTranslate
 
-Pipeline do tłumaczenia mangi w modelu **Human-in-the-Loop (HITL)**, tworzony w ramach pracy inżynierskiej.
+Program do tłumaczenia mangi i webtoonów z angielskiego na polski. Żmudną część robi komputer: czyta tekst ze strony,
+usuwa go z obrazu, tłumaczy i wstawia polską wersję na miejsce. Decyduje człowiek, a jego poprawki podpowiadają
+modelowi, jak tłumaczyć następne strony (Human-in-the-Loop). To projekt pracy inżynierskiej.
 
-> 🇬🇧 Wersja angielska README dostępna jest w pliku [`README.md`](./README.md).
+> 🇬🇧 [English version](./README.md)
 
-**Status projektu: proof of concept.** Backend jest weryfikowany za pomocą zestawu manualnych testów obejmujących poszczególne etapy pipeline'u (OCR, inpainting, tłumaczenie, pamięć poprawek), które jednocześnie pomagają wskazać, które elementy wymagają najwięcej pracy. Frontend jest obecnie szkieletem — działającą powłoką, a nie gotowym edytorem.
-
-Większość dostępnych narzędzi do automatycznego tłumaczenia mangi to zamknięte, black-boxowe usługi (np. Mantra Engine), które nie dają czytelnikowi/tłumaczowi żadnej możliwości poprawienia lub ukierunkowania wyniku. OpenKeyTranslate podchodzi do tego inaczej: automatyzuje żmudne, powtarzalne części pipeline'u (wyciąganie tekstu, czyszczenie obrazu), jednocześnie zostawiając człowieka w pętli tam, gdzie AI wciąż zawodzi — czyli przy jakości i niuansach tłumaczenia.
-
-Obecnie pipeline obsługuje wyłącznie tłumaczenie **angielski → polski**, ponieważ to jedyna para językowa, którą autor zna wystarczająco dobrze, by ocenić jakość wyniku.
-
----
-
-## Główna idea
-
-Tłumaczenie AI nie jest na tyle niezawodne, żeby działać bez nadzoru — zwłaszcza dla języka takiego jak polski, gdzie forma gramatyczna zależy od płci mówiącej osoby, czego angielski w ogóle nie koduje. Zamiast udawać, że AI jest wystarczająco dobre, OpenKeyTranslate traktuje jego wynik jako wersję roboczą:
-
-1. Tekst zostaje wyciągnięty, a AI generuje tłumaczenie.
-2. Użytkownik przegląda tłumaczenie i w razie potrzeby poprawia je w interfejsie przypominającym edytor graficzny.
-3. Poprawka jest zapisywana i wykorzystywana jako kontekst dla podobnego tekstu w przyszłości, dzięki czemu system stopniowo „uczy się” preferowanych sformułowań użytkownika bez żadnego fine-tuningu.
-
-Pytanie badawcze, na które faktycznie odpowiada ta praca inżynierska, brzmi: **czy taka pętla sprzężenia zwrotnego mierzalnie poprawia jakość tłumaczenia** w porównaniu do zwykłego tłumaczenia AI bez korekt (zero-shot)? To porównanie — a nie gotowy, dopieszczony produkt — jest głównym celem akademickim.
+**Stan: działający prototyp** (wersje i zmiany: [`CHANGELOG.md`](./CHANGELOG.md), po angielsku). Powstało w nim ponad
+240 przetłumaczonych i sprawdzonych stron kilku komiksów. Nie wszystko jest dopracowane.
 
 ---
 
-## Filary projektu
+## Co potrafi
 
-- **Prywatność i prawa autorskie na pierwszym miejscu.** Strony mangi to obrazy chronione prawem autorskim, nie tylko tekst. Każdy etap, który dotyka samego obrazu — OCR, inpainting, analiza kontekstu wizualnego — działa **w 100% lokalnie**. Na zewnątrz, przez API, wysyłany jest wyłącznie wyciągnięty tekst.
-- **BYOK (Bring Your Own Key).** Projekt nie dostarcza ani nie finansuje usługi tłumaczeniowej. Użytkownik podpina własny klucz API do LLM-a, stąd zresztą nazwa projektu. Obecnie podpięte pod API Groq (LLaMA 3.3 70B Versatile); jakość dla polskiego jest przeciętna, bo model jest trenowany głównie pod angielski — zmiana na Gemini jest w planach.
-- **Działa na słabszym sprzęcie.** Docelowo projekt ma być dostępny w wersji z GPU i w wersji tylko na CPU, żeby tłumacze bez dedykowanej karty graficznej też mogli korzystać z niego za darmo.
-- **Modułowość.** Komponenty (silnik OCR, model wizyjny, backend tłumaczeniowy) mają być wymienne, żeby ktoś z dostępem do lepszego modelu lub płatnej usługi mógł podpiąć własny zamiast domyślnego. Na razie jest to tylko założenie projektowe, niezaimplementowane.
+1. **Czyta tekst (na twoim komputerze).** PaddleOCR (PP-OCRv5) działa na karcie NVIDIA albo na procesorze. Program składa
+   odczytane linie w dymki i ustawia je w kolejności czytania. Długie paski webtoonów tnie w pustych miejscach, żeby nie
+   przeciąć liter. Linie odrzucone za pierwszym razem czyta jeszcze raz: litery ustawione jedna pod drugą, ramki
+   przycięte za ciasno, skośne napisy na mapach.
+2. **Czyści stronę (na twoim komputerze).** Wymazuje same litery, a nie cały prostokąt. Biały dymek maluje jego własnym
+   kolorem, a tło pod tekstem na rysunku uzupełnia z otoczenia (OpenCV TELEA). Resztki usuwasz ręcznie na zaznaczonym
+   obszarze (prostokąt, elipsa, wielokąt): *Wyczyść obszar*, *Wymaż tekst* (przedłuża regularny raster), *Wypełnij tłem*
+   i *Przerysuj (AI)* - ten ostatni wymaga dodatku big-LaMa (196 MB, działa na procesorze).
+3. **Tłumaczy (w chmurze, twoim kluczem).** Tekst całej strony idzie do modelu w jednym zapytaniu, więc model widzi też
+   sąsiednie dymki. Klucze tworzą jedną listę: Groq, Gemini albo serwer zgodny z OpenAI (OpenRouter, Mistral, DeepSeek,
+   lokalna Ollama lub LM Studio). Gdy jeden dojdzie do limitu, program bierze następny. **Komputer opuszcza tylko tekst,
+   nigdy obrazy stron.**
+4. **Pozwala wszystko poprawić.** W edytorze widać stronę, listę jej dymków i szczegóły zaznaczonego. Tłumaczenie poprawisz
+   też dwuklikiem na stronie, a pojedynczy dymek przetłumaczysz ponownie. Dymki można scalać, rozdzielać, czytać
+   ponownie, dodawać i pomijać, wpisać własny polski tekst albo notkę tłumacza, a wybrane słowo zamienić w całym
+   projekcie.
+5. **Składa tekst.** W trybie *Skład* przesuwasz, powiększasz i obracasz teksty, pojedynczo albo kilka naraz, ustawiasz je
+   w linii i cofasz zmiany. Każdy dymek może mieć własną czcionkę (twoją albo systemową), wyrównanie i obrys. Skośne
+   napisy zostają skośne.
+6. **Eksportuje.** Jedną stronę z edytora albo całe rozdziały: z tekstem, same czyste strony albo jedno i drugie, w PNG
+   lub JPG, jako pliki lub ZIP. *Przytnij stronę* pomija ogłoszenie doklejone na początku lub końcu paska.
+7. **Pamięta poprawki.** Każda poprawka trafia do pamięci. Przy podobnej linii model dostaje ją jako przykład: angielski
+   tekst i jego polska wersja. Nazwy i wymyślone słowa trzyma glosariusz. Gdy model pominie termin, program prosi go
+   o dopisanie. *Znajdź terminy przez AI* podpowiada wpisy na podstawie poprawek. Pamięć można wyłączyć.
+8. **Mierzy, co daje pamięć (opcja, domyślnie wyłączona).** To samo zapytanie idzie wtedy drugi raz bez podpowiedzi
+   z pamięci, tym samym kluczem i do tego samego modelu. *Historia* (Widok badania) pokazuje obie wersje obok tekstu
+   końcowego. To dane do pytania z pracy: *czy takie podpowiedzi naprawdę poprawiają tłumaczenie?*
 
----
+Interfejs jest po polsku i po angielsku. Kolejny język można dodać plikiem (Ustawienia > Wygląd).
 
-## Pipeline 
-
-1. **Detekcja tekstu i OCR (lokalnie):** PaddleOCR wyciąga angielski tekst z dymków. Obecnie uruchamiany na całej stronie, a nie per dymek, co jest bardziej zasobożerne niż to konieczne (patrz: Znane ograniczenia).
-2. **Inpainting (lokalnie):** wykryty tekst jest usuwany z obrazu, tworząc czyste tło bez ingerencji w resztę grafiki.
-3. **Tłumaczenie AI (chmura, BYOK):** wyciągnięty tekst jest wysyłany przez API do LLM-a w celu przetłumaczenia na polski.
-4. **Ręczna korekta (frontend):** użytkownik przegląda tłumaczenie AI w prostym edytorze w stylu Photoshop/GIMP, nałożonym na wyczyszczony obraz, i może je poprawić lub zatwierdzić.
-5. **Pamięć poprawek:** zatwierdzone poprawki użytkownika są zapisywane, embedowane i wykorzystywane do wyszukiwania podobieństw — jeśli kolejny fragment tekstu jest wystarczająco podobny do wcześniej poprawionego, stara poprawka jest wstrzykiwana do prompta jako wskazówka (np. *„użytkownik wcześniej przetłumaczył X jako Y — poniżej podobna linia”*). Dzięki temu unika się naiwnego porównywania 1:1.
-
-Obecnie tylko strona backendowa/pipeline'u jest rozwinięta w jakimś stopniu. Frontend jest szkieletem.
-
----
-
-## Czym różni się to od wcześniejszych badań (i dlaczego to ważne)
-
-Podejście do kontekstu wizualnego w tym projekcie jest inspirowane pracą *„Context-Informed Machine Translation of Manga using Multimodal Large Language Models”*, która pokazała, że:
-- podawanie modelowi wyczyszczonego (pozbawionego tekstu) obrazu jako kontekstu — zamiast pozwalania LLM-owi samodzielnie robić OCR — poprawia wyniki, ponieważ dedykowane narzędzie OCR i tak już zajmuje się ekstrakcją;
-- okno kontekstu wielkości mniej więcej jednej strony (nie mniej, nie więcej) dawało najlepsze rezultaty.
-
-Jednak w tamtej pracy do multimodalnego LLM-a wysyłano bezpośrednio sam obraz oraz ponumerowany, indeksowany tekst per dymek. Ten projekt nie może sobie na to pozwolić — zarówno ze względu na koszt API, jak i opisane wyżej ograniczenia dotyczące prywatności i praw autorskich (żaden surowy obraz nie opuszcza urządzenia użytkownika). Zamiast tego planowane jest wysyłanie do LLM-a wyłącznie:
-- tekstu do przetłumaczenia oraz
-- **tekstowego opisu sceny** (generowanego lokalnie, prawdopodobnie za pomocą Moondream) jako namiastki rzeczywistego kontekstu wizualnego — np. do wnioskowania o płci mówiącej osoby.
-
-Można się spodziewać, że da to zauważalnie gorsze wyniki niż podejście oparte na obrazie z oryginalnej pracy. To świadomy kompromis na rzecz prywatności i kosztów, a nie przeoczenie — warto o tym pamiętać przy ocenie jakości wyników.
-
----
-
-## Znane ograniczenia / otwarte problemy
-
-- **OCR jest obecnie zasobożerny** (całostronicowy OCR zamiast wycinków per dymek). Przejście na detekcję dymków → wycinanie → OCR powinno znacznie pomóc, ale to spora przebudowa, nie drobna łatka.
-- **Tekst pionowy nie jest jeszcze obsługiwany** — obecna konfiguracja OCR nie jest do tego przystosowana.
-- **Kontekst wizualny/płciowy nie jest jeszcze zaimplementowany.** Czy Moondream będzie w stanie wiarygodnie wnioskować o płci postaci na podstawie kadru mangi, to wciąż otwarte pytanie, a nie potwierdzony rezultat.
-- **Wyszukiwanie w pamięci poprawek** (ustalenie, co liczy się jako „wystarczająco podobny” tekst, by ponownie wykorzystać wcześniejszą poprawkę) nie jest w praktyce rozwiązane — jest planowane, ale strategia dopasowywania nie jest jeszcze ustalona.
-- **Jakość tłumaczenia jest obecnie ograniczona przez model.** LLaMA 3.3 70B Versatile słabo radzi sobie z polskim; to znana luka, nie błąd.
+Pamięć korzysta z pomysłów z rozprawy doktorskiej: Moslem (2024), *Language Modelling Approaches to Adaptive Machine
+Translation* ([arXiv:2401.14559](https://arxiv.org/abs/2401.14559)). Modelu się nie trenuje, tylko dokłada do zapytania
+podobne zatwierdzone tłumaczenia i terminy.
 
 ---
 
-## Plany rozwoju
+## Założenia
 
-- [ ] Kontekst wizualny przez Moondream (lokalnie), w tym eksperymenty z wykrywaniem płci mówiącego
-- [ ] Detekcja dymków → wycinanie → OCR, żeby zmniejszyć zużycie zasobów przez OCR
-- [ ] Obsługa własnych czcionek, wbudowana baza popularnych czcionek komiksowych, docelowo automatyczne dopasowywanie czcionek
-- [ ] Wyszukiwanie podobieństw w pamięci poprawek dla pętli prompt injection
-- [ ] Obsługa tekstu pionowego
-- [ ] Zapakowanie całego stacku (backend FastAPI + SQLite + frontend webowy) w jedną aplikację desktopową (na wzór architektury Discorda), żeby użytkownik końcowy nie musiał widzieć terminala ani lokalnego serwera
-- [ ] Gemini jako alternatywny/lepszy backend tłumaczeniowy
-- [ ] Wymienne moduły OCR/wizji/tłumaczenia (własny model, nie tylko własny klucz)
+- **Prywatność i prawa autorskie.** Obrazami stron zajmuje się tylko twój komputer. Do tłumaczenia wychodzi sam tekst.
+- **Własny klucz (BYOK).** Program nie ma wbudowanej ani płatnej usługi tłumaczenia. Wystarczy darmowy klucz Groq albo
+  Gemini, można też użyć modelu na własnym komputerze.
+- **Zwykły sprzęt.** Program powstaje na komputerze z kartą GTX 1050 Ti. Bez karty też działa, tylko czyta wolniej.
+- **Ostatnie słowo ma człowiek.** Tekst od AI to szkic. Lista projektów osobno pokazuje strony sprawdzone i te, które
+  tylko przeszły przez program.
 
 ---
 
-## Dokumentacja i struktura repozytorium
+## Jak zacząć
 
-- [`docs/ARCHITECTURE_API.md`](./docs/ARCHITECTURE_API.md) — dokumentacja architektury backendu i API (Markdown).
-- **[Dokumentacja online](https://weed050.github.io/OpenKeyTranslate/)** — wygenerowana automatycznie za pomocą `pdoc` i hostowana na GitHub Pages.
-- Dodatkowa dokumentacja frontendu (HTML) - `docs/**` oraz `*.md` są oznaczone jako `linguist-documentation` w `.gitattributes`, dzięki czemu statystyki języków na GitHubie odzwierciedlają rzeczywisty kod backendu/frontendu, a nie są zaburzone przez pliki dokumentacji.
-- Większość zawartości `docs/` docelowo ma zostać opublikowana jako dokumentacja projektu (np. przez GitHub Pages); `ARCHITECTURE_API.md` na razie pozostaje wewnętrzny i jest z tego wyłączony.
+**Aplikacja dla Windows (czyta na procesorze).** Pobierz ZIP z zakładki
+[Releases](https://github.com/Weed050/OpenKeyTranslate/releases), rozpakuj cały folder i uruchom `OpenKeyTranslate.exe`.
+Program ma swoje okno (Microsoft Edge WebView2, część Windows), a gdy WebView2 brakuje, działa w przeglądarce. Za
+pierwszym razem pyta o język i pobiera modele (około 120 MB, można wstrzymać). Dalej prowadzą *Pierwsze kroki* na
+liście projektów. Instrukcja z obrazkami jest w ZIP-ie (`INSTRUKCJA (zacznij tutaj).pdf`)
+i [tutaj](./packaging/guide/OpenKeyTranslate_instrukcja.pdf).
+
+Program nie ma podpisu cyfrowego, więc Windows ostrzega o nieznanym wydawcy. Każde wydanie buduje GitHub Actions z tego
+kodu, a [`packaging/RELEASE_NOTES.md`](./packaging/RELEASE_NOTES.md) opisuje po angielsku, jak to sprawdzić.
+
+**Ze źródeł (Windows, Python 3.12):**
+
+```bash
+git clone https://github.com/Weed050/OpenKeyTranslate.git
+cd OpenKeyTranslate/backend
+python -m venv .venv
+.venv\Scripts\activate
+
+# bez karty NVIDIA
+pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu
+pip install -r ../setup/requirements_cpu_only.txt
+
+# albo: z kartą NVIDIA (CUDA 11.8, sprawdzone na GTX 1050 Ti)
+pip install paddlepaddle-gpu==3.0.0 -i https://www.paddlepaddle.org.cn/packages/stable/cu118/
+pip install -r ../setup/req_gtx_1050ti_OKT.txt
+
+python launcher.py      # program we własnym oknie (--browser: w przeglądarce)
+```
+
+`python main.py` uruchamia sam serwer (strony pod `http://127.0.0.1:8000/app/`). Pakiety i awarie OCR
+opisuje [`setup/pip_install_instruction.txt`](./setup/pip_install_instruction.txt) (po angielsku).
+
+1. **Ustawienia > Tłumaczenie i klucze API**: *Szybki start* mówi, skąd wziąć darmowy klucz. Wklej go i naciśnij *Test*.
+2. **Projekty**: utwórz projekt z folderu, w którym każdy rozdział ma swój podfolder.
+3. Otwórz projekt i stronę, naciśnij *Uruchom OCR + tłumaczenie*, przejrzyj dymki, przejdź do *Składu*
+   i wyeksportuj.
+
+**Model na własnym komputerze (opcjonalnie).** Bez klucza, limitów i internetu. Ollama i LM Studio działają jak każdy
+serwer zgodny z OpenAI, instalację krok po kroku opisuje Pomoc > **Model lokalny (Ollama)**. Na GTX 1050 Ti (4 GB)
+z Bielikiem 4.5B strona z 2 dymkami zajmowała około 15 s. Przy dłuższych stronach model często się zapętla, a słowa
+specjalistyczne tłumaczy błędnie. Darmowe klucze w chmurze tłumaczą lepiej.
+
+**Twoje dane** (projekty, baza, czcionki, ustawienia, logi) są w `%APPDATA%\OpenKeyTranslate`, poza folderem programu.
+*Ustawienia > Kopia zapasowa* pakuje je w jeden ZIP na inny komputer, a klucze API dokłada tylko wtedy, gdy podasz
+hasło. *Ustawienia > Miejsce na dysku i odinstalowanie* pokazuje rozmiar każdego folderu i uruchamia odinstalowanie.
 
 ---
 
-## Stos technologiczny
+## Ograniczenia
 
-- **Backend:** Python, FastAPI, SQLite
-- **Computer vision:** OpenCV, PaddleOCR (lokalny OCR)
-- **Kontekst wizyjny (planowany):** Moondream
-- **Tłumaczenie:** API LLM, BYOK (obecnie Groq / LLaMA 3.3 70B Versatile)
-- **Frontend:** HTML5, CSS3, vanilla JS (obecnie szkielet edytora)
+- Program jest strojony na czarno-białej mandze, w której dymki są białe. Kolor, gradienty i tekst leżący na dokładnym
+  rysunku oznaczają więcej ręcznej pracy.
+- Pod tekstem na rysunku program nie odtwarza kresek. *Przerysuj (AI)* radzi sobie lepiej, ale tylko na zaznaczonym
+  obszarze, bo w białych ramkach i na gładkim papierze dorysowuje to, czego nie było.
+- OCR czyta tylko po angielsku. Strony japońskie i koreańskie wymagałyby innego modelu.
+- Program nie wie, kto mówi, więc końcówki typu „zrobił / zrobiła” trzeba sprawdzać.
+- Badanie objęło małą próbę: kilka komiksów, które tłumaczyła jedna osoba.
+- Aplikacja dla Windows czyta tylko na procesorze, około 20 s na stronę. Z karty NVIDIA korzysta wersja ze źródeł.
+- Model, który mieści się w 4 GB pamięci karty, wystarcza na krótkie strony. To granica sprzętu, a nie błąd do naprawy.
+
+Co sprawiło najwięcej kłopotów (PaddleOCR, wymazywanie tekstu, modele, plik exe), co pomogło i co do czego się nadaje:
+[`docs/LESSONS_LEARNED.md`](./docs/LESSONS_LEARNED.md) (po angielsku).
 
 ---
 
-## Cel pracy inżynierskiej
+## Dokumentacja
 
-Celem pracy inżynierskiej jest zmierzenie, czy system korekt/sprzężenia zwrotnego typu human-in-the-loop rzeczywiście poprawia jakość tłumaczenia AI w czasie, w porównaniu do zwykłego tłumaczenia zero-shot — z testami zaprojektowanymi wokół tego porównania, a nie wokół dostarczenia gotowego produktu.
+- [`CHANGELOG.md`](./CHANGELOG.md) - zmiany w kolejnych wersjach (po angielsku).
+- [`docs/LESSONS_LEARNED.md`](./docs/LESSONS_LEARNED.md) - napotkane problemy, ich przyczyny i rozwiązania (po angielsku).
+- [Instrukcja z obrazkami](./packaging/guide/OpenKeyTranslate_instrukcja.pdf) (PDF).
+- [Dokumentacja kodu](https://weed050.github.io/OpenKeyTranslate/) - GitHub Pages, po angielsku.
+- [`tests/README.md`](./tests/README.md) - testy automatyczne i jak je uruchomić (po angielsku).
+
+## Technologie
+
+- **Serwer:** Python 3.12, FastAPI, SQLite (SQLAlchemy)
+- **Obraz:** PaddleOCR 3 (PP-OCRv5), OpenCV, Pillow, opcjonalnie big-LaMa (PyTorch)
+- **Pamięć:** sentence-transformers (all-MiniLM-L6-v2)
+- **Tłumaczenie:** Groq, Gemini i serwery zgodne z OpenAI (własny klucz)
+- **Strony:** HTML, CSS, JavaScript bez dodatkowych bibliotek
+- **Aplikacja dla Windows:** pywebview (WebView2), PyInstaller
+
+## Licencja
+
+Apache License 2.0 - plik [`LICENSE`](./LICENSE).

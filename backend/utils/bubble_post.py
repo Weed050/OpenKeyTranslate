@@ -90,6 +90,8 @@ def carry_over(old_bubbles: list[dict], new_bubbles: list[dict]) -> set[str]:
                     nb["layout"] = ob["layout"]             # Lettering placement of the same text stays
                 if ob.get("no_auto_erase"):
                     nb["no_auto_erase"] = True              # "Erase: off" - the user cleans this spot by hand
+                if ob.get("own_text"):                      # turned into the user's own text (pages.patch_bubble)
+                    nb["own_text"], nb["own_kind"] = True, ob.get("own_kind", "note")
                 if ob.get("bulk_edits") and nb.get("translation") == ob.get("translation"):
                     nb["bulk_edits"] = ob["bulk_edits"]     # find & replace history of this text (translation_replace)
                 carried.add(nb["bubble_id"])

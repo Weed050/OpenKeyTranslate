@@ -139,7 +139,8 @@ def _classify(e: genai_errors.ClientError, model: str) -> Exception:
                             f"account are used up; every key of that account stops at once. Add credits in AI Studio "
                             f"> Billing, or switch the key off.")
     if code in (401, 403) or "API_KEY_INVALID" in text or "API key not valid" in text:
-        return KeyRejected("Key rejected - wrong or revoked key. Copy it again from aistudio.google.com/apikey.")
+        # no address here: the link sent people under an age limit to Google's age-requirement page (tester 04.12.2026)
+        return KeyRejected("Key rejected - wrong or revoked key. Copy it again in Google AI Studio (Get API key).")
     if code == 404 and "no longer available" in f"{text} {getattr(e, 'message', '') or ''}":
         # Google keeps older models (2.5 since 2026) only for projects that used them before - a key made in a new
         # Google account / project gets 404 "...is no longer available to new users", while ListModels still lists it.

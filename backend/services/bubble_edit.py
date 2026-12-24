@@ -15,6 +15,7 @@ All coordinates are original-image coordinates.
 
 import copy
 import re
+from difflib import SequenceMatcher
 
 import cv2
 import numpy as np
@@ -328,6 +329,63 @@ def _merge_parts(ocr_data: dict, bubble_id: str, other_ids, order=None) -> list[
     return auto_order(list(parts.values()), ocr_data.get("bubble_order") or get_setting("bubble_order", "ttb"))
 
 
+def _same_line(a: dict, b: dict) -> bool:
+    """
+    Two stored text lines are ONE line of the page, read twice: most of the smaller box lies in the other one and the
+    texts agree. (Two readings may differ by a letter; with a text missing - older pages - the place has to match more.)
+    """
+    ax1, ay1, ax2, ay2 = bbox_of(a["box"])
+    bx1, by1, bx2, by2 = bbox_of(b["box"])
+    common = max(0.0, min(ax2, bx2) - max(ax1, bx1)) * max(0.0, min(ay2, by2) - max(ay1, by1))
+    smaller = min((ax2 - ax1) * (ay2 - ay1), (bx2 - bx1) * (by2 - by1))
+    if smaller <= 0:
+        return False
+    texts = ["".join(c for c in (line.get("text") or "").casefold() if c.isalnum()) for line in (a, b)]
+    if not all(texts):
+        return common >= 0.8 * smaller
+    return common >= 0.6 * smaller and SequenceMatcher(None, *texts).ratio() >= 0.6
+
+
+def _once_each(ocr_data: dict, parts: list[dict]) -> tuple[list[dict], set[str]]:
+    """
+    The pieces without what they repeat -> (copies of the pieces to join, ids of the text lines to drop).
+    A bubble that was read again over a drawn area (or added over an area) also has the lines of its neighbour; merging
+    the two then wrote those words twice (found on a real page 23.12.2026). The piece with fewer lines gives the repeated line up. One left without lines adds
+    neither text nor translation; one that keeps some gets its text from them - unless the user edited that text, which
+    is then joined as it is.
+    """
+    lines = {p["bubble_id"]: [l for l in ocr_data.get("lines") or [] if l.get("bubble_id") == p["bubble_id"] and l.get("box")]
+             for p in parts}
+    dropped: set[str] = set()
+    longest_first = sorted(parts, key=lambda p: -len(lines[p["bubble_id"]]))       # stable: equal = reading order
+    kept: list[dict] = []
+    for p in longest_first:
+        mine = lines[p["bubble_id"]]
+        dropped.update(l["line_id"] for l in mine if any(_same_line(l, k) for k in kept))
+        kept += [l for l in mine if l["line_id"] not in dropped]
+    if not dropped:
+        return parts, dropped
+
+    letters = lambda t: "".join((t or "").split()).casefold()
+    out = []
+    for p in parts:
+        mine = lines[p["bubble_id"]]
+        rest = [l for l in mine if l["line_id"] not in dropped]
+        if len(rest) == len(mine):
+            out.append(p)
+            continue
+        q = {**p, "line_count": len(rest)}
+        whole = " ".join(l.get("text") or "" for l in mine)
+        if not rest:
+            for key in ("text", "text_raw", "translation", "ai_translation"):
+                q[key] = ""
+        elif letters(p.get("text")) in (letters(whole), letters(_clean(whole, ()))):
+            q["text"] = _clean(" ".join(l.get("text") or "" for l in rest), ())
+            q.pop("text_raw", None)
+        out.append(q)
+    return out, dropped
+
+
 def _joined(parts: list[dict], key: str) -> str:
     return " ".join(p[key].strip() for p in parts if (p.get(key) or "").strip())
 
@@ -344,7 +402,7 @@ def merge_preview(ocr_data: dict, bubble_id: str, other_ids, order=None) -> dict
     What merge_bubbles would produce, without changing anything (the editor's merge dialog). `covered` = bubbles NOT
     being merged whose centre lies inside the merged box - the merged translation would be typeset over them.
     """
-    parts = _merge_parts(ocr_data, bubble_id, other_ids, order)
+    parts, _ = _once_each(ocr_data, _merge_parts(ocr_data, bubble_id, other_ids, order))
     ids = [p["bubble_id"] for p in parts]
     x1, y1, x2, y2 = _union_of(parts)
     covered = [b["bubble_id"] for b in ocr_data.get("bubbles", []) if b["bubble_id"] not in ids
@@ -355,16 +413,18 @@ def merge_preview(ocr_data: dict, bubble_id: str, other_ids, order=None) -> dict
 def merge_bubbles(ocr_data: dict, bubble_id: str, other_ids, image=None, order=None) -> dict:
     """
     Merge one or more bubbles INTO `bubble_id` (one speech bubble the OCR cut into pieces; the pieces need not be
-    neighbours in the list). Texts and translations are joined in reading order (see _merge_parts). The merged bubble
-    keeps `bubble_id` and takes the earliest list position of the pieces. Its "reviewed" stamp is dropped: the joined
-    translation is new text nobody has confirmed yet.
+    neighbours in the list). Texts and translations are joined in reading order (see _merge_parts), a line that two of
+    them have (read twice) counts once (_once_each). The merged bubble keeps `bubble_id` and takes the earliest list
+    position of the pieces. Its "reviewed" stamp is dropped: the joined translation is new text nobody has confirmed yet.
     """
-    parts = _merge_parts(ocr_data, bubble_id, other_ids, order)
+    parts, repeated = _once_each(ocr_data, _merge_parts(ocr_data, bubble_id, other_ids, order))
     a = _find(ocr_data, bubble_id)
     removed = [p["bubble_id"] for p in parts if p["bubble_id"] != bubble_id]
     first_index = min(i for i, x in enumerate(ocr_data["bubbles"]) if x["bubble_id"] in removed or x is a)
+    if repeated:
+        ocr_data["lines"] = [l for l in ocr_data["lines"] if l["line_id"] not in repeated]
 
-    text_raw = (" ".join((p.get("text_raw") or p.get("text") or "").strip() for p in parts).strip()
+    text_raw = (" ".join(filter(None, ((p.get("text_raw") or p.get("text") or "").strip() for p in parts)))
                 if any(p.get("text_raw") for p in parts) else None)      # a piece without text_raw: its text IS the raw OCR
     a.update(text=_joined(parts, "text"), translation=_joined(parts, "translation"),
              ai_translation=_joined(parts, "ai_translation"), box=rect_poly(_union_of(parts)),
@@ -641,7 +701,7 @@ def _check_move(ocr_data: dict, bubble_id: str, target_id: str) -> None:
         raise BubbleEditError("Pick another bubble to move the lines to.", 400)
     target = _find(ocr_data, target_id)
     if target.get("skip"):
-        raise BubbleEditError("That bubble is skipped - press 'Translate this' on it first.", 400)
+        raise BubbleEditError("That bubble is skipped - press Unskip on it first.", 400)
 
 
 def _moved_piece(ocr_data: dict, split_result: dict, line_ids) -> str:
@@ -714,11 +774,12 @@ def set_layout(ocr_data: dict, bubble_id: str, changes: dict, base: dict | None 
     Store the user's Lettering choices of a bubble (page JSON bubble["layout"], read by utils/typesetting.plan_bubble):
       box        [x1, y1, x2, y2] text area in image coordinates; null = automatic (bubble interior)
       font_size  px; null = automatic (largest size that fits)
-      angle      degrees clockwise, -180..180
+      angle      degrees clockwise, -180..180; null = automatic (level, or the slant of tilted original text)
       align      center | left | right
       stroke     none | thin | thick (outline in the other colour than the letters, for text over artwork)
       color      black | white (the letters); "color_explicit": true keeps the value even when it is the default
-                 (the letters were white automatically on a dark background and the user wants black)
+                 (the letters were white automatically on a dark background and the user wants black);
+                 null = automatic (the project's colour, white on a dark area)
       valign     middle | top | bottom
       font       font family name (services/font_service.py); null = the default font (Settings)
       bold / italic  true / false (imitated when the family has no such file)
@@ -791,7 +852,9 @@ def set_layout(ocr_data: dict, bubble_id: str, changes: dict, base: dict | None 
                 layout["font_size"] = max(6, min(300, int(changes["font_size"])))
             except (TypeError, ValueError):
                 raise BubbleEditError("font_size must be a number", 400)
-    if "angle" in changes:
+    if "angle" in changes and changes["angle"] is None:
+        layout.pop("angle", None)
+    elif "angle" in changes:
         try:
             angle = float(changes["angle"] or 0) % 360
         except (TypeError, ValueError):
@@ -818,7 +881,9 @@ def set_layout(ocr_data: dict, bubble_id: str, changes: dict, base: dict | None 
                 layout[key] = bool(changes[key])
     for key, allowed, default in (("align", LAYOUT_ALIGNS, "center"), ("stroke", LAYOUT_STROKES, "none"),
                                   ("valign", LAYOUT_VALIGNS, "middle"), ("color", LAYOUT_COLORS, "black")):
-        if key in changes:
+        if key == "color" and key in changes and changes[key] is None:
+            layout.pop(key, None)
+        elif key in changes:
             if changes[key] not in allowed:
                 raise BubbleEditError(f"{key} must be one of {', '.join(allowed)}", 400)
             if changes[key] == base.get(key, default) and not (key == "color" and changes.get("color_explicit")):

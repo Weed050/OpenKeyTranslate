@@ -1,5 +1,5 @@
 
-# handle_duplicates.py
+# backend/utils/handle_duplicates.py
 
 """
 Provides utilities for deduplicating and repairing overlapping OCR text boxes.

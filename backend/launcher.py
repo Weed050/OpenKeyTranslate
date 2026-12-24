@@ -18,6 +18,8 @@ Why a separate entry and not main.py: main.py is the API itself; the packaged ap
     the address, so the app stays on 8000 whenever it can.
   - --ocr-selftest: scripts/ocr_selftest.py run by the exe (each step starts the same exe again - a packaged app has
     no python.exe to run a script with).
+  - --uninstall: uninstall.py (the list of everything the app keeps, moved to the Recycle Bin after a confirmation;
+    "Uninstall OpenKeyTranslate.bat" in the zip).
   - --smoke-test: start, check that the API, the pages and the app window answer, stop; exit code 0 = fine. The build
     workflow (.github/workflows/build-windows.yml) runs it on every build.
 The backend runs in a worker thread: the window's message loop needs the main thread.
@@ -137,7 +139,7 @@ class Backend:
 
 def _smoke(backend: Backend) -> list[str]:
     """Every check the build needs to trust the package: the API, the database, the pages, the bundled changelog,
-    the memory model. -> names of the failed checks."""
+    the memory model, the API key storage, the OCR model. -> names of the failed checks."""
     if not backend.wait_ready():
         return [f"the API did not start ({backend.why_not_ready()})"]
     base = f"http://{HOST}:{backend.port}"
@@ -169,6 +171,21 @@ def _smoke(backend: Backend) -> list[str]:
           flush=True)
     if not emb.get("ok"):
         failed.append("memory model")
+    # the API keys (core/secret_store.py): Windows DPAPI through ctypes and the password sealing of a backup
+    # (`cryptography`) - a package without either would show only when a key is saved or a backup with keys is made
+    try:
+        from core import secret_store
+        probe = {"smoke": "zażółć"}
+        ok = secret_store.unseal(secret_store.seal(probe, "smoke-test-password", n=2 ** 10), "smoke-test-password") == probe
+        stored = secret_store.protect("smoke-test-key")
+        ok = ok and secret_store.reveal(stored) == "smoke-test-key"
+        why = ("DPAPI" if secret_store.is_protected(stored) else
+               "DPAPI refused here - keys stay plain text" if secret_store.available() else "no DPAPI - keys stay plain text")
+    except Exception as e:  # noqa: BLE001 - any failure here is the package's
+        ok, why = False, f"{type(e).__name__}: {e}"
+    print(f"[SMOKE] {'ok  ' if ok else 'FAIL'} API key storage ({why})", flush=True)
+    if not ok:
+        failed.append("API key storage")
     # the OCR model loads in the background since 2026-11-22 (before, the API started only after it had loaded, so
     # "the API started" proved it): wait for its load to end (downloads it on a fresh machine)
     ocr_state, end = {}, time.monotonic() + 900
@@ -247,11 +264,15 @@ def main(argv: list[str] | None = None) -> int:
         from scripts import ocr_selftest
         ocr_selftest.main(argv[1:])
         return 0
+    if argv[:1] == ["--uninstall"]:
+        import uninstall
+        return uninstall.main(argv[1:])
 
     parser = argparse.ArgumentParser(
         description="Start OpenKeyTranslate in its own window (or the browser).",
         epilog="OCR self-test instead: --ocr-selftest as the FIRST argument, then its own options "
-               "(--quick, --cpu, --image FILE, --threads N).")
+               "(--quick, --cpu, --image FILE, --threads N). Uninstall (to the Recycle Bin, with a list to confirm): "
+               "--uninstall as the FIRST argument (--dry-run = the list only, --lang pl|en).")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"preferred port (default {DEFAULT_PORT})")
     parser.add_argument("--browser", action="store_true", help="open the app in the default browser, not in its own window")
     parser.add_argument("--no-browser", action="store_true", help="only start the backend (no window, no browser)")
@@ -314,15 +335,19 @@ def main(argv: list[str] | None = None) -> int:
         backend = Backend(port).start()
         failed = _smoke(backend)
         if not failed:
-            problem = _smoke_window(url, origin)
+            # ?first-lang=skip: no first-start language question (js/i18n.js) on the fresh profile of the build machine
+            problem = _smoke_window(f"{url}?first-lang=skip", origin)
             if problem:
                 print(f"[SMOKE] FAIL app window: {problem}", flush=True)
                 failed.append("app window")
         backend.stop(timeout=60)
         if failed:
             print(f"[SMOKE] FAILED - failed: {', '.join(failed)}")
-            return 1
+            _exit_now(1)
         print("[SMOKE] all checks passed")
+        # _exit_now, not a normal interpreter exit: a window js_api call (js/theme.js -> title_bar) still answering the
+        # closed window raised a .NET exception that pythonnet could not convert during finalisation -> crash, exit 1
+        _exit_now(0)
         return 0
 
     if not use_window:

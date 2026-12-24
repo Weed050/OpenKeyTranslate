@@ -65,6 +65,12 @@
 .text-change > div{ padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-well); overflow-wrap: anywhere; }
 .text-change del{ color: var(--danger); background: var(--danger-soft); text-decoration: line-through; border-radius: 2px; }
 .text-change ins{ color: var(--success); background: var(--success-soft); text-decoration: none; border-radius: 2px; }
+/* password dialog (js/dialogs.js askPassword - the API keys of a backup): the form holds what the dialog would */
+.password-form{ display: flex; flex-direction: column; gap: var(--space-sm); }
+.password-field{ display: flex; flex-direction: column; gap: 4px; }
+.password-field input{ width: 100%; box-sizing: border-box; }
+.password-error:empty{ display: none; }
+.password-error.pending{ color: var(--text-muted); }
 /* editor "Add bubble" with nothing read: what each answer button does */
 .typed-kinds{ display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 0; font-size: 12.5px; }
 .typed-kinds dt{ font-weight: 600; }

@@ -53,7 +53,7 @@ export async function startSplit() {
     split = { bubbleId: bubble.bubble_id, lines, picked: new Set() };
     renderSplitBar();
     hooks.rerender();
-    showToast(_("Click the lines of the NEW bubble - or drag a box around them (Esc cancels)"), 4000);
+    showToast(_("Click the lines of the NEW bubble - or drag a box around them (Esc cancels)"), 4000, null, { hint: true });
 }
 
 /** Line boxes on the page; called by editor.js renderBubbleOutlines after every zoom / redraw. */

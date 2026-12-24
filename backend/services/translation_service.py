@@ -46,7 +46,7 @@ Key Architectural Features:
        Since 2026-11-11 "retry" on a bubble the first answer left empty: "alone" (asked once more without the other
        bubbles, same key) or "other_id" (the only answer carried another id). Before, such a bubble stayed empty.
     8. Optional DB Context: project_id/page_id/db are optional. Without them translation still runs, just without
-       memory, glossary or logging (e.g. test_main.py's test_ocr_from_path()).
+       memory, glossary or logging (e.g. scripts/ocr_cli.py --translate).
     9. The same text twice on a page (since 2026-11-22, asked by the user): bubbles of one call whose source is
        identical (whitespace collapsed, case kept) are sent ONCE - the first of them; the others get its translation
        (their own case rule applied). They have no TranslationLog row of their own (the model never saw them) - the
@@ -205,7 +205,7 @@ def translate_bubbles(
     # hints; the glossary still applies. Logged as memory_probe {"off": true} - such rows are not "no match" rows.
     memory_on = bool(get_setting("memory_on", True))
     if memory_enabled:
-        run_progress.note("looking for similar lines in your corrections and glossary")   # editor progress panel
+        run_progress.note("looking for similar lines in your corrections and glossary", code="memory_lookup")   # editor progress panel
         glossary_terms = load_glossary(project_id, db)
         tm_entries = db.query(Correction).filter(Correction.project_id == project_id).all()
         for b in bubbles:

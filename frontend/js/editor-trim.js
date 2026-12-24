@@ -39,10 +39,6 @@ export function initTrim(h) {
     hooks = h || {};
 }
 
-export function isTrimming() {
-    return active;
-}
-
 function scale() {
     return state.baseScale * state.zoomFactor;
 }
@@ -61,7 +57,7 @@ export function startTrim() {
     el.imageCanvas.addEventListener("mouseleave", onLeave);
     el.imageCanvas.addEventListener("click", onClick, true);        // before a bubble outline takes the click
     window.addEventListener("keydown", onKey, true);
-    showToast(_("Crop page: click where the comic starts or ends, then choose what to cut off. Esc cancels."), 5000);
+    showToast(_("Crop page: click where the comic starts or ends, then choose what to cut off. Esc cancels."), 5000, null, { hint: true });
 }
 
 export function stopTrim() {

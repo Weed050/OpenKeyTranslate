@@ -7,7 +7,9 @@ Translation backend factory: the key pool built from settings (LIVE - see core.c
 Settings shape (secrets stay where they always were, so masking, backups and the docs secret scan need no change):
     providers.<name>.model           default model of that provider
     providers.<name>.keys[]          {"label", "api_key", optional "model", "base_url" (openai_compat: per key only),
-                                     "enabled"}
+                                     "enabled"} - api_key is stored ENCRYPTED for the Windows account
+                                     (core/secret_store.py, since 15.12.2026); pool_entries() is the one place that
+                                     decrypts it, everything after it gets the plain key
     key_order                        ["provider/label", ...] - order of use across providers
     active_provider                  "pool" once the Settings page saved the pool; an older value (groq / gemini)
                                      still means "only that provider's keys", so an old settings.json behaves exactly
@@ -21,7 +23,9 @@ page (one key, clear result). Adding a provider = one client module (call + list
 import json
 import time
 
+from core import secret_store
 from core.config import get_setting
+from utils.ui_text import UiText
 from .base import TranslationProvider, TranslationBatch, KeyCallError, RateLimited
 from .pool import KeyPool, scrub
 
@@ -81,8 +85,10 @@ def key_id(provider: str, label: str) -> str:
 
 def pool_entries(include_disabled: bool = False) -> list[dict]:
     """
-    Every key in order of use: {"id", "provider", "label", "api_key", "model" (own or the provider default),
-    "base_url", "enabled"}. Disabled keys only with include_disabled (Settings, health check).
+    Every key in order of use: {"id", "provider", "label", "api_key" (decrypted - see core/secret_store.py), "model"
+    (own or the provider default), "base_url", "enabled", "unreadable"}. Disabled keys only with include_disabled
+    (Settings, health check). unreadable = a key is saved, but encrypted for another Windows account / computer:
+    api_key is then "" and unusable_reason says to paste it again.
     """
     providers = get_setting("providers", {}) or {}
     active = get_setting("active_provider", "groq")
@@ -95,9 +101,11 @@ def pool_entries(include_disabled: bool = False) -> list[dict]:
             enabled = k.get("enabled")
             if enabled is None:                    # settings from before the pool: only the active provider's keys
                 enabled = active == "pool" or name == active
+            plain = secret_store.reveal((k.get("api_key") or "").strip())
             rows.append({
                 "id": key_id(name, label), "provider": name, "label": label,
-                "api_key": (k.get("api_key") or "").strip(),
+                "api_key": (plain or "").strip(),
+                "unreadable": plain is None,
                 "model": (k.get("model") or cfg.get("model") or "").strip(),
                 "own_model": (k.get("model") or "").strip(),
                 # per key only (never a provider-wide default): the Settings router keeps a stored secret only while
@@ -114,14 +122,16 @@ def pool_entries(include_disabled: bool = False) -> list[dict]:
 
 
 def unusable_reason(entry: dict) -> str:
-    """'' when the key can be used, else why not (shown in Settings and the health check)."""
+    """'' when the key can be used, else why not (a UiText: Settings shows it translated; the health check, the log)."""
     if entry["provider"] not in PROVIDER_NAMES:
-        return f"unknown provider '{entry['provider']}'"
+        return UiText("unknown provider '{name}'", name=entry["provider"])
+    if entry.get("unreadable"):
+        return UiText("the saved key cannot be read on this Windows account - paste it again")
     if not entry["model"]:
-        return "no model"
+        return UiText("no model")
     if entry["provider"] == "openai_compat":
-        return "" if entry["base_url"] else "no server address (base URL)"
-    return "" if entry["api_key"] else "no key"
+        return "" if entry["base_url"] else UiText("no server address (base URL)")
+    return "" if entry["api_key"] else UiText("no API key")
 
 
 def _settings_signature(entries: list[dict]) -> str:
@@ -163,14 +173,16 @@ def test_key(kid: str) -> dict:
     One tiny translation through ONE key, switched on or not (Settings: "Test" per key).
     -> {"ok", "kind" (ok / RateLimited / KeyRejected / OutOfCredits / Unreachable / Transient / ModelLooped / error /
         unusable), "message",
-        "model", "ms", "sample"}. Never contains the key.
+        "model", "ms", "sample", "detail"?: a fixed message for the page to translate}. Never contains the key.
     """
     entry = find_entry(kid)
     if entry is None:
-        return {"ok": False, "kind": "unusable", "message": "Key not found - save the settings first."}
+        gone = UiText("Key not found - save the settings first.")
+        return {"ok": False, "kind": "unusable", "message": gone, "detail": gone.detail()}
     reason = unusable_reason(entry)
     if reason:
-        return {"ok": False, "kind": "unusable", "message": f"Can't test: {reason}.", "model": entry["model"]}
+        return {"ok": False, "kind": "unusable", "message": f"Can't test: {reason}.", "detail": reason.detail(),
+                "model": entry["model"]}
     from .prompts import SYSTEM_PROMPT
     source = "Hello! Where are you going?"
     start = time.monotonic()
@@ -192,8 +204,8 @@ def test_key(kid: str) -> dict:
     record_success(entry)                                    # a Test is a request like any other (it counts too)
     text = next((t.translation for t in result.translations if t.id == "t"), "").strip()
     if not text:
-        return {"ok": False, "kind": "error", "model": entry["model"], "ms": ms,
-                "message": "The server answered, but without a translation (the model may not follow JSON instructions)."}
+        empty = UiText("The server answered, but without a translation (the model may not follow JSON instructions).")
+        return {"ok": False, "kind": "error", "model": entry["model"], "ms": ms, "message": empty, "detail": empty.detail()}
     return {"ok": True, "kind": "ok", "model": entry["model"], "ms": ms, "source": source, "sample": text,
             "message": f"{entry['model']} answered in {ms / 1000:.1f} s"}
 
@@ -203,6 +215,8 @@ def list_models(kid: str) -> dict:
     entry = find_entry(kid)
     if entry is None:
         return {"error": "Key not found - save the settings first."}
+    if entry.get("unreadable"):
+        return {"error": "The saved key cannot be read on this Windows account - paste it again."}
     if entry["provider"] != "openai_compat" and not entry["api_key"]:
         return {"error": "Paste the key first."}
     try:

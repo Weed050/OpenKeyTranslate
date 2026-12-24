@@ -22,6 +22,11 @@
 }
 
 [hidden] { display: none !important; }
+/* position: relative keeps the screen-reader-only texts (.sr, position: absolute - table captions, hidden radio
+   inputs) inside the scrolling .main-content. Without it their containing block was the whole window: one of them far
+   down the page stretched the window itself (2606 px tall in a 900 px window), so a second scrollbar appeared, and
+   scrolling it showed an empty area with the sidebar moved up out of view. Only this page loads research.css. */
+.main-content { position: relative; }
 .research-page { color: var(--ink); font: 14.5px/1.5 var(--font); }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 4px 0 80px; }
 h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.2; font-weight: 600; text-wrap: balance; }

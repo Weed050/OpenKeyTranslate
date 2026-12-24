@@ -6,16 +6,17 @@ Main application entry point for the FastAPI backend.
 
 This module initializes the core web framework, sets up asynchronous lifecycle hooks
 (such as database initialization), configures Cross-Origin Resource Sharing (CORS)
-middleware, and mounts application routers (including pages.router, whose
-import pre-warms the shared PaddleOCR model - see the NOTE near the bottom
-of this file).
+and the local-only guard (core/local_guard.py: Host header + cross-site requests),
+and mounts application routers (the PaddleOCR model loads in the background - see
+the NOTE near the bottom of this file).
 """
 
 import os
 
 from dotenv import load_dotenv
 
-# Load environment variables from .env file before importing config elements
+# Optional backend/.env: per-machine environment overrides (e.g. FLAGS_enable_pir_api=0), loaded before the config.
+# Nothing in it is required any more - the OCR defaults it used to hold are set by core/ocr_runtime.apply_env().
 load_dotenv()
 
 from core.app_logging import setup_logging
@@ -24,6 +25,7 @@ setup_logging()  # capture stdout/stderr to a rotating log file before anything 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
+from core.local_guard import LocalOnly
 from routers import projects, corrections, pages, logs, settings, system, glossary, chapters, fonts
 from services.reconcile import reconcile_projects, reconcile_chapters
 import uvicorn
@@ -97,15 +99,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-# CORS (Cross-Origin Resource Sharing) Middleware Configuration.
-# Enables communication between the frontend client and this backend API.
-#
-# NOTE: This application is architected primarily as a local tool (running on localhost),
-# making the wildcard ["*"] perfectly safe for its intended use case.
-# If a future developer decides to deploy this backend as a public-facing web service,
-# they MUST explicitly restrict 'allow_origins' to the exact frontend domain for security.
-# Only pages served from this machine (Live Server :5500, the future desktop shell, ...) may call the API.
-# "*" let ANY website the user opens read responses from this server (e.g. API keys, see routers/settings.py)
+# CORS: only pages served from this machine (the app's own /app/ pages, Live Server :5500 ...) may READ the answers.
+# The wildcard "*" used before let ANY website the user opens read them (API keys - masked since - projects, logs)
 # and call DELETE /projects/{id}, POST /settings/ (migrate = rmtree) ... A local server is NOT safe by default.
 app.add_middleware(
     CORSMiddleware,
@@ -113,6 +108,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# What CORS cannot stop - a request SENT by another site without reading the answer, and DNS rebinding (another site
+# reaching this server under its own name): core/local_guard.py. Added after CORS = runs before it, for every request.
+app.add_middleware(LocalOnly)
 
 # API Routes Mount Points
 app.include_router(projects.router)

@@ -7,14 +7,14 @@
  */
 
 import { api } from "./api.js";
-import { state, el, showToast, escapeHtml, groupByChapter, compareChapterNames } from "./editor-shared.js";
+import { state, el, showToast, showExported, escapeHtml, groupByChapter, compareChapterNames } from "./editor-shared.js";
 import { openImportDialog } from "./import-dialog.js";
 import { openReplaceDialog } from "./replace-dialog.js";
 import { askOk, notify } from "./dialogs.js";
 import { openProjectMenu, PROJECTS_CHANGED } from "./project-menu.js";
 import { PAGE_BADGES, activeGroups, countGroups, doneScore, groupLabel, reviewedCount, shownStage, stageBarHtml,
          stageChipsHtml, stageGroup, stageTip, trackExported, setTrackExported } from "./stages.js";
-import { _, _n, _h, locale } from "./lang.js";
+import { _, _n, _h, locale, trDetail } from "./lang.js";
 
 const VIEW_STORAGE_KEY = "okt-chapter-view";   // "grid" | "list"
 const SORT_STORAGE_KEY = "okt-chapter-sort";   // {"field": number | progress | reviewed | updated | name, "dir": asc | desc}
@@ -128,6 +128,18 @@ export async function showPagePicker() {
         url.searchParams.delete("export");
         history.replaceState(null, "", url);
         exportTranslatedPages();
+    }
+    // "Back" in the editor (editor.js goToPageList): the chapter of the page the user came from, open and in view
+    if (url.searchParams.has("chapter")) {
+        const want = url.searchParams.get("chapter");
+        url.searchParams.delete("chapter");
+        history.replaceState(null, "", url);
+        const card = [...el.pagePickerBody.querySelectorAll("details.page-picker-chapter")]
+            .find((d) => String(d.pages?.[0]?.chapter_id) === want);
+        if (card) {
+            card.open = true;                       // the toggle event builds its page tiles
+            setTimeout(() => card.scrollIntoView({ block: "start" }), 50);
+        }
     }
 }
 
@@ -526,7 +538,7 @@ function setupBulkDelete(byChapter) {
         if (!(await askOk(`${question}\n\n${lines.join("\n")}\n\n${_("Removes their pages and files on disk (raw + processed). Corrections and glossary stay. Cannot undo.")}`, { ok: _("Delete"), danger: true }))) return;
         try {
             const result = await api.projects.deleteChapters(chosen.map((b) => parseInt(b.dataset.chapterId, 10)));
-            showToast(result.message, 3000);
+            showToast(_n(result.deleted.length, "Deleted {n} chapter", "Deleted {n} chapters"), 3000);
             await showPagePicker();
         } catch (err) {
             notify(_("Delete failed: {error}", { error: err.message }));
@@ -664,10 +676,15 @@ async function exportTranslatedPages() {
             }
             if (job.state === "done") {
                 const where = job.result?.path;
-                showToast(job.message, 8000, where ? { label: _("Open"), run: () => api.system.openPath(where).catch((e) => notify(e.message)) } : null);
+                // where it went, with Copy path + Open (tester 04.12.2026: people did not know where the export went)
+                const r = job.result || {};
+                const notes = [r.skipped ? _n(r.skipped, "{n} without translation skipped", "{n} without translation skipped") : "",
+                               r.unreviewed ? _n(r.unreviewed, "{n} not reviewed skipped", "{n} not reviewed skipped") : ""].filter(Boolean);
+                showExported(where, [], { fileToShow: /\.zip$/i.test(where) ? where : null,
+                    what: _n(r.written || 0, "{n} page", "{n} pages"), note: notes.join(", ") });
                 if (trackExported()) showPagePicker();          // the pages just exported change stage
             }
-            else notify(_("Export failed: {error}", { error: job.message }));
+            else notify(_("Export failed: {error}", { error: trDetail(job.error, job.message) }));
             break;
         }
     } catch (e) {
@@ -688,11 +705,13 @@ async function rescanFolders() {
     try {
         const r = await api.projects.rescan(state.projectId);
         const section = (title, lines) => (lines.length ? `${title}\n${lines.map((l) => "  - " + l).join("\n")}\n\n` : "");
-        const text = section(_("ADDED / REGISTERED"), r.added) + section(_("REMOVED (folder gone)"), r.removed)
-            + section(_("STATUS FIXED"), r.fixed) + section(_("WARNINGS (nothing was deleted)"), r.warnings);
+        const lines = (key) => (r.details?.[key] ? r.details[key].map((d) => trDetail(d)) : r[key]);
+        const text = section(_("ADDED / REGISTERED"), lines("added")) + section(_("REMOVED (folder gone)"), lines("removed"))
+            + section(_("STATUS FIXED"), lines("fixed")) + section(_("WARNINGS (nothing was deleted)"), lines("warnings"));
+        const changed = r.added.length + r.removed.length + r.fixed.length;
         const dlg = document.createElement("dialog");
         dlg.className = "import-dialog";
-        dlg.innerHTML = `<h2>${_h("Rescan folders")}</h2><p class="text-muted">${escapeHtml(r.message)}</p>
+        dlg.innerHTML = `<h2>${_h("Rescan folders")}</h2><p class="text-muted">${_h("Changes: {changed}, warnings: {warnings}.", { changed, warnings: r.warnings.length })}</p>
             <pre class="rescan-report text-mono">${escapeHtml(text || _("Disk and database agree - nothing to do."))}</pre>
             <div class="import-footer"><button class="primary">${_h("OK")}</button></div>`;
         dlg.querySelector("button").addEventListener("click", () => dlg.close());

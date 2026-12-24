@@ -16,14 +16,17 @@ import { memoryEntryUrl, termStem } from "./memory-links.js";
 import { initMerge, isMergePick, toggleMergePick, clearMergePicks, renderMergeBar, openMergeDialog } from "./editor-merge.js";
 import { initSplit, startSplit, cancelSplit, isSplitting, renderSplitOverlay, splitDragStart } from "./editor-split.js";
 import { initLettering, isLettering, setMode, toggleMode, enterCurrentMode, checkReviewedOnLoad, renderLetteringOverlay,
-         renderLetteringPanel, letteringAction, exportPage } from "./editor-lettering.js";
+         renderLetteringPanel, letteringAction, letteringKey, layoutSaved, reloadLayout, exportPage, wordsToEdit,
+         changeWords } from "./editor-lettering.js";
+import { clearStage, isLetterPick, toggleLetterPick, textPlace } from "./editor-lettering-stage.js";
+import { initInline, placeInline, commitInline, inlineKey, inlineDirty } from "./editor-inline.js";
 import { actionFor, currentBindings, formatCombo } from "./shortcuts.js";
 import { initReview, renderReviewControls, reviewBeforeNextPage, offerUndoFromPreviousPage, reviewMode } from "./editor-review.js";
 import { initOcrDebug, renderOcrDebug, invalidateOcrDebug } from "./editor-ocrdebug.js";
 import { initTrim, startTrim, stopTrim, renderTrim } from "./editor-trim.js";
 import { openReplaceDialog } from "./replace-dialog.js";
 import { choose, wordDiff, askOk, notify } from "./dialogs.js";
-import { ready, _, _n, _h, escHtml } from "./lang.js";
+import { ready, _, _n, _h, escHtml, locale } from "./lang.js";
 import { watchRun, progressHtml, shortLabel, formatElapsed, progressDetail } from "./editor-progress.js";
 import { showRunBar, showFailureBar, showNoteBar, hideRunBar, runBarState } from "./editor-runbar.js";
 import { watchOtherRuns } from "./editor-otherruns.js";
@@ -161,13 +164,32 @@ async function init() {
     initLettering({
         select: (index) => selectBubble(index, { scroll: false }),
         rerender: () => { renderBubbleList(); applyZoom(); renderBubbleDetail(); },
-        refreshImage: refreshPageImage,
+        refreshImage: loadPageImage,
+        rightImage: showRightPageImage,
         saveIfChanged: saveIfChanged,
+        saveWords: storeTranslation,        // words edited on the page in Lettering: a correction like any other
         acceptOpen: saveCurrentBubble,      // the open, unchanged bubble: confirmed as when moving on (mode switch)
         status: savedStatus,
         navigate: navigateBubble,
         shortcutLabel: (id) => { const c = currentBindings()[id]; return c ? formatCombo(c) : ""; },
         renderReview: renderReviewControls,
+    });
+    initInline({                            // double-click on a text of the page: its words edited there
+        ready: () => state.imageReady && !state.drawMode && !isSplitting() && !el.imageCanvas.classList.contains("trim-mode"),
+        settled: () => saving,
+        select: (index) => selectBubble(index, { scroll: false }),
+        refuse: (bubble) => bubble.skip ? _("This bubble is skipped - Unskip in the panel brings it back")
+            : state.translating.has(bubble.bubble_id) ? _("This bubble is being translated right now") : "",
+        place: (bubble) => (isLettering() ? textPlace(bubble.bubble_id) : bubbleRect(bubble, state.baseScale * state.zoomFactor)),
+        text: (bubble) => (isLettering() ? wordsToEdit(bubble) : document.getElementById("translationInput")?.value ?? ""),
+        typed: typeTranslation,
+        save: (id, value) => {
+            if (isLettering()) return changeWords(id, value);
+            typeTranslation(value);         // the panel may have been drawn anew meanwhile, with the saved text
+            return saveCurrentBubble();
+        },
+        left: () => saveIfChanged(),
+        spellcheck: isSpellcheckEnabled,
     });
     initReview({
         status: savedStatus,
@@ -192,7 +214,7 @@ async function init() {
     document.getElementById("showRawBtn").addEventListener("click", () => openOrAlert(state.rawPath));
     document.getElementById("zoomInBtn").addEventListener("click", () => zoomBy(1.25));
     document.getElementById("zoomOutBtn").addEventListener("click", () => zoomBy(0.8));
-    document.getElementById("zoomResetBtn").addEventListener("click", () => setZoom(1, { persist: true }));
+    document.getElementById("zoomResetBtn").addEventListener("click", fitToHeight);
     document.getElementById("zoomFitWidthBtn").addEventListener("click", fitToWidth);
     document.getElementById("retranslateBtn").addEventListener("click", (e) => runRetranslate(e.shiftKey));
     document.getElementById("reocrBtn").addEventListener("click", runReocr);
@@ -214,16 +236,19 @@ async function init() {
     undoCleanBtn.addEventListener("mouseleave", () => { if (!document.getElementById("cleanupMenu")) markCleanup(null); });
     document.getElementById("orderSelect").addEventListener("change", applyAutoOrder);
     el.imageCanvas.addEventListener("mousedown", onDrawStart);
+    document.getElementById("backToListBtn").addEventListener("click", goToPageList);
     document.getElementById("prevPageBtn").addEventListener("click", () => goToAdjacentPage(-1));
     document.getElementById("nextPageBtn").addEventListener("click", () => goToAdjacentPage(1));
     document.getElementById("nextToReviewBtn").addEventListener("click", goToNextToReview);
-    el.imageViewport.addEventListener("wheel", onWheelZoom, { passive: false });
+    el.imageViewport.addEventListener("wheel", onWheel, { passive: false });
+    el.imageViewport.addEventListener("scroll", stopAtPageEdge);
+    new ResizeObserver(applyRoom).observe(el.imageViewport);        // the window or the side panel got another size
     el.imageViewport.addEventListener("mousedown", (e) => { stopGlide(); onPanStart(e); });
     el.imageViewport.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
     window.addEventListener("keydown", onGlobalKeydown);
     // typed text that is not saved yet (the "unsaved" marker): leaving through a link would drop it silently
     window.addEventListener("beforeunload", (event) => {
-        if (!state.unsavedId) return;
+        if (!state.unsavedId && !inlineDirty()) return;
         event.preventDefault();
         event.returnValue = "";
     });
@@ -270,6 +295,7 @@ async function loadPage() {
     state.bubbleOrder = data.bubble_order || "ttb";
     state.layoutCheckedAt = data.layout_checked_at || null;     // "Layout checked" (js/editor-review.js)
     state.trim = data.trim || null;                             // "Crop page": rows left out of the export
+    state.retranslateUndo = data.retranslate_undo || 0;         // the last Retranslate page can still be taken back
     stopTrim();
     document.getElementById("orderSelect").value = state.bubbleOrder;
     renderCleanupButton();
@@ -279,6 +305,7 @@ async function loadPage() {
     state.rawPath = data.raw_path;
     state.hasLines = !!data.has_lines;
     state.selectedIndex = null;
+    state.letterPicks = [];
     state.unsavedId = null;
 
     el.processPrompt.classList.add("hidden");
@@ -293,12 +320,19 @@ async function loadPage() {
         state.preview = !state.letteringTextHidden;
     }
     loadImage();
-    // prefetched page: translate NOW, with the corrections made since (unless that already runs - followRunOnLoad below)
-    if (data.pending_translation && !running) translatePendingPage();
+    // prefetched page: translate NOW, with the corrections made since (unless that already runs - followRunOnLoad below).
+    // Its last try failed or was stopped: ask instead - Back + Forward used to send the same request again by itself
+    // (a server that was overloaded a minute ago, a tight daily limit; user 04.12.2026)
+    state.pendingOffered = false;
+    if (data.pending_translation && !running) {
+        if (data.pending_failed) offerPendingTranslation(data.pending_failed);
+        else translatePendingPage();
+    }
     renderBubbleList();
     renderBubbleDetail();
     prefetchNextPage();
- 
+    offerShortcutsTip();                // once: the keys of the editor (nobody looks for them in Settings)
+
     if (state.bubbles.length && (enterAt === "first" || enterAt === "last")) {
         selectBubble(enterAt === "first" ? 0 : state.bubbles.length - 1, { scroll: false });
     } else if (state.bubbles.length && resumeBubbleIndex !== null) {
@@ -338,7 +372,7 @@ async function translatePendingPage() {
     showRunBar({ kind: "retranslate", step: "translate", elapsed: 0, step_elapsed: 0 }, "pending");
     const stop = watchRun(pageId, (p) => { if (p) showRunBar(p, "pending"); });
     try {
-        const result = await api.pages.retranslate(pageId);
+        const result = await api.pages.retranslate(pageId, false, true);
         stop();
         hideRunBar();
         state.translating.clear();
@@ -359,6 +393,22 @@ async function translatePendingPage() {
         ownRuns -= 1;
         if (followAfter) followRunOnLoad();
     }
+}
+
+/**
+ * A waiting page whose last translation failed or was stopped (pending_failed {at, kind} in the page): not started
+ * again by itself - the bar says why it waits and translates on a click. The user decides: the server may have been
+ * overloaded a minute ago, the key's daily limit may be tight, or it was stopped on purpose (user 04.12.2026).
+ */
+function offerPendingTranslation(failed) {
+    state.pendingOffered = true;             // reportLastRun: the same failure is not reported a second time
+    const at = failed?.at ? new Date(failed.at) : null;
+    const time = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : "";
+    const message = failed?.kind === "cancelled"
+        ? (time ? _("This page waits for its translation - it was stopped at {time}.", { time }) : _("This page waits for its translation - it was stopped."))
+        : (time ? _("This page waits for its translation - the last try at {time} failed: {reason}", { time, reason: translationErrorText(failed, _("an error (details in the app log)")) })
+                : _("This page waits for its translation - the last try failed: {reason}", { reason: translationErrorText(failed, _("an error (details in the app log)")) }));
+    showFailureBar(message, { label: _("Translate now"), run: () => translatePendingPage() });
 }
 
 /** Translations of this page this editor started and waits for itself (followRunOnLoad leaves those alone). */
@@ -407,9 +457,12 @@ function retranslatedText(r) {
  */
 function reportTranslationError(e, { pending = false, bubbleId = null } = {}) {
     if (e.kind === "cancelled") {
-        showNoteBar(bubbleId ? _("Translation stopped - the bubble kept its text.")
-            : pending ? _("Translation stopped - the page has the text read by the OCR. Retranslate page translates it.")
-            : _("Translation stopped - the page is as it was."));
+        if (pending) {                      // it waits for a click now - also when the page is opened again
+            showNoteBar(_("Translation stopped - the page has the text read by the OCR. It is not started again by itself."), 12000,
+                        { label: _("Translate now"), run: () => translatePendingPage() });
+        } else {
+            showNoteBar(bubbleId ? _("Translation stopped - the bubble kept its text.") : _("Translation stopped - the page is as it was."));
+        }
         markRunSeen();
         return;
     }
@@ -420,6 +473,7 @@ function reportTranslationError(e, { pending = false, bubbleId = null } = {}) {
     const reason = translationErrorText(e.info, e.message);
     const retry = bubbleId
         ? { label: _("Retranslate bubble"), run: () => retranslateBubbleById(bubbleId) }
+        : pending ? { label: _("Translate now"), run: () => translatePendingPage() }
         : { label: _("Retranslate page"), run: () => runRetranslate(false, true) };
     showFailureBar(pending ? _("This page was not translated: {reason}", { reason })
         : _("Retranslate failed: {error}", { error: reason }), retry);
@@ -486,6 +540,7 @@ function followRun(first) {
 /** How a run of this page ended (GET /status last_run), once: a failure stays in the bar, a success is a message. */
 function reportLastRun(last, { fresh = false } = {}) {
     if (!last || alreadySeen(last)) return;
+    if (!fresh && state.pendingOffered && last.kind === "retranslate") { rememberSeen(last); return; }
     rememberSeen(last);
     const err = last.error;
     if (err?.kind === "cancelled") {
@@ -539,7 +594,11 @@ function unlockTools() {
     renderCleanupButton();                           // Undo clean: disabled again when the page has no cleaned area
 }
 
+/** Settings > Editor: "prepare the next page in the background" - on unless switched off ("0"; js/settings.js). */
+const PREFETCH_KEY = "okt-prefetch-next";
+
 function prefetchNextPage() {
+    try { if (localStorage.getItem(PREFETCH_KEY) === "0") return; } catch { /* private mode: as by default */ }
     if (!state.flatPageList.length) return;
     const idx = state.flatPageList.findIndex((p) => String(p.page_id) === String(pageId));
     if (idx === -1) return;
@@ -577,7 +636,7 @@ async function showProcessPrompt(error) {
     renderProcessPromptInfo();
     watchOtherRuns();
  
-    const isNotProcessed = !error || /not.*processed/i.test(error.message || "");
+    const isNotProcessed = !error || /not.*processed/i.test(error.detail || error.message || "");
     const msgEl = document.getElementById("processPromptMsg");
  
     if (offline) {
@@ -685,6 +744,7 @@ function renderPageTools() {
         <button class="copy-btn" id="openFolderBtn" title="${_h("Open this page's folder in the file explorer")}">${_h("Open folder")}</button>
         <button class="copy-btn" id="openJsonBtn" title="${_h("Reveal the translation JSON in the file explorer")}">${_h("Open JSON")}</button>
         <button class="copy-btn" id="replaceBtn" title="${_h("Find & replace in the translations of every page of the project (e.g. a term you changed your mind about) - preview first")}">${_h("Find & replace...")}</button>
+        ${state.retranslateUndo ? `<button class="copy-btn" id="undoRetranslateBtn" title="${_h("The last Retranslate page of this page replaced these translations - put them back (bubbles you changed since keep your change)")}">${escapeHtml(_n(state.retranslateUndo, "Bring back the previous translation ({n})", "Bring back the previous translations ({n})"))}</button>` : ""}
         <button class="copy-btn" id="openRawBtn" title="${_h("Reveal the ORIGINAL page file (raw folder) in the file explorer - the Original button shows it here")}">${_h("Show original file")}</button>
         <button class="copy-btn danger" id="excludePageBtn" title="${_h("Remove this page from the list without deleting the file (for stray/junk scans)")}">${_h("Delete page")}</button>
     `;
@@ -710,6 +770,7 @@ function renderPageTools() {
         openReplaceDialog(state.projectId, { initialFind: typed, onDone: reloadAfterReplace() });
     });
     document.getElementById("excludePageBtn").addEventListener("click", excludeCurrentPage);
+    document.getElementById("undoRetranslateBtn")?.addEventListener("click", undoRetranslate);
 }
  
 async function excludeCurrentPage() {
@@ -742,10 +803,12 @@ async function runProcess() {
     el.processBtn.disabled = true;
     el.processStatus.textContent = "";
     // until the backend's first answer: the first step, so something moves at once
-    showRunProgress({ step: "load", steps: ["load", "ocr", "translate", "clean", "save"], elapsed: 0, step_elapsed: 0 });
+    showRunProgress({ step: "load", steps: ["load", "ocr", "clean", "save"], elapsed: 0, step_elapsed: 0 });
     const stop = watchRun(pageId, (p) => { if (p) showRunProgress(p); });
     try {
-        const result = await api.pages.process(pageId);
+        // read + clean only: the page opens and is translated there (bar above the page, Stop) - the cleaning used to
+        // wait for the translation, up to 2 minutes on an overloaded server (user 04.12.2026)
+        const result = await api.pages.process(pageId, true);
         stop();
         el.processStatus.textContent = _("Done - opening the page...");
         await loadPage();
@@ -808,6 +871,10 @@ function unmarkTranslating(ids) {
  * Before 22.11.2026 a key answering 503 only after minutes kept the page in "Retranslating..." with no way out.
  */
 async function runRetranslate(overwriteEdited = false, skipConfirm = false) {
+    if (!state.bubbles.some((b) => !b.skip && (b.text || "").trim())) {     // no text, or all of it skipped / the user's own
+        showToast(_("Nothing to translate on this page"), 3000);
+        return;
+    }
     if (!skipConfirm) {
         // "Don't ask again" in the question (or Settings > Editor) -> this answer every time; Shift+click asks anyway
         const saved = overwriteEdited ? "ask" : retranslateScopePref();
@@ -845,7 +912,12 @@ async function runRetranslate(overwriteEdited = false, skipConfirm = false) {
         hideRunBar();
         state.translating.clear();
         await loadPage();
-        showToast(retranslatedText(result), 3500);
+        if (result.undo) {                  // clicked by mistake? the replaced translations can come back (one step)
+            showNoteBar(retranslatedText(result), 30000, { label: _n(result.undo, "Bring back the previous translation ({n})",
+                "Bring back the previous translations ({n})"), run: undoRetranslate });
+        } else {
+            showToast(retranslatedText(result), 3500);
+        }
     } catch (e) {
         stop();
         if (runBarState() === "run") hideRunBar();
@@ -858,6 +930,24 @@ async function runRetranslate(overwriteEdited = false, skipConfirm = false) {
         btn.disabled = false;
         btn.textContent = originalText;
         btn.title = originalTitle;
+    }
+}
+
+/**
+ * Take the last "Retranslate page" back: the translations it replaced come back (bubbles edited since keep the edit).
+ * Offered in the bar after the retranslation and in More while the backend still has it (POST /retranslate/undo).
+ */
+async function undoRetranslate() {
+    if (!(await saveIfChanged())) return;
+    try {
+        const r = await api.pages.undoRetranslate(pageId);
+        await loadPage();
+        showToast(r.kept
+            ? _n(r.restored, "{n} bubble has its previous translation again; {kept} changed since kept the change",
+                "{n} bubbles have their previous translation again; {kept} changed since kept the change", { kept: r.kept })
+            : _n(r.restored, "{n} bubble has its previous translation again", "{n} bubbles have their previous translation again"), 5000);
+    } catch (e) {
+        showToast(_("Couldn't bring the previous translations back: {error}", { error: e.message }), 6000);
     }
 }
 
@@ -963,10 +1053,23 @@ async function runReocr() {
         btn.title = `${detail}${detail ? " - " : ""}${_("running for {time}", { time: formatElapsed(p.elapsed) })}`;
         if (p.elapsed >= 2 || p.cancel) showRunBar(p, "reocr");
     });
+    let released = false;
+    const release = () => {                 // the page is read: its tools are free again (also while it translates)
+        if (released) return;
+        released = true;
+        stop();
+        unlockTools();
+        ownRuns -= 1;
+        btn.disabled = false;
+        btn.textContent = originalText;
+        btn.title = originalTitle;
+    };
     try {
-        const result = await api.pages.reocr(pageId, options.detectRotation);
+        // new / changed bubbles are translated after the page is shown again (bar above the page), not inside the run
+        const result = await api.pages.reocr(pageId, options.detectRotation, true);
         stop();
         hideRunBar();
+        release();
         await loadPage();
         if (result.translation_error) showTranslationFailure(result.translation_error_info, result.message);
         else showToast(_n(result.bubble_count, "Re-OCR done: {n} bubble, translation kept: {kept}",
@@ -976,12 +1079,7 @@ async function runReocr() {
         hideRunBar();
         notify(_("Re-OCR failed: {error}", { error: e.message }) + "\n" + _("(The previous result is untouched.)"));
     } finally {
-        stop();
-        unlockTools();
-        ownRuns -= 1;
-        btn.disabled = false;
-        btn.textContent = originalText;
-        btn.title = originalTitle;
+        release();
     }
 }
 
@@ -989,26 +1087,45 @@ async function runReinpaint() {
     try {
         const result = await api.pages.reinpaint(pageId);
         refreshPageImage();
-        showToast(result.message);
+        showToast(_("Clean image rebuilt"));
     } catch (e) {
-        if (/line data/i.test(e.message) && (await askOk(`${e.message}\n\n${_("Run Re-OCR now?")}`, { ok: _("Run Re-OCR") }))) await runReocr();
-        else if (!/line data/i.test(e.message)) notify(_("Rebuild failed: {error}", { error: e.message }));
+        const noLines = /line data/i.test(e.detail || e.message);
+        if (noLines && (await askOk(`${e.message}\n\n${_("Run Re-OCR now?")}`, { ok: _("Run Re-OCR") }))) await runReocr();
+        else if (!noLines) notify(_("Rebuild failed: {error}", { error: e.message }));
     }
 }
 
 /**
- * Clean page, or - with "Preview text" on - the page with the translation typeset in (rendered by the server), or -
- * with "Original" on - the raw page as it was imported (what the OCR and the cleaning started from). Same size, so
- * the bubble outlines / Lettering boxes stay where they are.
+ * What the page image shows: "clean" = the clean page; "text" = with the translation typeset in (Preview text, rendered
+ * by the server); "original" = the raw page as it was imported (what the OCR and the cleaning started from). In
+ * Lettering always the clean page: the texts lie over it as pictures of their own (js/editor-lettering-stage.js) - with
+ * a backend older than those pictures the page with the text. Same size, so the outlines / text boxes stay in place.
  */
+function pageImageKind() {
+    if (state.showOriginal) return "original";
+    if (isLettering() && state.letterLayers !== false) return "clean";
+    return state.preview ? "text" : "clean";
+}
+
 function pageImageSrc(bust = false) {
-    const base = state.showOriginal ? api.pages.originalUrl(pageId)
-        : state.preview ? api.pages.renderUrl(pageId) : api.pages.imageUrl(pageId);
+    state.imageKind = pageImageKind();
+    const base = { original: api.pages.originalUrl, text: api.pages.renderUrl, clean: api.pages.imageUrl }[state.imageKind](pageId);
     return bust ? `${base}${base.includes("?") ? "&" : "?"}t=${Date.now()}` : base;
 }
 
-function refreshPageImage() {
+function loadPageImage() {
     el.pageImage.src = pageImageSrc(true);
+}
+
+/** Another image only when the shown one is not the right one any more (mode, Preview text, Original). */
+function showRightPageImage() {
+    if (pageImageKind() !== state.imageKind) loadPageImage();
+}
+
+/** The page's files changed (cleaning, a saved translation...). */
+function refreshPageImage() {
+    loadPageImage();
+    reloadLayout();                     // Lettering: white or black letters by itself follows the clean page
 }
 
 /** "Original": the raw page instead of the clean / typeset one - a quick look at what the text looked like (a line
@@ -1017,7 +1134,7 @@ function toggleOriginal() {
     state.showOriginal = !state.showOriginal;
     document.getElementById("originalBtn").classList.toggle("primary", state.showOriginal);
     el.imageCanvas.classList.toggle("showing-original", state.showOriginal);
-    refreshPageImage();
+    showRightPageImage();
     showToast(state.showOriginal ? _("Original page (as imported) - Original again goes back") : _("Back to the cleaned page"), 2200);
 }
 
@@ -1028,7 +1145,8 @@ function togglePreview() {
     state.preview = !state.preview;
     if (isLettering()) state.letteringTextHidden = !state.preview;
     document.getElementById("previewBtn").classList.toggle("primary", state.preview);
-    refreshPageImage();
+    showRightPageImage();
+    if (isLettering()) applyZoom();                // the texts over the page appear / go
     showToast(isLettering()
         ? (state.preview ? _("Lettering: the text is drawn on the page again")
                          : _("Lettering: text hidden - the clean page under the boxes; Preview text shows it again"))
@@ -1076,6 +1194,15 @@ async function loadChapterNav() {
  
     const current = pages.find((p) => String(p.page_id) === String(pageId));
     if (current) el.pageLabel.textContent = `${current.chapter} / ${current.file_name}`;
+    state.chapterId = current?.chapter_id ?? null;    // "Back" opens this chapter (goToPageList)
+}
+
+/** "Back" in the toolbar: the chapters + pages of the project with this page's chapter open (pagepicker.js). */
+async function goToPageList() {
+    if (state.selectedIndex !== null && !(await saveCurrentBubble())) return;
+    await layoutSaved();
+    const chapter = state.chapterId != null ? `&chapter=${encodeURIComponent(state.chapterId)}` : "";
+    window.location.href = `editor.html?project=${state.projectId}${chapter}`;
 }
  
 /* -------------------------------- image -------------------------------- */
@@ -1105,6 +1232,12 @@ function loadImage() {
  
     const img = el.pageImage;
     img.onload = () => {
+        // the same page in another version (Original, Preview text, after a cleaning): the zoom stays as it is. It was
+        // counted anew from the space left at that moment, so the page jumped from e.g. 58% to 52%
+        if (state.imageReady && img.naturalWidth === state.naturalW && img.naturalHeight === state.naturalH) {
+            applyZoom();
+            return;
+        }
         state.naturalW = img.naturalWidth;
         state.naturalH = img.naturalHeight;
         state.baseScale = el.imageViewport.clientHeight / state.naturalH;
@@ -1132,12 +1265,75 @@ function loadImage() {
     img.src = pageImageSrc();
 }
  
-function onWheelZoom(event) {
+function onWheel(event) {
     stopGlide();
-    if (!event.ctrlKey && !event.metaKey) return; // plain scroll = native pan, left alone
+    if (!event.ctrlKey && !event.metaKey) { rollPage(event); return; }      // plain scroll = the browser's own
     event.preventDefault();
     // Ctrl+wheel zooms at the mouse pointer (the point under it stays there); the buttons zoom at the middle
     setZoom(state.zoomFactor * (event.deltaY < 0 ? 1.1 : 0.9), { persist: true, at: { x: event.clientX, y: event.clientY } });
+}
+
+/* ---- the empty room around a page larger than the view ----
+ * Half a view on every side, so any place of the page can be brought to the middle - a bubble at the page's edge could
+ * not be (user 23.12.2026): the view ended with the page. Only on an axis where the page does not fit: one that fits
+ * is seen whole. What moves by itself (arrows, a list row, a cleaned area) still stops at the page's edges, and so
+ * does the wheel - it goes on into the room when it is turned again; the middle button and the scrollbars go there
+ * straight away.
+ */
+function applyRoom() {
+    if (!state.naturalW || !el.imageCanvas.getClientRects().length) return;
+    const vp = el.imageViewport, canvas = el.imageCanvas;
+    const scale = state.baseScale * state.zoomFactor;
+    const x = state.naturalW * scale > vp.clientWidth ? `${Math.round(vp.clientWidth / 2)}px` : "";
+    const y = state.naturalH * scale > vp.clientHeight + 1 ? `${Math.round(vp.clientHeight / 2)}px` : "";
+    if (canvas.style.marginLeft === x && canvas.style.marginTop === y) return;
+    const before = { left: canvas.offsetLeft, top: canvas.offsetTop };
+    Object.assign(canvas.style, { marginLeft: x, marginRight: x, marginTop: y, marginBottom: y });
+    vp.scrollLeft += canvas.offsetLeft - before.left;           // what is in view stays where it is
+    vp.scrollTop += canvas.offsetTop - before.top;
+}
+
+/** The scroll positions that show the page's own edges: {left, top, right, bottom} (without a room: the whole range). */
+function pageEdges() {
+    const vp = el.imageViewport, style = el.imageCanvas.style;
+    const x = parseFloat(style.marginLeft) || 0, y = parseFloat(style.marginTop) || 0;
+    return { left: x, right: Math.max(x, vp.scrollWidth - vp.clientWidth - x),
+             top: y, bottom: Math.max(y, vp.scrollHeight - vp.clientHeight - y) };
+}
+
+/** A scroll position kept within the page's edges. */
+function withinPage({ left, top }) {
+    const edge = pageEdges();
+    return { left: Math.max(edge.left, Math.min(left, edge.right)), top: Math.max(edge.top, Math.min(top, edge.bottom)) };
+}
+
+const ROLL_PAUSE_MS = 300;              // the wheel stands still this long: the next turn is a new one
+let roll = null;                        // one turn of the wheel: {at, open: {left: may it leave the page here?, ...}, held}
+
+/** Which edges of the page are reached: the view shows the edge itself or the room behind it. */
+function edgesReached() {
+    const vp = el.imageViewport, edge = pageEdges();
+    return { left: vp.scrollLeft <= edge.left + 1, right: vp.scrollLeft >= edge.right - 1,
+             top: vp.scrollTop <= edge.top + 1, bottom: vp.scrollTop >= edge.bottom - 1 };
+}
+
+function rollPage(event) {
+    const now = performance.now();
+    if (!roll || now - roll.at > ROLL_PAUSE_MS) roll = { at: now, open: edgesReached(), held: {} };
+    roll.at = now;
+    const across = event.deltaX || (event.shiftKey ? event.deltaY : 0), down = event.shiftKey ? 0 : event.deltaY;
+    const { held } = roll;
+    if ((across < 0 && held.left) || (across > 0 && held.right) || (down < 0 && held.top) || (down > 0 && held.bottom)) event.preventDefault();
+}
+
+/** The wheel brought the page's edge into view: it stops there (scroll event). */
+function stopAtPageEdge() {
+    if (!roll || performance.now() - roll.at > ROLL_PAUSE_MS) return;
+    const vp = el.imageViewport, edge = pageEdges();
+    if (!roll.open.left && vp.scrollLeft < edge.left) { roll.held.left = true; vp.scrollLeft = edge.left; }
+    if (!roll.open.right && vp.scrollLeft > edge.right) { roll.held.right = true; vp.scrollLeft = edge.right; }
+    if (!roll.open.top && vp.scrollTop < edge.top) { roll.held.top = true; vp.scrollTop = edge.top; }
+    if (!roll.open.bottom && vp.scrollTop > edge.bottom) { roll.held.bottom = true; vp.scrollTop = edge.bottom; }
 }
 
 /** Middle mouse button (the wheel) held down + drag = move the page in the view (the browser's autoscroll is off). */
@@ -1146,6 +1342,7 @@ function onPanStart(event) {
     event.preventDefault();
     const vp = el.imageViewport;
     const sx = event.clientX, sy = event.clientY, left = vp.scrollLeft, top = vp.scrollTop;
+    roll = null;
     vp.classList.add("panning");
     const move = (e) => {
         vp.scrollLeft = left - (e.clientX - sx);
@@ -1164,6 +1361,15 @@ function zoomBy(factor) {
     setZoom(state.zoomFactor * factor, { persist: true });
 }
  
+/** Fit height: to the view as it is now - the window may have another size than when the page was opened. */
+function fitToHeight() {
+    if (!state.naturalH) return;
+    const scale = state.baseScale * state.zoomFactor;
+    state.baseScale = el.imageViewport.clientHeight / state.naturalH;
+    state.zoomFactor = scale / state.baseScale;         // the zoom on the screen, told by the new measure
+    setZoom(1, { persist: true });
+}
+
 /** Zoom factor at which the page is ~80% of the view wide. */
 function widthFactor() {
     return (el.imageViewport.clientWidth * 0.8) / (state.naturalW * state.baseScale);
@@ -1175,6 +1381,44 @@ function fitToWidth() {
     setZoom(widthFactor());
     localStorage.setItem(zoomStorageKey(), "width");
     closeFitWidthTip();
+}
+
+/* ---- keyboard tip: shown once (the first page opened in the editor) - nobody looks for shortcuts in Settings ---- */
+const KEYS_TIP_KEY = "okt-tip-shortcuts";            // "off" = seen and closed
+
+function offerShortcutsTip() {
+    try { if (localStorage.getItem(KEYS_TIP_KEY) === "off") return; } catch { return; }
+    if (document.getElementById("keysTip") || document.getElementById("tallPageTip")) return;
+    const keys = currentBindings();
+    const k = (id) => (keys[id] ? `<kbd>${escapeHtml(formatCombo(keys[id]))}</kbd>` : "");
+    const pair = (a, b) => [k(a), k(b)].filter(Boolean).join(" ");
+    const rows = [
+        [pair("prevBubble", "nextBubble"), _h("previous / next bubble")],
+        [pair("prevPage", "nextPage"), _h("previous / next page")],
+        [k("save"), _h("save the translation")],
+        [k("toggleMode"), _h("Translate / Lettering")],
+        [k("cleanArea"), _h("clean an area (draw it)")],
+        [k("toggleOriginal"), _h("the original page / back")],
+        [k("help"), _h("Help")],
+    ].filter(([key]) => key);
+    const tip = document.createElement("div");
+    tip.id = "keysTip";
+    tip.className = "editor-tip tip-right";
+    tip.setAttribute("role", "dialog");
+    tip.setAttribute("aria-label", _("Tip: keyboard shortcuts"));
+    tip.innerHTML = `
+        <button type="button" class="editor-tip-close" title="${_h("Close")}" aria-label="${_h("Close")}">&times;</button>
+        <b>${_h("The keyboard is quicker")}</b>
+        <dl class="keys-tip-list">${rows.map(([key, what]) => `<dt>${key}</dt><dd>${what}</dd>`).join("")}</dl>
+        <p class="text-muted">${_h("All of them, and your own keys: {where}. The arrows do not move bubbles while you type in a text field.", { where: `<a href="settings.html#shortcuts">${_h("Settings > Keyboard shortcuts")}</a>` })}</p>
+        <div class="editor-tip-actions"><span></span><span class="editor-tip-buttons"><button type="button" class="primary" data-act="ok">${_h("Got it")}</button></span></div>`;
+    const close = () => {
+        try { localStorage.setItem(KEYS_TIP_KEY, "off"); } catch { /* not critical */ }
+        tip.remove();
+    };
+    tip.querySelector(".editor-tip-close").addEventListener("click", close);
+    tip.querySelector('[data-act="ok"]').addEventListener("click", close);
+    document.querySelector(".image-pane")?.appendChild(tip);
 }
 
 /* ---- tall page tip: a webtoon strip fitted to the height is a narrow ribbon; Fit width is hidden in More ---- */
@@ -1238,6 +1482,7 @@ function setZoom(factor, { persist = false, at = null } = {}) {
     const ax = at ? Math.max(0, Math.min(at.x - v.left, vp.clientWidth)) : vp.clientWidth / 2;
     const ay = at ? Math.max(0, Math.min(at.y - v.top, vp.clientHeight)) : vp.clientHeight / 2;
     let cx = 0, cy = 0;
+    const had = keep ? { from: pageEdges(), left: vp.scrollLeft, top: vp.scrollTop } : null;
     if (keep) {
         const off = canvasOffset();
         cx = (vp.scrollLeft + ax - off.x) / before;
@@ -1250,7 +1495,13 @@ function setZoom(factor, { persist = false, at = null } = {}) {
     if (keep) {
         const scale = state.baseScale * state.zoomFactor;
         const off = canvasOffset();
-        vp.scrollTo({ left: off.x + cx * scale - ax, top: off.y + cy * scale - ay, behavior: "auto" });
+        const to = { left: off.x + cx * scale - ax, top: off.y + cy * scale - ay };
+        // the room around the page comes into view only when it was there already (zooming out at the page's edge)
+        const page = withinPage(to);
+        if (had.left >= had.from.left - 1 && had.left <= had.from.right + 1) to.left = page.left;
+        if (had.top >= had.from.top - 1 && had.top <= had.from.bottom + 1) to.top = page.top;
+        vp.scrollTo({ ...to, behavior: "auto" });
+        placeInline();                  // again: only now is it known which part of the page is in view
     }
     if (persist) localStorage.setItem(zoomStorageKey(), String(state.zoomFactor));
 }
@@ -1262,12 +1513,14 @@ function applyZoom() {
     const h = state.naturalH * scale;
     el.imageCanvas.style.width = `${w}px`;
     el.imageCanvas.style.height = `${h}px`;
+    applyRoom();
     // percent of the image's own pixels: the factor is relative to "fit height", which read "2915%" for a webtoon
     // strip fitted to the width
     el.zoomLabel.textContent = `${Math.round(scale * 100)}%`;
     renderBubbleOutlines(scale);
     renderTrim(scale);                  // the cut-off part of the page, shaded ("Crop page", js/editor-trim.js)
     renderOcrDebug();                   // OCR debug view on top (labels follow the zoom)
+    placeInline();                      // the field of a double-clicked text (js/editor-inline.js)
 }
  
 function bubbleRect(bubble, scale) {
@@ -1284,7 +1537,7 @@ function renderBubbleOutlines(scale) {
         renderLetteringOverlay(scale);
         return;
     }
-    el.imageCanvas.querySelectorAll(".letter-area").forEach((n) => n.remove());
+    clearStage();
     state.bubbles.forEach((bubble, index) => {
         const rect = bubbleRect(bubble, scale);
         const box = document.createElement("div");
@@ -1293,7 +1546,8 @@ function renderBubbleOutlines(scale) {
         box.style.top = `${rect.y}px`;
         box.style.width = `${rect.w}px`;
         box.style.height = `${rect.h}px`;
-        box.title = _("Bubble {n} (Shift+click: merge with the selected bubble)", { n: index + 1 });
+        box.dataset.id = bubble.bubble_id;
+        box.title = _("Bubble {n} - double-click: edit the translation here; Shift+click: merge with the selected bubble", { n: index + 1 });
         const badge = document.createElement("span");
         badge.className = "bubble-index";
         badge.textContent = String(index + 1);
@@ -1327,9 +1581,7 @@ function scrollToBubble(index, { instant = false } = {}) {
     const target = () => {
         const rect = bubbleRect(bubble, state.baseScale * state.zoomFactor);
         const off = canvasOffset();
-        const clamp = (v, most) => Math.max(0, Math.min(v, most));
-        return { left: clamp(off.x + rect.x + rect.w / 2 - vp.clientWidth / 2, vp.scrollWidth - vp.clientWidth),
-                 top: clamp(off.y + rect.y + rect.h / 2 - vp.clientHeight / 2, vp.scrollHeight - vp.clientHeight) };
+        return withinPage({ left: off.x + rect.x + rect.w / 2 - vp.clientWidth / 2, top: off.y + rect.y + rect.h / 2 - vp.clientHeight / 2 });
     };
     if (instant) {
         stopGlide();
@@ -1461,7 +1713,7 @@ function renderBubbleList() {
         const textFixed = bubble.text_raw && bubble.text_raw !== bubble.text;
         const row = document.createElement("div");
         row.className = "bubble-row" + (index === state.selectedIndex ? " selected" : "") + (isSkipped ? " skipped" : "")
-            + (isMergePick(bubble.bubble_id) ? " merge-pick" : "");
+            + (isMergePick(bubble.bubble_id) ? " merge-pick" : "") + (isLetterPick(bubble.bubble_id) ? " letter-pick" : "");
         const translating = state.translating.has(bubble.bubble_id);
         const preview = translating ? `<span class="translating">${_h("Translating...")}</span>`
             : isSkipped
@@ -1479,14 +1731,34 @@ function renderBubbleList() {
             ${bubble.split_check && !isSkipped ? `<span class="bubble-tag warn" title="${_h("Part of a split bubble whose translation could not be divided cleanly - check it (saving or retranslating clears this)")}">${_h("check translation")}</span>` : ""}
             ${statusMarkHtml(bubbleStatus(bubble))}
         `;
-        row.addEventListener("click", (e) => (e.shiftKey ? toggleMergePick(index) : selectBubble(index)));
+        // Shift+click: another text to edit together (Lettering) / another bubble to merge with (Translate)
+        row.addEventListener("click", (e) => (!e.shiftKey ? selectBubble(index) : isLettering() ? toggleLetterPick(index) : toggleMergePick(index)));
+        row.addEventListener("mousedown", (e) => { if (e.shiftKey) e.preventDefault(); });      // no text selection
         el.bubbleList.appendChild(row);
     });
 }
  
  
+/**
+ * The selected row stays visible in the list, with its neighbour on the side it moves to: going down with the arrow
+ * keys the selected bubble is the second-to-last row in view, going up the second one. With many bubbles the selection
+ * used to walk out of the list and it had to be scrolled by hand (user 04.12.2026).
+ */
+function keepRowInView(index) {
+    const list = el.bubbleList;
+    const row = list?.children[index];
+    if (!row || list.scrollHeight <= list.clientHeight) return;
+    const next = list.children[index + 1] || row;
+    const prev = list.children[index - 1] || row;
+    const box = list.getBoundingClientRect();
+    const below = next.getBoundingClientRect().bottom - box.bottom;     // > 0: the next row is hidden below
+    const above = box.top - prev.getBoundingClientRect().top;           // > 0: the previous row is hidden above
+    if (below > 0) list.scrollTop += below + 4;
+    else if (above > 0) list.scrollTop -= above + 4;
+}
+
 /* ------------------------------ bubble detail ---------------------------- */
- 
+
 async function selectBubble(index, { scroll = true, save = true } = {}) {
     if (save && state.selectedIndex !== null && state.selectedIndex !== index) {
         const ok = await saveCurrentBubble();
@@ -1496,8 +1768,10 @@ async function selectBubble(index, { scroll = true, save = true } = {}) {
         state.mergePicks = [];          // picks belong to the bubble they would be merged into
         cancelSplit();                  // so do the lines picked for a split
     }
+    state.letterPicks = [];             // Lettering: one text again (Shift+click sets its picks after this)
     state.selectedIndex = index;
     renderBubbleList();
+    keepRowInView(index);
     applyZoom();
     renderBubbleDetail();
     renderMergeBar();
@@ -1848,10 +2122,46 @@ async function afterSourceChange(id, choice) {
     }
 }
 
+/**
+ * The original text was emptied: the bubble can become the user's own text - a translator's note or the Polish text
+ * of that lettering (asked 15.12.2026: a note over an OCR bubble meant Delete + Add bubble + paste). -> "note" /
+ * "target", or null. Same names as Add bubble's typed choice (askTypedBubble).
+ */
+async function askOwnTextKind() {
+    const { choice } = await choose({
+        title: _("No original text"),
+        html: `<p>${_h("Without the original text there is nothing to translate. The bubble can stay as your own text instead: drawn as you type it in Translated text, not translated and not stored in the memory. Its original letters are still erased.")}</p>
+               <dl class="typed-kinds">
+                   <dt>${_h("Translator's note")}</dt><dd>${_h("your own addition that the original does not have.")}</dd>
+                   <dt>${_h("Polish text")}</dt><dd>${_h("you write the Polish text of this lettering yourself.")}</dd>
+               </dl>
+               <p class="text-muted" style="font-size:12px;">${_h("To remove the bubble use Delete; to leave the original on the page, Skip.")}</p>`,
+        buttons: [
+            { id: "cancel", label: _("Cancel"), left: true },
+            { id: "target", label: _("Polish text") },
+            { id: "note", label: _("Translator's note"), primary: true },
+        ],
+    });
+    return choice === "note" || choice === "target" ? choice : null;
+}
+
 async function saveSourceText(newText) {
     const bubble = state.bubbles[state.selectedIndex];
     const text = (newText || "").trim();
-    if (!text) { notify(_("Source text can't be empty (use Skip or Delete instead).")); return; }
+    if (!text) {
+        const kind = await askOwnTextKind();
+        if (!kind) return;
+        try {
+            const result = await api.pages.patchBubble(pageId, bubble.bubble_id, { own_text: true, own_kind: kind });
+            replaceCurrentBubble(result.bubble);
+            if (result.reinpainted) refreshPageImage();
+            showToast(_("Now your own text - type it in Translated text and press Save"), 5000);
+            document.getElementById("translationInput")?.focus();
+        } catch (e) {
+            notify(_("Couldn't save source text: {error}", { error: e.message }));
+        }
+        return;
+    }
     if (text === bubble.text) { renderBubbleDetail(); return; }
     const before = bubble.text;
     try {
@@ -1999,7 +2309,7 @@ async function reloadBubbles(selectId) {
     renderBubbleList();
     renderBubbleDetail();
     applyZoom();
-    refreshPageImage();
+    loadPageImage();
     renderMergeBar();
     invalidateOcrDebug();                             // a Re-OCR / bubble edit changed the readings
     if (isLettering()) await enterCurrentMode();      // text areas follow the new bubbles
@@ -2107,7 +2417,8 @@ function setDrawMode(mode, targetId = null) {
             : currentCleanTool().hint,
         add: _("Drag a rectangle over the text - or over an empty spot for your own text (Esc cancels)"),
     };
-    if (mode) showToast(hints[mode] || _("Drag a rectangle over the text (Esc cancels)"), 3500);
+    renderPolygonHint();                // the polygon's keys stay on the page while it is drawn (the message goes)
+    if (mode && !(mode === "clean" && cleanShape() === "polygon")) showToast(hints[mode] || _("Drag a rectangle over the text (Esc cancels)"), 3500, null, { hint: true });
 }
 
 /* ------------------------------ clean tools (one button + a list, like a GIMP tool group) ------------------------------ */
@@ -2266,12 +2577,22 @@ async function cleanArea(box, points = null) {
         const result = await api.pages.addCleanup(pageId, box, tool.id, points ? "polygon" : cleanShape() === "ellipse" ? "ellipse" : "rect", points);
         state.cleanups = result.cleanups;
         renderCleanupButton();
+        if (result.unchanged) {                 // nothing in the area changed: not added to Undo clean
+            showToast(tool.id === "text" || tool.id === "text_ai"
+                ? _("{tool}: nothing changed - the letters in this area are erased already. Nothing was added to Undo clean.", { tool: tool.label })
+                : _("{tool}: nothing changed in this area. Nothing was added to Undo clean.", { tool: tool.label }), 5000);
+            return;
+        }
         refreshPageImage();
         // Erase text says what filled the holes ("I don't know what it erased with")
         const used = (result.filled || []).map((m) => FILLED_WITH[m] || m);
         showToast(used.length ? _("{tool}: done ({how}) - Undo clean takes it back", { tool: tool.label, how: used.join(" + ") })
                               : _("{tool}: done - Undo clean takes it back", { tool: tool.label }), used.length ? 5000 : undefined);
     } catch (err) {
+        if (err.status === 422 && /No text was found/i.test(err.detail || "")) {     // Erase text over no letters
+            showToast(_("{tool}: no text found in this area - nothing was changed or added to Undo clean. Draw it over the letters, or use Clean area / Redraw (AI) for marks the OCR cannot read.", { tool: tool.label }), 7000);
+            return;
+        }
         showToast(_("{tool} failed: {error}", { tool: tool.label, error: err.message }), 6000);
         if (tool.ai) loadLamaState();                   // the model may have been removed meanwhile
     }
@@ -2312,16 +2633,55 @@ function openCleanupMenu(anchor) {
     const r = anchor.getBoundingClientRect();
     Object.assign(menu.style, { left: `${r.left}px`, top: `${r.bottom + 4}px` });
     const mark = markCleanup;
-    const close = () => { menu.remove(); mark(null); document.removeEventListener("mousedown", outside, true); };
+    // an area outside the view: the view glides to it while it is pointed at, and back to where it was when the pointer
+    // leaves the list without a pick - the outline alone was drawn off screen (user 04.12.2026)
+    const vp = el.imageViewport;
+    const home = { left: vp.scrollLeft, top: vp.scrollTop };
+    let moved = false;
+    const goHome = () => { if (moved) { moved = false; glideTo(() => home); } };
+    const close = (picked = false) => {
+        menu.remove();
+        mark(null);
+        document.removeEventListener("mousedown", outside, true);
+        if (!picked) goHome();
+    };
     const outside = (e) => { if (!menu.contains(e.target)) close(); };
     menu.querySelectorAll("button[data-i]").forEach((b) => {
         const { box, shape, points } = state.cleanups[parseInt(b.dataset.i, 10)];
-        b.addEventListener("mouseenter", () => mark(box, shape, points));
+        b.addEventListener("mouseenter", () => {
+            mark(box, shape, points);
+            if (!areaInView(box)) { moved = true; glideTo(() => areaTarget(box)); }
+        });
         b.addEventListener("mouseleave", () => mark(null));
-        b.addEventListener("click", () => { close(); undoCleanup(false, parseInt(b.dataset.i, 10)); });
+        b.addEventListener("click", () => { close(true); undoCleanup(false, parseInt(b.dataset.i, 10)); });
     });
-    menu.querySelector("button[data-all]").addEventListener("click", () => { close(); undoCleanup(true); });
+    menu.addEventListener("mouseleave", goHome);
+    menu.querySelector("button[data-all]").addEventListener("click", () => { close(true); undoCleanup(true); });
     document.addEventListener("mousedown", outside, true);
+}
+
+/** An area of the image (image pixels [x1, y1, x2, y2]) in the view's scroll coordinates. */
+function areaRect(box) {
+    const s = state.baseScale * state.zoomFactor;
+    const off = canvasOffset();
+    const x1 = Math.min(box[0], box[2]) * s + off.x, x2 = Math.max(box[0], box[2]) * s + off.x;
+    const y1 = Math.min(box[1], box[3]) * s + off.y, y2 = Math.max(box[1], box[3]) * s + off.y;
+    return { x1, y1, x2, y2 };
+}
+
+/** The whole area is visible in the view (with a small margin). */
+function areaInView(box) {
+    const vp = el.imageViewport;
+    const a = areaRect(box);
+    return a.x1 >= vp.scrollLeft + 8 && a.x2 <= vp.scrollLeft + vp.clientWidth - 8
+        && a.y1 >= vp.scrollTop + 8 && a.y2 <= vp.scrollTop + vp.clientHeight - 8;
+}
+
+/** Scroll position that puts the area in the middle of the view. */
+function areaTarget(box) {
+    const vp = el.imageViewport;
+    const a = areaRect(box);
+    return withinPage({ left: (a.x1 + a.x2) / 2 - vp.clientWidth / 2, top: (a.y1 + a.y2) / 2 - vp.clientHeight / 2 });
 }
 
 function onDrawStart(event) {
@@ -2390,7 +2750,7 @@ function onDrawStart(event) {
             } catch (err) {
                 // the OCR sees nothing here (drawn sound effect, hand lettering, an empty spot for a note):
                 // the user types the text and says what it is
-                if (!/No text was found/i.test(err.message || "")) throw err;
+                if (!/No text was found/i.test(err.detail || "")) throw err;
                 const typed = await askTypedBubble();
                 if (!typed) { showToast(_("No bubble added"), 1800); return; }
                 if (typed.kind === "note" || typed.kind === "target") {
@@ -2480,7 +2840,33 @@ function polygonKey(event) {
     showToast(_("Cancelled"), 1500);
 }
 
+/**
+ * The keys of the polygon, on the page while one is clicked (and while the polygon shape waits for its first corner):
+ * the message at the start went away after 3.5 s and nothing said that Enter closes the shape (user 04.12.2026).
+ */
+function renderPolygonHint() {
+    let hint = document.getElementById("polygonHint");
+    const on = state.drawMode === "clean" && cleanShape() === "polygon";
+    if (!on) { hint?.remove(); return; }
+    if (!hint) {
+        hint = document.createElement("div");
+        hint.id = "polygonHint";
+        hint.className = "draw-hint";
+        hint.setAttribute("role", "status");
+        document.querySelector(".image-pane")?.appendChild(hint);
+    }
+    const n = poly ? poly.points.length : 0;
+    const kbd = (k) => `<kbd>${escapeHtml(k)}</kbd>`;
+    hint.innerHTML = n === 0
+        ? `<b>${escapeHtml(currentCleanTool().label)} ${SHAPE_ICONS.polygon}</b> ${_h("Click the first corner of the area.")} ${_h("{esc} cancels", { esc: kbd("Esc") })}`
+        : `<b>${escapeHtml(_n(n, "{n} corner", "{n} corners"))}</b> `
+          + (n >= 3 ? _h("{enter}, a double-click or a click on the first corner closes the area", { enter: kbd("Enter") })
+                    : _h("click the next corner (at least 3)"))
+          + ` · ${_h("{bs} takes a corner back", { bs: kbd("Backspace") })} · ${_h("{esc} cancels", { esc: kbd("Esc") })}`;
+}
+
 function renderPolygon() {
+    renderPolygonHint();
     const s = state.baseScale * state.zoomFactor;
     const w = el.imageCanvas.clientWidth, h = el.imageCanvas.clientHeight;
     poly.svg.setAttribute("width", w);
@@ -2499,6 +2885,7 @@ function cancelPolygon() {
     window.removeEventListener("keydown", polygonKey, true);
     el.imageCanvas.removeEventListener("dblclick", polygonDoubleClick);
     poly = null;
+    renderPolygonHint();
 }
 
 function finishPolygon() {
@@ -2587,35 +2974,54 @@ async function retranslateBubbleIds(ids) {
                      : _("Parts translated"), failed ? 5000 : 1800);
 }
 
+// The backend translates one thing per page at a time (a second request got 409 "a translation of this page is
+// running"): Retranslate bubble pressed on another bubble meanwhile waits here for its turn instead of failing.
+let bubbleQueue = Promise.resolve();
+
 async function retranslateCurrentBubble(silent = false) {
     const bubble = state.bubbles[state.selectedIndex];
+    if (!bubble || state.translating.has(bubble.bubble_id)) return;
     const edited = (bubble.translation || "") !== (bubble.ai_translation || "");
     if (!silent && edited && !(await askOk(_("This translation was edited. Retranslate and overwrite it?"), { ok: _("Retranslate bubble") }))) return;
-    ownRuns += 1;
-    state.translating.add(bubble.bubble_id);
+    const id = bubble.bubble_id;
+    state.translating.add(id);                       // shown as "Translating..." while it waits for its turn too
     renderBubbleList();
     renderBubbleDetail();
+    const turn = bubbleQueue.then(() => retranslateBubbleNow(id));
+    bubbleQueue = turn.catch(() => {});
+    return turn;
+}
+
+async function retranslateBubbleNow(id) {
+    const live = () => state.bubbles.find((b) => b.bubble_id === id);
+    const redraw = () => {
+        renderBubbleList();
+        if (state.bubbles[state.selectedIndex]?.bubble_id === id) renderBubbleDetail();
+    };
+    if (!live()) { state.translating.delete(id); redraw(); return; }   // deleted / merged while it waited
+    ownRuns += 1;
     lockTools("bubble");
     // a slow server: the bar above the page with the wait and Stop (the backend tracks it like a page translation)
     const stop = watchRun(pageId, (p) => { if (p && (p.elapsed >= 3 || p.cancel)) showRunBar(p, "bubble"); });
     try {
-        const result = await api.pages.retranslateBubble(pageId, bubble.bubble_id);
+        const result = await api.pages.retranslateBubble(pageId, id);
         stop();
         if (runBarState() === "run") hideRunBar();
-        bubble.translation = result.translation;
-        bubble.ai_translation = result.ai_translation;
-        state.translating.delete(bubble.bubble_id);
-        sourceChanged.delete(bubble.bubble_id);
-        renderBubbleList();
-        renderBubbleDetail();
+        const bubble = live();                       // the list may have been reloaded meanwhile: the current object
+        if (bubble) {
+            bubble.translation = result.translation;
+            bubble.ai_translation = result.ai_translation;
+        }
+        state.translating.delete(id);
+        sourceChanged.delete(id);
+        redraw();
         showToast(_("Bubble retranslated"));
     } catch (e) {
         stop();
         if (runBarState() === "run") hideRunBar();
-        state.translating.delete(bubble.bubble_id);   // the old text comes back
-        renderBubbleList();
-        renderBubbleDetail();
-        reportTranslationError(e, { bubbleId: bubble.bubble_id });
+        state.translating.delete(id);                // the old text comes back
+        redraw();
+        reportTranslationError(e, { bubbleId: id });
     } finally {
         stop();
         unlockTools();
@@ -2631,6 +3037,7 @@ function retranslateBubbleById(id) {
 }
  
 let saveInFlight = false;
+let saving = Promise.resolve();                 // the last save: resolves when it is over (js/editor-inline.js waits for it)
  
 function setNavButtonsDisabled(disabled) {
     ["saveBtn", "prevBtn", "nextBtn"].forEach((id) => {
@@ -2640,6 +3047,7 @@ function setNavButtonsDisabled(disabled) {
 }
  
 async function saveCurrentBubble() {
+    if (isLettering()) return commitInline();       // no field here but the one opened by a double-click on the page
     if (state.selectedIndex === null) return true;
     if (saveInFlight) return false; // block concurrent save = block duplicate POSTs
  
@@ -2660,6 +3068,24 @@ async function saveCurrentBubble() {
         return true;
     }
 
+    return storeTranslation(bubble, newValue);
+}
+
+/** Text typed on the page (js/editor-inline.js) into the panel's field: its height and "unsaved" marker follow. */
+function typeTranslation(value) {
+    const field = document.getElementById("translationInput");
+    if (!field || field.disabled || field.value === value) return;
+    field.value = value;
+    field.dispatchEvent(new Event("input"));
+}
+
+/** Store the user's translation of a bubble: into the page and the correction memory. -> saved? */
+function storeTranslation(bubble, newValue) {
+    saving = sendTranslation(bubble, newValue);
+    return saving;
+}
+
+async function sendTranslation(bubble, newValue) {
     saveInFlight = true;
     setNavButtonsDisabled(true);
     try {
@@ -2674,7 +3100,7 @@ async function saveCurrentBubble() {
         state.unsavedId = null;
         renderBubbleList();
         recordLastEdit();
-        if (state.preview) refreshPageImage();      // the typeset text follows what was just saved
+        if (state.preview && !isLettering()) refreshPageImage();      // the typeset text follows what was just saved
         showToast(result.correction_id ? _("Saved") : _("Saved (not added to memory: duplicate/too short)"));
         flashInlineStatus(_("Saved \u2713"));
         offerGlossarySuggestions(result.glossary_suggestions,
@@ -3028,6 +3454,7 @@ async function navigateToAdjacentPage(direction) {
     }
  
     const target = state.flatPageList[targetIdx];
+    await layoutSaved();
     if (direction > 0) await reviewBeforeNextPage();    // review mode "Next page: accept ..." (editor-review.js)
     const enter = direction > 0 ? "first" : "last";
     window.location.href = `editor.html?project=${state.projectId}&page=${target.page_id}&enterAt=${enter}`;
@@ -3063,13 +3490,15 @@ async function goToNextToReview() {
         return;
     }
     if (state.selectedIndex !== null && !(await saveCurrentBubble())) return;
+    await layoutSaved();
     await reviewBeforeNextPage();
     window.location.href = `editor.html?project=${state.projectId}&page=${target.page_id}&enterAt=first`;
 }
 
 /**
  * Keys of the editor through the shortcut registry (js/shortcuts.js; the user's own keys from Settings). Fixed:
- * Escape cancels a drawing / merge picks / split. While typing in a text field only the "also while typing"
+ * Escape cancels a drawing / merge picks / split, in Lettering also several selected texts; Ctrl+A / Ctrl+Z there =
+ * every text / undo. While typing in a text field only the "also while typing"
  * actions fire (Ctrl+Enter save, Alt+L mode, ...), so arrows still move the cursor. Help ("?") is help.js's.
  */
 function onGlobalKeydown(event) {
@@ -3079,6 +3508,8 @@ function onGlobalKeydown(event) {
     if (event.key === "Escape" && isSplitting()) { cancelSplit(); applyZoom(); return; }
     const t = document.activeElement;
     const typing = !!t && (t.isContentEditable || ["TEXTAREA", "INPUT", "SELECT"].includes(t.tagName));
+    if (inlineKey(event, actionFor(event, { typing, scopes: ["global", "editor", "translate"] }) === "save")) { event.preventDefault(); return; }
+    if (letteringKey(event, typing)) { event.preventDefault(); return; }       // Esc, Ctrl+A, Ctrl+Z in Lettering
     const action = actionFor(event, { typing, scopes: ["global", "editor", isLettering() ? "lettering" : "translate"] });
     if (!action || action === "help") return;
     event.preventDefault();
@@ -3101,6 +3532,7 @@ function onGlobalKeydown(event) {
 
 /** Save the open translation only if it was changed (a mode switch / export must not stamp it "accepted"). */
 async function saveIfChanged() {
+    if (isLettering()) return commitInline();
     const textarea = document.getElementById("translationInput");
     if (state.selectedIndex === null || !textarea) return true;
     if (textarea.value.trim() === (state.bubbles[state.selectedIndex].translation || "")) return true;

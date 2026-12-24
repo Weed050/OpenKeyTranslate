@@ -15,7 +15,8 @@ import { renderSidebar } from "./nav.js";
 import { diffHtml } from "./diff.js";
  
 import { askOk, notify } from "./dialogs.js";
-import { ready, _, _n, _h, locale } from "./lang.js";
+// escHtml escapes quotes too: escapeHtml(...) also goes into value="..." / title="..." (js/editor-shared.js)
+import { ready, _, _n, _h, locale, escHtml as escapeHtml } from "./lang.js";
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
  
@@ -412,13 +413,7 @@ function formatDate(iso) {
     if (!iso) return _("unknown date");
     return new Date(iso).toLocaleString(locale());
 }
- 
-function escapeHtml(text) {
-    const div = document.createElement("div");
-    div.textContent = text;
-    return div.innerHTML;
-}
- 
+
 document.getElementById("memorySearchInput")?.addEventListener("input", () => { shownCount = CHUNK; renderList(); });
 
 /* column headers: first click = the natural direction, second click = reversed (the old sort dropdown is gone -
@@ -465,7 +460,7 @@ document.getElementById("importMemoryFile")?.addEventListener("change", async (e
     try {
         const payload = JSON.parse(await file.text());
         const result = await api.corrections.import(projectId, payload);
-        notify(result.message);
+        notify(_n(result.added, "{n} correction imported.", "{n} corrections imported."));
         loadCorrections();
     } catch (err) {
         notify(_("Import failed: {error}", { error: err.message }));
@@ -480,7 +475,7 @@ document.getElementById("reembedMemoryBtn")?.addEventListener("click", async (ev
     btn.disabled = true;
     try {
         const result = await api.corrections.reembed(projectId);
-        notify(result.message);
+        notify(_n(result.count, "Search vectors recomputed for {n} entry.", "Search vectors recomputed for {n} entries."));
     } catch (e) {
         notify(_("Re-embed failed: {error}", { error: e.message }));
     } finally {

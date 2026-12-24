@@ -15,7 +15,8 @@ import { offerMemoryCleanup } from "./memory-links.js";
 import { diffHtml } from "./diff.js";
 
 import { askOk, notify } from "./dialogs.js";
-import { ready, _, _n, _h, locale } from "./lang.js";
+// escHtml escapes quotes too: escapeHtml(...) also goes into value="..." / title="..." (js/editor-shared.js)
+import { ready, _, _n, _h, locale, escHtml as escapeHtml } from "./lang.js";
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get("project");
 
@@ -352,7 +353,7 @@ document.getElementById("importGlossaryFile")?.addEventListener("change", async 
     try {
         const payload = JSON.parse(await file.text());
         const result = await api.glossary.import(projectId, payload);
-        notify(result.message);
+        notify(_n(result.added, "{n} term imported.", "{n} terms imported."));
         loadGlossary();
     } catch (err) {
         notify(_("Import failed: {error}", { error: err.message }));
@@ -363,10 +364,4 @@ document.getElementById("importGlossaryFile")?.addEventListener("change", async 
 function formatDate(iso) {
     if (!iso) return _("unknown date");
     return new Date(iso).toLocaleString(locale());
-}
-
-function escapeHtml(text) {
-    const div = document.createElement("div");
-    div.textContent = text;
-    return div.innerHTML;
 }
